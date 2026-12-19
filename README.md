@@ -1,7 +1,7 @@
 # roc-gui
 
 > [!IMPORTANT]
-> **Work in progress.** The GPUI build and packaging infrastructure is in place, and we’re actively developing the Roc API. Contributions and feedback are welcome. roc-gui is still an early-stage platform. Do not use it in production.
+> **Work in progress / Parked.** The GPUI build and packaging infrastructure is in place, and we are yet to develop the Roc API out properly. Contributions and feedback are welcome. roc-gui is still an early-stage platform. Do not use it in production. I've mostly switched focus toward the roc-native-windows, roc-native-macos platforms for now; I might come back to this concept later.
 
 Build native, state-driven GUI applications in [Roc](https://www.roc-lang.org),
 hosted by [GPUI](https://www.gpui.rs). 
