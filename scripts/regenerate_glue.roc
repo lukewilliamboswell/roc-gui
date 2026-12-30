@@ -10,34 +10,16 @@ import cli.Path
 import cli.Stderr
 import cli.Stdout
 
-## Regenerate the committed host bindings with the latest nightly.
+## Regenerate the committed host bindings from the platform root.
 ##
-##     blueprint run regenerate-glue -- <roc source>
+##     blueprint run regenerate-glue
 ##
-## `<roc source>` is the source of the nightly that bare `roc` is, such as the
-## nightly release's source archive unpacked. Its Rust glue specification
-## describes the host interface that nightly expects; CI regenerates the
-## bindings the same way and requires the committed files to match.
-main! = |args| {
-	source = match args.map(OsStr.display) {
-		[only] => only
-		_ => return fail!("usage: regenerate_glue.roc <roc source>")
-	}
-	spec = "${source}/src/glue/src/RustGlue.roc"
-	if !Path.is_file!(Path.unix(spec))? {
-		return fail!("no Rust glue specification at ${spec}")
-	}
-	run!("roc", ["glue", spec, "crates/host/src/", "platform/main-glue.roc"])?
-	run!("cargo", ["fmt", "--all"])
-}
+## `glue/RustGlue.roc` describes the bindings. CI regenerates them the same way
+## and requires the committed file to match.
+main! = |_args| run!("roc", ["glue", "glue/RustGlue.roc", "crates/host/src/", "platform/main.roc"])
 
 run! : Str, List(Str) => Try({}, _)
 run! = |program, args| {
 	Stdout.line!("+ ${program} ${Str.join_with(args, " ")}")?
 	Cmd.new(OsStr.from_str(program)).args(args.map(OsStr.from_str)).call!()
-}
-
-fail! = |message| {
-	Stderr.line!("error: ${message}")?
-	Err(Exit(1))
 }

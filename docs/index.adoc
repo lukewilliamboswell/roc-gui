@@ -63,6 +63,8 @@ include::observatory.adoc[leveloffset=+1]
 
 include::troubleshooting.adoc[leveloffset=+1]
 
+include::wire.adoc[leveloffset=+1]
+
 include::architecture.adoc[leveloffset=+1]
 
 include::development.adoc[leveloffset=+1]
