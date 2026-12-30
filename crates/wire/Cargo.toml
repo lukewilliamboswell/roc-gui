@@ -8,3 +8,6 @@ publish.workspace = true
 [features]
 # The batch builder, for other crates' tests.
 build = []
+
+[dependencies]
+roc-gui-observe.workspace = true

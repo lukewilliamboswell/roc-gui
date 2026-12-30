@@ -1,7 +1,8 @@
 //! The one view of an application.
 
 use crate::look::{Fonts, Theme};
-use crate::part::{Draw, Drawn, Shared};
+use crate::observe::{Made, Observed};
+use crate::part::{Draw, Shared};
 use crate::semantics::{self, Place};
 use crate::vocabulary;
 use gpui::{
@@ -14,7 +15,7 @@ use roc_gui_wire::event::{self, KeyPress, Modifiers};
 use roc_gui_wire::keymap;
 use roc_gui_wire::session::Session;
 use roc_gui_wire::tree::{Key, Kind, ROOT, Tree};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -62,7 +63,7 @@ impl AppView {
                 places: RefCell::default(),
                 focus: RefCell::default(),
                 parts: RefCell::default(),
-                drawn: Cell::default(),
+                made: Made::default(),
             }),
         };
         view.settle(Ok(()), window, cx);
@@ -73,9 +74,9 @@ impl AppView {
         &self.shared.session
     }
 
-    /// What drawing has done so far.
-    pub fn drawn(&self) -> Drawn {
-        self.shared.drawn.get()
+    /// Counts the elements of each frame.
+    pub fn made(&self) -> &Made {
+        &self.shared.made
     }
 
     /// Where `key` was last laid out, if it was.
@@ -149,6 +150,7 @@ impl AppView {
         let shared = self.shared.clone();
         let mut session = shared.session.borrow_mut();
         while session.run_opportunity()? {}
+        let start = session.recorder().now();
         let changes = session.take_changes();
         let tree = session.tree();
         for &key in &changes.changed {
@@ -177,6 +179,7 @@ impl AppView {
                 None => cx.notify(),
             }
         }
+        session.taken_in(start, &changes);
         Ok(())
     }
 
@@ -273,6 +276,9 @@ impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::new(is_dark(window));
         let session = self.shared.session.borrow();
+        self.shared.made.begin();
+        let drawing = session.recorder().begin_frame();
+        let began = drawing.as_ref().map_or(0, |drawing| drawing.now());
         let tree = session.tree();
         let root = div()
             .id("app")
@@ -287,7 +293,9 @@ impl Render for AppView {
             .on_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| {
                 this.key_down(press, window, cx)
             }));
-        Draw::new(&self.shared, tree, window).root(root, &tree.node(ROOT).children.to_vec(), cx)
+        let children = tree.node(ROOT).children.to_vec();
+        let root = Draw::new(&self.shared, tree, window).root(root, &children, cx);
+        Observed::new(root, drawing, &self.shared.made, began)
     }
 }
 

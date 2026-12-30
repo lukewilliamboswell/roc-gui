@@ -1,252 +1,139 @@
 = Testing your application
 
-Every Roc GUI executable can test itself. Both specification runners live in the
-host archive, so `roc build` links them into your application. There is no test
-binary, no test framework, no extra dependency, and nothing to add to your `app`
-header.
+A specification says what a user does and what should be true afterwards. The
+`gui` tool builds your application, takes those steps in the application you
+ship, and reports what did not hold. There is no test build: the steps arrive as
+the same pointer and key events that a person makes, and reach the same view.
 
-You select a runner with a command-line flag at startup, so an application
-launched without one behaves exactly as it does for anyone using it. Geometry
-recording is off unless a window specification asked for it, gated at runtime
-rather than at compile time, so the binary you ship is the binary the
-specification drives.
-
-Build the application, then run both kinds of specifications against that same
-executable.
-
-== Two runners
-
-A specification is an S-expression file describing what a user does and what
-should be true afterwards. The steps a file contains decide which runner takes
-it; nothing about its location or its name carries that meaning.
-
-The *semantic runner* drives the mounted graph with no window. It is
-fast, deterministic, and answers questions about state and structure.
-
-The *window runner* opens your real window, drives it through the same render
-path and event route an interactive session uses, and answers questions the
-semantic runner cannot: whether a control was actually laid out, whether it is
-on screen rather than merely mounted, how large it is, and what it looks like.
+The tool is a Roc program in the platform's `cli/` directory. Build it once:
 
 [source,sh]
 ----
-roc build --opt=dev my-app.roc
-
-./my-app --host-run-spec specs/greeting.scm
-./my-app --host-run-window-spec specs/greeting-window.scm \
-    --host-window-report=.test-out/report.json \
-    --host-window-shot-dir=.test-out
+roc build cli/main.roc --opt=dev --output=gui
 ----
 
-`./my-app --host-describe-specs specs/*.scm` prints one JSON line per
-specification giving the runner it needs and the capabilities it declares.
+== Write a specification
 
-=== Host flags
+Put it beside the application, in `specs/`:
 
-[cols="2,3",options="header"]
-|===
-| Flag | Meaning
-
-| `--host-run-spec PATH`
-| Run one specification on the semantic runner.
-
-| `--host-run-window-spec PATH`
-| Run one specification against the real window.
-
-| `--host-window-report=PATH`
-| Where the window run writes its JSON report.
-
-| `--host-window-shot-dir=PATH`
-| Where screenshots are written.
-
-| `--host-window-timeout-ms=N`
-| Per-step deadline for the window runner, 1000 to 600000, default 15000. This
-  bounds a step that never settles; `(settle)` carries its own smaller default.
-
-| `--host-window-allow-missing-shots`
-| Report a screenshot that could not be taken as `unavailable` instead of
-  failing the run. Use it where capture is impossible, such as a continuous
-  integration runner that cannot grant screen recording.
-
-| `--host-describe-specs PATH...`
-| Print each specification's runner and declared grants as JSON.
-|===
-
-`--host-help` lists these flags along with the capability and measurement
-flags.
-
-== Granting capabilities
-
-An application that reads files, reaches the network, or drives a terminal does
-nothing useful without the authority to do it, and a specification run is no
-exception. The same `--host-cap-*` flags that grant a capability to an
-interactive session grant it to a specification run. Running without a grant is
-the supported way to exercise a denial path, because the application takes the
-same refusal it would take from a real broker.
-
-[source,sh]
-----
-./my-app --host-run-spec specs/saving.scm --host-cap-dir ./documents
-----
-
-`--host-help` lists every capability flag. The flags confer the authority, which
-is why what a run may touch is visible in the command that started it.
-
-A specification also states what it needs, in a `(grants ...)` clause beside its
-steps. A runner reads that clause and passes the matching flags, so a case
-carries its own requirements instead of depending on how it was launched. The
-specification language reference lists the grant vocabulary.
+....
+my-app/
+├── main.roc
+└── specs/
+    └── counting.scm
+....
 
 [source,scheme]
 ----
-(test "saving writes the note"
-  (grants
-    (directory "fixture"))
+(test "the counter counts"
+  (steps
+    (expect-visible (text "0"))
+    (click (button "Increase") :times 3)
+    (expect-visible (text "3"))
+    (press "ArrowDown")
+    (expect-visible (text "2"))))
+----
+
+`(button "Increase")` finds an element by its role and its name, as assistive
+technology does. <<specification-language-reference>> has every step.
+
+== Run it
+
+[source,sh]
+----
+gui test my-app
+----
+
+....
+PASS  my-app/specs/counting.scm
+
+1 passed, 0 failed in 1.9 s
+....
+
+Each specification runs in a fresh process and without a display. Several run at
+once, as many as the free memory allows. Add `--window` to open a real window
+for each, one after the other. Both ways draw and dispatch events alike, so a
+specification needs no change to run in either.
+
+What a run finds out about its surroundings is fixed: the clock starts at zero,
+the random seed is constant, and storage holds only what the specification puts
+there. A run therefore repeats exactly.
+
+When something does not hold, the report names the place and what was there
+instead. The other expectations are still judged:
+
+....
+FAIL  my-app/specs/counting.scm
+      my-app/specs/counting.scm:4:5: expected one (button "Increse"), saw none; the nearest are "Increase", "Decrease", "Reset"
+....
+
+[cols="1,3",options="header"]
+|===
+| Exit code | Meaning
+
+| 0
+| Everything held.
+
+| 1
+| An expectation or an action failed.
+
+| 2
+| Something given to the tool can't be used, such as an application that does not
+build or a specification that can't be read.
+
+| 70
+| The application, the host or the tool stopped on a defect.
+|===
+
+`gui help test` lists the options. `--spec NAME` picks a specification, and
+`--check` only reads them.
+
+== Expect a whole tree
+
+`expect-dump` compares everything that the application shows. Write `_` for the
+tree and let the tool fill it in:
+
+[source,scheme]
+----
+(expect-dump _)
+----
+
+[source,sh]
+----
+gui test my-app --update
+----
+
+Read the change before you commit it: the tool writes what the application
+shows, right or wrong.
+
+== See what it looks like
+
+`(screenshot "after")` writes what is drawn to
+`.gui/shots/APP/SPEC/after.png`, and the report prints the path. The host draws
+the picture itself, so it needs no display and nothing can cover it.
+
+== Test two applications with one specification
+
+Applications that must behave alike share a file. The specification names the
+others as peers, by their directory from the application's own:
+
+[source,scheme]
+----
+(test "both counters count"
+  (setup
+    (peers "../counter-signals"))
   (steps ...))
 ----
 
-== A first window specification
+`gui test examples/counter-tea` then runs it against both.
 
-Start from the greeting application in the getting-started chapter and give it
-one button:
-
-[source,roc]
-----
-greet = |_, _| Gui.Action.update({ message: "Hello from Roc" })
-
-Gui.col({}, [
-    Gui.text(state.message),
-    Gui.button({ caption: "Greet", label: "Greet", on_press: greet }),
-])
-----
-
-Write `specs/greeting.scm` beside it:
-
-[source,scheme]
-----
-(test "Greeting appears when the button is pressed"
-  (steps
-    (settle)
-    (expect-on-screen (role button :name "Greet"))
-    (screenshot "before")
-    (click (role button :name "Greet"))
-    (expect-visible (text "Hello from Roc"))
-    (screenshot "after" :region (text "Hello from Roc") :pad 16)))
-----
-
-Run it:
+== Work on an application
 
 [source,sh]
 ----
-roc build --opt=dev my-app.roc
-./my-app --host-run-window-spec specs/greeting.scm \
-    --host-window-report=.test-out/report.json \
-    --host-window-shot-dir=.test-out
+gui dev my-app
 ----
 
-The report names every step and points at every image:
-
-[source,json]
-----
-{
-  "schema_version": 2,
-  "spec": { "name": "Greeting appears when the button is pressed" },
-  "run_mode": "window-scenario",
-  "outcome": "pass",
-  "window": { "width_points": 480, "height_points": 240,
-              "requested_width_points": 480, "requested_height_points": 240,
-              "scale_factor": 2.0 },
-  "steps": [
-    { "ordinal": 0, "line": 3, "kind": "settle", "status": "pass" },
-    { "ordinal": 2, "line": 5, "kind": "screenshot", "status": "pass",
-      "name": "before", "file": "02-before.png", "bytes": 22064 }
-  ],
-  "screenshots": [
-    { "name": "before", "file": "02-before.png", "bytes": 22064 }
-  ]
-}
-----
-
-Images are named `NN-NAME.png`, numbered by step. Paths in the report are
-relative to the report itself, so it contains no home directory.
-
-A failing step stops the run, and says what was expected in the words the
-specification used:
-
-[source,json]
-----
-{ "ordinal": 3, "line": 6, "kind": "expect-visible", "status": "fail",
-  "message": "line 6: (text \"Hello from Roc\") matched 0 nodes; expected exactly one" }
-----
-
-The exit status is 0 when every step passed and 1 when one did not, so a
-specification is usable directly from a shell script or a build rule.
-
-== What the window runner drives
-
-Keyboard input is real. `focus` moves focus through the same handle the host
-uses, `press-key`, `key`, and `type` reach the window's production keymap, and
-`expect-focused` asks the focus handle rather than a model of it.
-
-Pointer input is simulated. `click` invokes the same handler the production
-click closure invokes, because GPUI exposes no usable pointer entry point. On a
-text field it takes focus instead, which is what a pointer press does there.
-What is *not* simulated is whether the click could have landed: the control
-must have been laid out, must survive clipping by the window and by every
-scrolling region around it, must be enabled, and must not be behind a modal
-dialog. A `click` that a real user could not have performed fails rather than
-passing quietly. There is no `hover` step, because hover styling is driven by
-GPUI's own pointer position and a step that could not honestly move it would
-not mean what its name says.
-
-The specification reference has the full step vocabulary and describes what
-geometry recording cannot see.
-
-== Where screenshots come from
-
-On Linux the host photographs its own frame: the renderer reads back the frame
-it presents, under any compositor, and nothing drawn over the window appears in
-the picture. Windows asks the window to render itself into a bitmap.
-
-On macOS screenshots are taken by `screencapture`, which needs Screen
-Recording permission for whatever launched your application; without it the
-run reports `unavailable` and names the permission. A window that is not on the
-primary display also reports `unavailable` rather than guessing. That
-screenshot is a photograph of a region of the screen, not of the window's own
-buffer, so anything drawn over your window is in the picture: the dock, a
-notification, another application's window. Keep the window unobstructed while
-a specification runs, and treat a shot containing something you did not expect
-as evidence about the screen rather than about your application.
-
-An unavailable screenshot fails the run unless
-`--host-window-allow-missing-shots` is given. Every other assertion still runs
-either way, so a machine that cannot photograph anything can still verify
-behaviour.
-
-== Iterating with an agent
-
-The report is meant to be read by a program as well as a person, which makes a
-window specification a usable feedback loop for an AI agent changing your
-interface. The agent runs the specification, reads the report and the images,
-changes the application, and runs it again.
-
-Three details serve that loop. A failing step names the locator as it was
-written, so the message points at the specification rather than at an internal
-identifier. Screenshots taken before a failing step are kept, so the image of
-the state an assertion stopped at survives. The `screenshots` array is a flat
-index, so the agent finds images without walking the steps.
-
-The loop verifies the assertions you wrote and hands back images. It does not
-judge whether the result looks good.
-
-== Reports are not captures
-
-A window run writes a JSON report and images into a working directory. A
-measurement run writes a `.rgstats` SQLite capture. They are different kinds of
-evidence and neither replaces the other.
-
-A capture is durable and archived, and records that a step ran and how it went.
-It never contains application text, paths, or pixels. A report is working
-evidence for whoever is iterating, and carries exactly what a capture must not:
-the failing locator as written, the message, and the screenshots. Keep reports
-and images out of version control; they describe one run on one machine.
+This builds and runs the application, and does so again whenever a `.roc` file in
+its directory changes. A version that does not build is reported, and the last
+one keeps running. Close the window to end.

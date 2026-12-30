@@ -116,20 +116,16 @@ resource access chapter.
 
 == Run the specifications
 
-Every application keeps its specifications in one `specs/` directory beside
-`main.roc`. Run the counter's cases with:
+Every application keeps its specifications in a `specs/` directory beside
+`main.roc`. Run the counter's with:
 
 [source,sh]
 ----
-python3 scripts/run_specs.py 'examples/counter/specs/*.scm'
+roc cli/main.roc test examples/counter-tea
 ----
 
-The driver builds the host beside the locked linker inputs. It then builds the application, classifies each
-selected `.scm` file by the steps it contains, runs it in a fresh process, and
-prints the capture path for every passing case. Semantic specifications use the
-production event route and mounted graph without opening a GPUI window; window
-specifications open the real window. Pass `--only semantic` or `--only window`
-to run one kind.
+It builds the application, runs each specification in a fresh process, and says
+what did not hold. Add `--window` to watch them in a real window.
 
 == Where to go next
 

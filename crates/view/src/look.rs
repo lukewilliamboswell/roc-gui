@@ -110,7 +110,12 @@ impl Fonts {
                     "DejaVu Sans",
                     "Liberation Sans",
                 ],
-                ".SystemUIFont",
+                // A page brings its own fonts.
+                if cfg!(target_family = "wasm") {
+                    "IBM Plex Sans"
+                } else {
+                    ".SystemUIFont"
+                },
             ),
             monospace: first(
                 &[
@@ -122,7 +127,11 @@ impl Fonts {
                     "Liberation Mono",
                     "IBM Plex Mono",
                 ],
-                "monospace",
+                if cfg!(target_family = "wasm") {
+                    "Lilex"
+                } else {
+                    "monospace"
+                },
             ),
         }
     }

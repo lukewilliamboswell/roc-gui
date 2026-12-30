@@ -5,7 +5,7 @@ use gpui::{
     App, AppContext, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext,
     WindowHandle, px, size,
 };
-use roc_gui_view::{AppView, Drawn, Host};
+use roc_gui_view::{AppView, Host};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::build::Commands;
 use roc_gui_wire::session::{Program, Session};
@@ -163,9 +163,14 @@ impl Bench {
             .unwrap()
     }
 
-    pub fn drawn(&mut self) -> Drawn {
+    /// The views and elements of the largest frame since the last call.
+    pub fn drawn(&mut self) -> (usize, usize) {
         self.window
-            .update(&mut self.cx, |view, _, _| view.drawn())
+            .update(&mut self.cx, |view, _, _| {
+                let most = (view.made().most_views(), view.made().most());
+                view.made().forget();
+                most
+            })
             .unwrap()
     }
 }

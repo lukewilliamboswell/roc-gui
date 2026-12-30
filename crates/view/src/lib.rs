@@ -5,11 +5,11 @@
 
 mod frame;
 mod look;
+pub mod observe;
 mod part;
 pub mod semantics;
 pub mod steps;
 mod view;
 pub mod vocabulary;
 
-pub use part::Drawn;
 pub use view::{AppView, Host, WindowRequest};

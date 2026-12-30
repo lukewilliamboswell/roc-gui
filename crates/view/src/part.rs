@@ -7,6 +7,7 @@
 
 use crate::frame::{Frame, Ring};
 use crate::look::{self, Around, Fonts, Theme};
+use crate::observe::Made;
 use crate::semantics::{self, Place};
 use crate::view::{AppView, Host, modifiers};
 use gpui::{
@@ -17,19 +18,9 @@ use gpui::{
 use roc_gui_wire::event;
 use roc_gui_wire::session::Session;
 use roc_gui_wire::tree::{Key, Kind, Node, Tree};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-
-/// What drawing did, counted where it happens. A run that repeats its input
-/// repeats these.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Drawn {
-    /// Views rendered: the application's own and its parts.
-    pub views: u64,
-    /// Nodes whose elements were built.
-    pub elements: u64,
-}
 
 /// What the parts of one window share.
 pub struct Shared {
@@ -42,7 +33,7 @@ pub struct Shared {
     pub places: RefCell<HashMap<Key, Place>>,
     pub focus: RefCell<HashMap<Key, FocusHandle>>,
     pub parts: RefCell<HashMap<Key, Entity<Part>>>,
-    pub drawn: Cell<Drawn>,
+    pub made: Made,
 }
 
 impl Shared {
@@ -66,13 +57,6 @@ impl Shared {
         self.parts.borrow_mut().remove(&key);
     }
 
-    fn count(&self, views: u64, elements: u64) {
-        let mut drawn = self.drawn.get();
-        drawn.views += views;
-        drawn.elements += elements;
-        self.drawn.set(drawn);
-    }
-
     /// The part that draws `key`, or `None` for the application's own view.
     pub fn part_of(&self, tree: &Tree, key: Key) -> Option<Entity<Part>> {
         let parts = self.parts.borrow();
@@ -89,7 +73,7 @@ pub struct Part {
 
 impl Render for Part {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.shared.count(1, 0);
+        self.shared.made.add_view();
         let session = self.shared.session.borrow();
         Draw::new(&self.shared, session.tree(), window)
             .node(self.key, self.around, true, cx)
@@ -115,7 +99,7 @@ impl<'a> Draw<'a> {
 
     /// Draw a view of the application's own.
     pub fn root(&self, element: Stateful<Div>, children: &[Key], cx: &mut App) -> Stateful<Div> {
-        self.shared.count(1, 0);
+        self.shared.made.add_view();
         element.children(
             children
                 .iter()
@@ -167,7 +151,6 @@ impl<'a> Draw<'a> {
 
     /// Draw one element. A part `fills` the box that `Draw::part` gave it.
     fn node(&self, key: Key, around: Around, fills: bool, cx: &mut App) -> Option<AnyElement> {
-        self.shared.count(0, 1);
         let node = self.tree.node(key);
         let Kind::Element(tag) = &node.kind else {
             return None;
@@ -186,6 +169,7 @@ impl<'a> Draw<'a> {
             "gui-row" => self.container(base, node, FlexDirection::Row, around, cx),
             _ => self.container(base, node, FlexDirection::Column, around, cx),
         };
+        self.shared.made.add(semantics::element(node)?.tag);
         Some(self.framed(element, key, node, ring))
     }
 

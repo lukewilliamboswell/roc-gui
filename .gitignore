@@ -15,6 +15,7 @@
 /*.rgstats
 /*.rgstats-shm
 /*.rgstats-wal
+/.gui/
 /.docs-out
 __pycache__
 /generated-docs

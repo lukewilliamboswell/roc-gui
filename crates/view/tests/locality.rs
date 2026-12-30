@@ -36,21 +36,15 @@ fn a_change_in_one_pane_draws_one_pane() {
         out.set_text(1003, "a changed line");
         out
     });
-    let before = bench.drawn();
-    assert!(before.elements >= u64::from(2 + PANES * (1 + LINES)));
+    assert_eq!(bench.drawn().1, (2 + PANES * (1 + LINES)) as usize);
 
     bench.tell(1, 1, &[]);
-    let after = bench.drawn();
-    assert_eq!(after.views - before.views, 4, "one pane and what holds it");
-    assert_eq!(after.elements - before.elements, u64::from(3 + LINES));
+    let one_pane = (4, (3 + LINES) as usize);
+    assert_eq!(bench.drawn(), one_pane, "one pane and what holds it");
 
     // Drawing again with no news draws nothing but the root.
     bench.draw();
-    let idle = bench.drawn();
-    assert_eq!(
-        (idle.views - after.views, idle.elements - after.elements),
-        (1, 0)
-    );
+    assert_eq!(bench.drawn(), (1, 0));
 }
 
 #[test]
