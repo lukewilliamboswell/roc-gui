@@ -1,0 +1,253 @@
+## The command line. Pure: `parse` says what to do, or why it can't be done.
+Command := [].{
+
+	Test : { apps : List(Str), window : Bool, specs : List(Str), jobs : [Fitting, Jobs(U64)], update : Bool, check : Bool, opt : Str }
+
+	## With `specs` the tool drives the application, and without it a person does.
+	Record : { path : Str, specs : [Person, All, Named(List(Str))], window : Bool, opt : Str, output : Str }
+
+	Query : [Overview, Named(Str)]
+
+	Parsed : [
+		Help(Str),
+		Test(Test),
+		Build({ path : Str, opt : Str, output : [Default, To(Str)] }),
+		Dev({ path : Str, opt : Str }),
+		Record(Record),
+		Query({ capture : Str, query : Query }),
+		Compare({ before : Str, after : Str }),
+		Growth({ small : Str, medium : Str, large : Str }),
+	]
+
+	queries : List(Str)
+	queries = ["health", "summary", "ticks", "turns", "commands", "syncs", "frames", "input_latency", "effects", "allocations", "resources", "spec_steps", "logs"]
+
+	## Where everything that the tool makes goes, in the current directory.
+	made : Str
+	made = ".gui"
+
+	parse : List(Str) -> Try(Parsed, Str)
+	parse = |args|
+		match args {
+			[] | ["help"] | ["--help"] | ["-h"] => Ok(Help(usage))
+			["help", topic] => help(topic)
+			[topic, "--help"] | [topic, "-h"] => help(topic)
+			["test", .. as rest] => test(rest)
+			["build", .. as rest] => {
+				{ given, plain } = options(rest, [Takes("--opt"), Takes("--output")])?
+				output = match last(given, "--output") {
+					Ok(path) => To(path)
+					Err(_) => Default
+				}
+				Ok(Build({ path: one_app(plain)?, opt: opt(given)?, output }))
+			}
+			["dev", .. as rest] => {
+				{ given, plain } = options(rest, [Takes("--opt")])?
+				Ok(Dev({ path: one_app(plain)?, opt: opt(given)? }))
+			}
+			["observe", "record", .. as rest] => record(rest)
+			["observe", "query"] | ["observe", "query", "--list"] => Ok(Help("The queries are ${Str.join_with(Command.queries, ", ")}.\nRun `gui observe query CAPTURE` for an overview, or `gui observe query CAPTURE NAME`.\n"))
+			["observe", "query", capture] => Ok(Query({ capture, query: Overview }))
+			["observe", "query", capture, name] =>
+				if Command.queries.contains(name) {
+					Ok(Query({ capture, query: Named(name) }))
+				} else {
+					Err("there is no query ${name}; the queries are ${Str.join_with(Command.queries, ", ")}")
+				}
+			["observe", "compare", before, after] => Ok(Compare({ before, after }))
+			["observe", "growth", small, medium, large] => Ok(Growth({ small, medium, large }))
+			["observe", ..] => Err("write one of\n${observe_usage}")
+			[word, ..] => Err("there is no command ${word}\n\n${usage}")
+		}
+}
+
+help : Str -> Try(Command.Parsed, Str)
+help = |topic|
+	match topic {
+		"test" => Ok(Help(test_usage))
+		"build" => Ok(Help(build_usage))
+		"dev" => Ok(Help(dev_usage))
+		"observe" => Ok(Help(observe_usage))
+		_ => Err("there is no command ${topic}\n\n${usage}")
+	}
+
+usage : Str
+usage =
+	\\Build, run, test and observe roc-gui applications.
+	\\
+	\\  gui test [APP …]       run the specifications beside each application
+	\\  gui dev [APP]          run an application, and again after each change
+	\\  gui build [APP]        build an application
+	\\  gui observe …          record what a run costs, and read recordings
+	\\  gui help COMMAND       say more about a command
+	\\
+	\\APP is a directory with a main.roc, or a .roc file. Without one it is the
+	\\current directory. What the tool makes goes to .gui in the current directory.
+	\\
+	\\It exits with 1 when an expectation failed, 2 when what it was given can't be
+	\\used, and 70 on a defect of the application, the host or the tool.
+	\\
+
+test_usage : Str
+test_usage =
+	\\gui test [APP …]
+	\\  --window       open a window for each run, one after the other
+	\\  --spec NAME    only specs/NAME.scm; repeat it for more
+	\\  --jobs N       runs at once, in place of what fits this machine
+	\\  --update       rewrite the trees that specifications expect
+	\\  --check        only read the specifications
+	\\  --opt LEVEL    dev (the default), size or speed
+	\\
+
+build_usage : Str
+build_usage =
+	\\gui build [APP]
+	\\  --opt LEVEL    dev (the default), size or speed
+	\\  --output FILE  where to put it, in place of .gui/build
+	\\
+
+dev_usage : Str
+dev_usage =
+	\\gui dev [APP]
+	\\  --opt LEVEL    dev (the default), size or speed
+	\\
+	\\It watches the .roc files in the application's directory. A version that does
+	\\not build leaves the last one running. Close the window to end.
+	\\
+
+observe_usage : Str
+observe_usage =
+	\\gui observe record [APP]                   you drive it, until you close it
+	\\gui observe record [APP] --spec NAME       a specification drives it
+	\\gui observe record [APP] --all             each specification drives it
+	\\  --window       open a window for a specification too
+	\\  --output DIR   where captures go, in place of .gui/captures
+	\\  --opt LEVEL    dev (the default), size or speed
+	\\gui observe query CAPTURE [QUERY]          an overview, or one query
+	\\gui observe query --list                   the queries
+	\\gui observe compare BEFORE AFTER           two captures side by side
+	\\gui observe growth SMALL MEDIUM LARGE      judge a specification's three sizes
+	\\
+
+test : List(Str) -> Try(Command.Parsed, Str)
+test = |args| {
+	{ given, plain } = options(args, [Is("--window"), Is("--update"), Is("--check"), Takes("--spec"), Takes("--jobs"), Takes("--opt")])?
+	jobs = match last(given, "--jobs") {
+		Err(_) => Fitting
+		Ok(text) => match U64.from_str(text) {
+			Ok(n) if n > 0 => Jobs(n)
+			_ => return Err("--jobs takes a number above zero")
+		}
+	}
+	window = is_given(given, "--window")
+	if window and jobs != Fitting {
+		return Err("--window runs one application at a time, so it has no --jobs")
+	}
+	Ok(Test({ apps: if (plain.is_empty()) ["."] else plain, window, specs: all(given, "--spec"), jobs, update: is_given(given, "--update"), check: is_given(given, "--check"), opt: opt(given)? }))
+}
+
+record : List(Str) -> Try(Command.Parsed, Str)
+record = |args| {
+	{ given, plain } = options(args, [Is("--window"), Is("--all"), Takes("--spec"), Takes("--output"), Takes("--opt")])?
+	named = all(given, "--spec")
+	specs = if is_given(given, "--all") {
+		if !named.is_empty() {
+			return Err("--all records every specification, so it goes without --spec")
+		}
+		All
+	} else if named.is_empty() {
+		if is_given(given, "--window") {
+			return Err("without --spec or --all you drive the application, which always has a window")
+		}
+		Person
+	} else {
+		Named(named)
+	}
+	output = last(given, "--output") ?? "${Command.made}/captures"
+	Ok(Record({ path: one_app(plain)?, specs, window: is_given(given, "--window"), opt: opt(given)?, output }))
+}
+
+one_app : List(Str) -> Try(Str, Str)
+one_app = |plain|
+	match plain {
+		[] => Ok(".")
+		[only] => Ok(only)
+		_ => Err("this command takes one application")
+	}
+
+opt : List((Str, Str)) -> Try(Str, Str)
+opt = |given| {
+	level = last(given, "--opt") ?? "dev"
+	if (["dev", "size", "speed"].contains(level)) Ok(level) else Err("--opt takes dev, size or speed")
+}
+
+## Tell options from the rest, in any order.
+options : List(Str), List([Is(Str), Takes(Str)]) -> Try({ given : List((Str, Str)), plain : List(Str) }, Str)
+options = |args, known| {
+	var $given = []
+	var $plain = []
+	var $rest = args
+	while !$rest.is_empty() {
+		match $rest {
+			[word, .. as after] => {
+				if known.contains(Is(word)) {
+					$given = $given.append((word, ""))
+					$rest = after
+				} else if known.contains(Takes(word)) {
+					match after {
+						[value, .. as others] => {
+							$given = $given.append((word, value))
+							$rest = others
+						}
+						[] => return Err("${word} needs a value")
+					}
+				} else if word.starts_with("-") {
+					names = known.map(
+						|option| match option {
+							Is(name) | Takes(name) => name
+						},
+					)
+					return Err("there is no option ${word} here; the options are ${Str.join_with(names, ", ")}")
+				} else {
+					$plain = $plain.append(word)
+					$rest = after
+				}
+			}
+			[] => {}
+		}
+	}
+	Ok({ given: $given, plain: $plain })
+}
+
+all : List((Str, Str)), Str -> List(Str)
+all = |given, name| given.keep_if(|(word, _)| word == name).map(|(_, value)| value)
+
+is_given : List((Str, Str)), Str -> Bool
+is_given = |given, name| given.any(|(word, _)| word == name)
+
+last : List((Str, Str)), Str -> Try(Str, [ListWasEmpty])
+last = |given, name| all(given, name).last()
+
+# ------------------------------------------------------------------- tests
+
+expect Command.parse(["test"]) == Ok(Test({ apps: ["."], window: Bool.False, specs: [], jobs: Fitting, update: Bool.False, check: Bool.False, opt: "dev" }))
+
+expect Command.parse(["test", "a", "--spec", "x", "b", "--jobs", "2", "--spec", "y"]) == Ok(Test({ apps: ["a", "b"], window: Bool.False, specs: ["x", "y"], jobs: Jobs(2), update: Bool.False, check: Bool.False, opt: "dev" }))
+
+expect Command.parse(["test", "--jobs", "0"]) == Err("--jobs takes a number above zero")
+
+expect Command.parse(["test", "--windw"]).map_err(|message| message.starts_with("there is no option --windw here")) == Err(Bool.True)
+
+expect Command.parse(["build", "a", "b"]) == Err("this command takes one application")
+
+expect Command.parse(["build", "a", "--opt", "fast"]) == Err("--opt takes dev, size or speed")
+
+expect Command.parse(["observe", "record", "a"]) == Ok(Record({ path: "a", specs: Person, window: Bool.False, opt: "dev", output: ".gui/captures" }))
+
+expect Command.parse(["observe", "record", "--all", "--spec", "x"]).is_err()
+
+expect Command.parse(["observe", "query", "c.db", "nope"]).is_err()
+
+expect Command.parse(["observe", "query", "c.db", "turns"]) == Ok(Query({ capture: "c.db", query: Named("turns") }))
+
+expect Command.parse(["frobnicate"]).is_err()

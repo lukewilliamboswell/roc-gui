@@ -73,5 +73,20 @@ counters! {
     swept,
 }
 
+impl Counters {
+    /// Jobs that were asked for and have not ended.
+    pub fn open(&self) -> u64 {
+        // The ends are read first, so that a job which ends meanwhile counts.
+        let ended = self.returned.get() + self.faulted.get() + self.stopped.get();
+        self.asked.get() - ended
+    }
+
+    /// Allocations of jobs that nobody has freed.
+    pub fn allocations_open(&self) -> u64 {
+        let frees = self.frees.get();
+        self.allocations.get() - frees
+    }
+}
+
 /// The process's own counts.
 pub static COUNTERS: Counters = Counters::new();

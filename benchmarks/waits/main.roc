@@ -10,10 +10,10 @@ import pf.Worker
 ## Reminders that wait for their time while a clock runs and a report is
 ## computed. Each reminder is a worker job of its own. The jobs that wait hold
 ## no thread, so 10,000 of them leave the clock and the report alone.
-Model : { due : U64, rung : U64, lost : U64, clock : [Stopped, Running(U64), Ended], report : [Unasked, Working, Found(U64), Lost] }
+Model : { many : U64, due : U64, rung : U64, lost : U64, clock : [Stopped, Running(U64), Ended], report : [Unasked, Working, Found(U64), Lost] }
 
 Msg : [
-	Remind(U64),
+	Remind,
 	Rang(Try(U64, Worker.Error([WrongContext]))),
 	StartClock,
 	StopClock,
@@ -28,11 +28,15 @@ grants : Grants.Config
 grants = Grants.use([Grants.workers])
 
 main : App.Program(_)
-main = Tea.program_boot({ max_inflight: 10_100 }, { init, update, view, subscriptions }).with_workers([reminder.registration(), ticks.registration(), report.registration(), broken.registration()])
+main = Tea.program_boot({ max_inflight: 10_100, storage_keys: [many_key] }, { init, update, view, subscriptions }).with_workers([reminder.registration(), ticks.registration(), report.registration(), broken.registration()])
+
+## Local storage holds how many reminders one press asks for.
+many_key : Str
+many_key = "reminders"
 
 ## How long a reminder waits.
 delay_ms : U64
-delay_ms = 3_000
+delay_ms = 5_000
 
 reminder : Worker.Task(U64, U64, [WrongContext])
 reminder = Worker.task({
@@ -77,13 +81,16 @@ broken = Worker.task({
 })
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
-init = |_| ({ due: 0, rung: 0, lost: 0, clock: Stopped, report: Unasked }, Tea.none())
+init = |boot| ({ many: stored_number(boot) ?? 10_000, due: 0, rung: 0, lost: 0, clock: Stopped, report: Unasked }, Tea.none())
+
+stored_number : App.Boot -> Try(U64, [Missing, BadNumStr])
+stored_number = |boot| U64.from_str(App.boot_storage(boot, many_key)?)
 
 update : Model, Msg -> (Model, Tea.Cmd(Msg))
 update = |model, msg| match msg {
-	Remind(count) => {
-		asks = numbers_below(count).map(|n| Tea.send(reminder.ask(n), |answer| Rang(answer)))
-		({ ..model, due: count, rung: 0, lost: 0 }, Tea.batch(asks))
+	Remind => {
+		asks = numbers_below(model.many).map(|n| Tea.send(reminder.ask(n), |answer| Rang(answer)))
+		({ ..model, due: model.many, rung: 0, lost: 0 }, Tea.batch(asks))
 	}
 	Rang(Ok(_)) => ({ ..model, rung: model.rung + 1 }, Tea.none())
 	Rang(Err(_)) => ({ ..model, lost: model.lost + 1 }, Tea.none())
@@ -129,8 +136,12 @@ view = |model| {
 	}
 	reminders = if model.rung + model.lost < model.due {
 		"${model.due.to_str()} reminders wait"
+	} else if model.lost > 0 {
+		"${model.lost.to_str()} reminders were lost"
+	} else if model.due == 0 {
+		"No reminders"
 	} else {
-		"${model.rung.to_str()} reminders rang, ${model.lost.to_str()} were lost"
+		"All reminders rang"
 	}
 	Ui.window(
 		{ title: "Reminders", width: 520, height: 320, style: { bg: 0xf2efe6, fg: 0x1f1c17, padding: 32, gap: 20 } },
@@ -139,16 +150,9 @@ view = |model| {
 			Ui.text(clock, {}),
 			Ui.text(found, {}),
 			Ui.row(
-				{ label: "Reminders", style: { gap: 12 } },
-				[
-					Ui.button("16", { label: "Remind 16 times", on_press: Remind(16) }),
-					Ui.button("256", { label: "Remind 256 times", on_press: Remind(256) }),
-					Ui.button("10,000", { label: "Remind 10,000 times", on_press: Remind(10_000) }),
-				],
-			),
-			Ui.row(
 				{ label: "Work", style: { gap: 12 } },
 				[
+					Ui.button("Remind", { on_press: Remind }),
 					Ui.button("Start clock", { on_press: StartClock }),
 					Ui.button("Stop clock", { on_press: StopClock }),
 					Ui.button("Report", { on_press: Report }),

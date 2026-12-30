@@ -4,7 +4,10 @@
 mod abi;
 #[cfg(feature = "capture")]
 mod capture;
+mod drive;
 mod hosted;
+mod jobs;
+mod observing;
 #[allow(clippy::all, dead_code, unused_imports, non_snake_case, unsafe_op_in_unsafe_fn)]
 #[rustfmt::skip]
 mod roc_platform_abi;
@@ -12,10 +15,23 @@ mod run;
 
 /// A specification's expectation did not hold.
 pub const EXIT_FAILED: i32 = 1;
-/// The arguments or the steps can't be used.
+/// The arguments, the steps or the recording's name can't be used.
 pub const EXIT_USAGE: i32 = 2;
 /// The application or the host stopped on a defect.
 pub const EXIT_FAULT: i32 = 70;
+
+/// Tell a developer something that does not end the program.
+fn report(kind: &'static str, text: &str) {
+    observing::log(kind, text);
+    eprintln!("[{kind}] {text}");
+}
+
+/// End the process on a crash in the application.
+fn stop(reason: &str) -> ! {
+    observing::log("crash", reason);
+    eprintln!("{reason}");
+    observing::stop("crashed")
+}
 
 /// Roc's linked executable starts here. The arguments are read through
 /// `std::env` instead.

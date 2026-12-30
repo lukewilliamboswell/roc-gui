@@ -87,6 +87,9 @@ pub fn monospace() -> SharedString {
         "Menlo".into()
     } else if cfg!(target_os = "windows") {
         "Consolas".into()
+    } else if cfg!(target_family = "wasm") {
+        // The browser offers no installed fonts, so the page brings this one.
+        "Lilex".into()
     } else {
         "monospace".into()
     }

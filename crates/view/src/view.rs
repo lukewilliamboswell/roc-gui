@@ -1,6 +1,7 @@
 //! The one view of an application.
 
 use crate::look::{self, Surround};
+use crate::observe::{Made, Observed};
 use crate::semantics::{self, Place};
 use crate::vocabulary;
 use gpui::{
@@ -38,6 +39,7 @@ pub struct AppView {
     places: Places,
     /// How many element trees this view has built.
     renders: u64,
+    made: Made,
 }
 
 impl AppView {
@@ -55,6 +57,7 @@ impl AppView {
             focus: HashMap::new(),
             places: Places::default(),
             renders: 0,
+            made: Made::default(),
         };
         view.settle(Ok(()), window, cx);
         view
@@ -66,6 +69,11 @@ impl AppView {
 
     pub fn renders(&self) -> u64 {
         self.renders
+    }
+
+    /// Counts the elements of each frame.
+    pub fn made(&self) -> &Made {
+        &self.made
     }
 
     /// Where `key` was last laid out, if it was.
@@ -140,6 +148,7 @@ impl AppView {
     fn take_in(&mut self) -> Result<()> {
         let mut session = self.session.borrow_mut();
         while session.run_opportunity()? {}
+        let start = session.recorder().now();
         let changes = session.take_changes();
         for &key in &changes.changed {
             vocabulary::check(session.tree().node(key))?;
@@ -149,6 +158,7 @@ impl AppView {
             self.focus.remove(key);
             places.remove(key);
         }
+        session.taken_in(start, &changes);
         Ok(())
     }
 
@@ -294,6 +304,7 @@ impl AppView {
         let Some(known) = semantics::element(node) else {
             return element.into_any_element();
         };
+        self.made.add(known.tag);
         let name = semantics::name(tree, key);
         // A group with no name says nothing to a person.
         let element = match known.role {
@@ -313,6 +324,9 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        self.made.begin();
+        let drawing = self.session.borrow().recorder().begin_frame();
+        let began = drawing.as_ref().map_or(0, |drawing| drawing.now());
         let dark = matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -348,7 +362,7 @@ impl Render for AppView {
                 };
             }
         }
-        root
+        Observed::new(root, drawing, &self.made, began)
     }
 }
 

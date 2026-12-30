@@ -24,6 +24,7 @@ getrandom = "0.3"
 gpui.workspace = true
 gpui_platform.workspace = true
 png = { version = "0.18", optional = true }
+roc-gui-observe = { workspace = true, features = ["sqlite"] }
 roc-gui-view.workspace = true
 roc-gui-wire.workspace = true
 roc-gui-workers.workspace = true

@@ -3,18 +3,16 @@
 //! input events.
 
 use crate::abi::{self, Engine};
-use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE};
+use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, drive, jobs, observing};
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PlatformInput, Task, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowOptions, px, size,
+    App, AppContext, Bounds, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, px, size,
 };
-use roc_gui_view::steps::{self, Step};
-use roc_gui_view::{AppView, Host, WindowRequest, semantics};
+use roc_gui_view::steps::{self, Script};
+use roc_gui_view::{AppView, Host, WindowRequest};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations, Facts};
 use roc_gui_wire::session::Session;
-use roc_gui_wire::tree::Key;
 use roc_gui_workers::counters::COUNTERS;
 use roc_gui_workers::grants::Grants;
 use roc_gui_workers::handles;
@@ -22,31 +20,47 @@ use roc_gui_workers::pool::Pool;
 use roc_gui_workers::requests::{self, Workers};
 use roc_gui_workers::service::{Answer, Outbox, Services};
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "options:
   --headless    run without a display
-  --steps       read steps from standard input, run them and quit";
+  --steps       read steps from standard input, run them and quit
+  --record FILE record what the run costs to a new SQLite file";
 
 struct Options {
     headless: bool,
-    steps: Option<Vec<Step>>,
+    script: Option<Script>,
+    record: Option<PathBuf>,
 }
 
 fn options() -> Result<Options, String> {
     let mut out = Options {
         headless: false,
-        steps: None,
+        script: None,
+        record: None,
     };
-    for arg in std::env::args().skip(1) {
-        match arg.as_str() {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        let Some(arg) = arg.to_str() else {
+            return Err(format!("unknown option {arg:?}\n{USAGE}"));
+        };
+        match arg {
             "--headless" => out.headless = true,
             "--steps" => {
                 let text =
                     std::io::read_to_string(std::io::stdin()).map_err(|error| error.to_string())?;
-                out.steps = Some(steps::parse(&text)?);
+                out.script = Some(steps::parse(&text).map_err(|error| {
+                    // The tool looks for the answer, and a person reads the message.
+                    drive::say(error.line, "unusable", &[steps::escape(&error.reason)]);
+                    format!("line {} of the steps: {}", error.line, error.reason)
+                })?);
+            }
+            "--record" => {
+                let path = args.next().ok_or("--record needs the name of a new file")?;
+                out.record = Some(path.into());
             }
             other => return Err(format!("unknown option {other:?}\n{USAGE}")),
         }
@@ -64,7 +78,10 @@ impl Host for Native {
         let left = self.services.borrow_mut().perform(effect);
         match left {
             Ok(None) => {}
-            Ok(Some(Effect::Notice(text))) => eprintln!("roc-gui: {text}"),
+            Ok(Some(Effect::Notice(text))) => {
+                observing::log("notice", &text);
+                eprintln!("roc-gui: {text}");
+            }
             // There is no close button to guard before services land.
             Ok(Some(Effect::Guard(_))) => {}
             Ok(Some(other)) => {
@@ -79,22 +96,48 @@ impl Host for Native {
     }
 
     fn fault(&self, reason: &str, _: &mut App) {
+        observing::log("fault", reason);
         eprintln!("roc-gui: {reason}");
-        std::process::exit(EXIT_FAULT);
+        observing::stop("faulted");
+    }
+}
+
+/// Why the application did not start.
+enum Refused {
+    /// The steps ask for what the application does not have.
+    Unusable(String),
+    Defect(String),
+}
+
+impl From<String> for Refused {
+    fn from(reason: String) -> Self {
+        Self::Defect(reason)
     }
 }
 
 /// What the program learns of its surroundings. A run with steps gets fixed
-/// facts, so that it repeats exactly.
-fn facts(declared: &Declarations, fixed: bool) -> Result<Facts, String> {
+/// facts, so that it repeats exactly, and the storage that they give.
+fn facts(declared: &Declarations, script: Option<&Script>) -> Result<Facts, Refused> {
     let mut facts = Facts {
         media: vec![false; declared.media_queries.len()],
         ..Facts::default()
     };
-    if !fixed {
+    if let Some(script) = script {
+        if let Some((key, _)) = script
+            .storage
+            .iter()
+            .find(|(key, _)| !declared.local_keys.contains(key))
+        {
+            let reason =
+                format!("the setup stores {key:?}, which is not a storage key of the application");
+            drive::say(0, "unusable", &[steps::escape(&reason)]);
+            return Err(Refused::Unusable(reason));
+        }
+        facts.local.clone_from(&script.storage);
+    } else {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| "the clock is set before 1970")?;
+            .map_err(|_| "the clock is set before 1970".to_owned())?;
         facts.now_ms = now.as_millis() as i64;
         getrandom::fill(&mut facts.seed)
             .map_err(|error| format!("the system has no entropy: {error}"))?;
@@ -111,18 +154,23 @@ struct Mounted {
     answered: async_channel::Receiver<()>,
 }
 
-fn mount(fixed: bool) -> Result<Mounted, String> {
+/// Threads for jobs in a run with steps, so that its counts are the same on
+/// every machine.
+const STEPPED_THREADS: usize = 2;
+
+fn mount(script: Option<&Script>) -> Result<Mounted, Refused> {
     let version = abi::version();
     if version != roc_gui_wire::VERSION {
         return Err(format!(
             "the application speaks protocol {version} and this host {}",
             roc_gui_wire::VERSION
-        ));
+        )
+        .into());
     }
     let grants = Grants::decode(&abi::grants()?)?;
     let declared = Declarations::decode(&abi::declarations())?;
     abi::register_grants();
-    let facts = facts(&declared, fixed)?;
+    let facts = facts(&declared, script)?;
     let (wake, answered) = async_channel::bounded(1);
     let outbox = Outbox::new(move || {
         // A full channel wakes the page already.
@@ -130,23 +178,24 @@ fn mount(fixed: bool) -> Result<Mounted, String> {
     });
     let mut services = Services::new(outbox.clone());
     let workers = if grants.workers {
-        let facts = if fixed {
-            job_facts(&facts)
+        let (threads, facts) = if script.is_some() {
+            (STEPPED_THREADS, job_facts(&facts))
         } else {
-            requests::Facts::System
+            // One core is left for the page.
+            let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
+            (cores.saturating_sub(1), requests::Facts::System)
         };
-        // One core is left for the page.
-        let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
-        let pool = Pool::start(cores.saturating_sub(1))
+        let pool = Pool::start(threads)
             .map_err(|error| format!("can't start the threads for jobs: {error}"))?;
-        let jobs = Box::new(abi::Jobs);
-        let workers = Rc::new(Workers::new(Arc::new(pool), jobs, grants, facts, outbox));
+        let entries = Box::new(jobs::Entry);
+        let workers = Rc::new(Workers::new(Arc::new(pool), entries, grants, facts, outbox));
         services.add(&requests::KINDS, workers.clone());
         Some(workers)
     } else {
         None
     };
-    let session = Session::mount(Box::<Engine>::default(), &boot::encode(&declared, &facts)?)?;
+    let boot = boot::encode(&declared, &facts)?;
+    let session = Session::mount_recorded(Box::<Engine>::default(), &boot, observing::recorder())?;
     Ok(Mounted {
         session,
         services,
@@ -214,11 +263,30 @@ pub fn main() -> i32 {
             return EXIT_USAGE;
         }
     };
-    let mounted = match mount(options.steps.is_some()) {
-        Ok(mounted) => mounted,
-        Err(message) => {
+    if let Some(path) = &options.record {
+        let run = observing::Run {
+            headless: options.headless,
+            stepped: options.script.is_some(),
+            spec: options
+                .script
+                .as_ref()
+                .and_then(|script| script.spec.as_ref()),
+        };
+        if let Err(message) = observing::start(path, &run) {
             eprintln!("roc-gui: {message}");
-            return EXIT_FAULT;
+            return EXIT_USAGE;
+        }
+    }
+    let mounted = match mount(options.script.as_ref()) {
+        Ok(mounted) => mounted,
+        Err(refused) => {
+            let (message, state, status) = match refused {
+                Refused::Unusable(message) => (message, "unusable", EXIT_USAGE),
+                Refused::Defect(message) => (message, "faulted", EXIT_FAULT),
+            };
+            eprintln!("roc-gui: {message}");
+            observing::finish(state);
+            return status;
         }
     };
     let Mounted {
@@ -255,27 +323,20 @@ pub fn main() -> i32 {
                     return cx.update(|cx| cx.quit());
                 }
             };
-            let host = native.clone();
             cx.spawn(async move |cx| {
                 while answered.recv().await.is_ok() {
                     let delivered =
-                        window.update(cx, |view, window, cx| deliver(&host, view, window, cx));
+                        window.update(cx, |view, window, cx| deliver(&native, view, window, cx));
                     if delivered.is_err() {
                         break;
                     }
                 }
             })
             .detach();
-            let Some(steps) = options.steps else {
+            let Some(script) = options.script else {
                 return;
             };
-            for (at, step) in steps.iter().enumerate() {
-                if let Err(error) = perform(step, &native, window, cx).await {
-                    eprintln!("step {}: {error}", at + 1);
-                    result.set(EXIT_FAILED);
-                    break;
-                }
-            }
+            result.set(drive::run(&script.steps, window, cx).await);
             cx.update(|cx| cx.quit());
         })
         .detach();
@@ -283,10 +344,19 @@ pub fn main() -> i32 {
     if let Err(left) = close(workers) {
         eprintln!("roc-gui: {left}");
         if status.get() == 0 {
-            return EXIT_FAULT;
+            status.set(EXIT_FAULT);
         }
     }
-    status.get()
+    let ended = match status.get() {
+        0 => "complete",
+        EXIT_FAILED => "failed",
+        _ => "faulted",
+    };
+    if observing::finish(ended) {
+        status.get()
+    } else {
+        EXIT_FAULT
+    }
 }
 
 fn open(
@@ -307,210 +377,4 @@ fn open(
     cx.open_window(options, |window, cx| {
         cx.new(|cx| AppView::new(session, native, window, cx))
     })
-}
-
-/// Wait until the window has drawn everything that changed.
-async fn drawn(window: WindowHandle<AppView>, cx: &mut AsyncApp) -> Result<(), String> {
-    let (sent, received) = async_channel::bounded(1);
-    window
-        .update(cx, |_, window, _| {
-            window.on_next_frame(move |window, _| {
-                // The callbacks run before their frame is drawn.
-                window.on_next_frame(move |_, _| {
-                    let _ = sent.try_send(());
-                });
-            });
-        })
-        .map_err(|error| error.to_string())?;
-    received
-        .recv()
-        .await
-        .map_err(|_| "the window closed".to_owned())
-}
-
-fn one(session: &Session, role: &str, name: &str) -> Result<Key, String> {
-    match semantics::find(session.tree(), role, name)[..] {
-        [key] => Ok(key),
-        [] => Err(format!("no {role} is named {name:?}")),
-        ref many => Err(format!(
-            "{} elements are a {role} named {name:?}",
-            many.len()
-        )),
-    }
-}
-
-async fn perform(
-    step: &Step,
-    native: &Native,
-    window: WindowHandle<AppView>,
-    cx: &mut AsyncApp,
-) -> Result<(), String> {
-    drawn(window, cx).await?;
-    match step {
-        Step::Click { role, name } => {
-            let position = window
-                .update(cx, |view, _, _| {
-                    let key = one(&view.session().borrow(), role, name)?;
-                    view.place(key)
-                        .map(|place| place.bounds.center())
-                        .ok_or_else(|| format!("{role} {name:?} is not drawn"))
-                })
-                .map_err(|error| error.to_string())??;
-            let modifiers = Default::default();
-            let events = [
-                PlatformInput::MouseMove(MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers,
-                }),
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button: MouseButton::Left,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                }),
-            ];
-            send(window, cx, events)
-        }
-        Step::Press(keystroke) => {
-            let events = [
-                PlatformInput::KeyDown(KeyDownEvent {
-                    keystroke: keystroke.clone(),
-                    is_held: false,
-                    prefer_character_input: false,
-                }),
-                PlatformInput::KeyUp(KeyUpEvent {
-                    keystroke: keystroke.clone(),
-                }),
-            ];
-            send(window, cx, events)
-        }
-        Step::Expect { role, name, count } => read(window, cx, |view| {
-            let found = semantics::find(view.session().borrow().tree(), role, name).len();
-            if found == *count {
-                Ok(())
-            } else {
-                Err(format!(
-                    "{found} elements, not {count}, are a {role} named {name:?}"
-                ))
-            }
-        }),
-        Step::ExpectEnabled {
-            role,
-            name,
-            enabled,
-        } => read(window, cx, |view| {
-            let session = view.session().borrow();
-            let key = one(&session, role, name)?;
-            let is = semantics::enabled(session.tree().node(key));
-            if is == *enabled {
-                Ok(())
-            } else {
-                Err(format!("{role} {name:?} has enabled {is}"))
-            }
-        }),
-        Step::Tree => read(window, cx, |view| {
-            print!("{}", semantics::dump(view.session().borrow().tree()));
-            Ok(())
-        }),
-        Step::Counters => read(window, cx, |view| {
-            let session = view.session().borrow();
-            let totals = session.totals();
-            println!(
-                "turns {} commands {} bytes {} changed {} nodes {}",
-                totals.turns,
-                totals.commands,
-                totals.command_bytes,
-                totals.nodes_changed,
-                session.tree().len()
-            );
-            Ok(())
-        }),
-        Step::Work => {
-            for (name, count) in COUNTERS.all() {
-                println!("{name} {count}");
-            }
-            Ok(())
-        }
-        Step::Answered => {
-            let started = Instant::now();
-            loop {
-                let open = native.services.borrow().open();
-                if open == 0 {
-                    return Ok(());
-                }
-                if started.elapsed() > PATIENCE {
-                    return Err(format!("{open} requests have no answer yet"));
-                }
-                pause(LOOK, cx).await;
-            }
-        }
-        Step::Wait(ms) => {
-            pause(Duration::from_millis(*ms), cx).await;
-            Ok(())
-        }
-        Step::Capture(path) => {
-            let (session, view_size) = window
-                .update(cx, |view, window: &mut Window, _| {
-                    (view.session().clone(), window.viewport_size())
-                })
-                .map_err(|error| error.to_string())?;
-            capture(session, view_size, path)
-        }
-    }
-}
-
-/// How long a step waits for answers, and how often it looks.
-const PATIENCE: Duration = Duration::from_secs(60);
-const LOOK: Duration = Duration::from_millis(5);
-
-async fn pause(time: Duration, cx: &mut AsyncApp) {
-    cx.background_executor().timer(time).await;
-}
-
-#[cfg(feature = "capture")]
-fn capture(
-    session: Rc<RefCell<Session>>,
-    view_size: gpui::Size<gpui::Pixels>,
-    path: &str,
-) -> Result<(), String> {
-    crate::capture::write(session, view_size, path)
-}
-
-#[cfg(not(feature = "capture"))]
-fn capture(_: Rc<RefCell<Session>>, _: gpui::Size<gpui::Pixels>, _: &str) -> Result<(), String> {
-    Err("this host was built without the capture feature".into())
-}
-
-fn read(
-    window: WindowHandle<AppView>,
-    cx: &mut AsyncApp,
-    check: impl FnOnce(&AppView) -> Result<(), String>,
-) -> Result<(), String> {
-    window
-        .update(cx, |view, _, _| check(view))
-        .map_err(|error| error.to_string())?
-}
-
-/// Send input to the window. The view is not borrowed meanwhile, because the
-/// handlers borrow it.
-fn send(
-    window: WindowHandle<AppView>,
-    cx: &mut AsyncApp,
-    events: impl IntoIterator<Item = PlatformInput>,
-) -> Result<(), String> {
-    for event in events {
-        cx.update_window(window.into(), |_, window, cx| {
-            window.dispatch_event(event, cx);
-        })
-        .map_err(|error| error.to_string())?;
-    }
-    Ok(())
 }
