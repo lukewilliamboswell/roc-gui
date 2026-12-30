@@ -3,6 +3,7 @@
 ## the window's appearance, light or dark, each time it paints, so a change of
 ## appearance repaints without rendering the application again.
 Color := [Default, Rgb(U32), Adaptive({ light : U32, dark : U32 })].{
+	is_eq : _
 
 	## Support colour literals such as `bg: 0x24404b`.
 	from_numeral : Numeral -> Try(Color, [InvalidNumeral(Str)])
