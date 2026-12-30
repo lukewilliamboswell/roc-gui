@@ -15,6 +15,10 @@ pub const ROOT: Key = 0;
 /// Policy bit on opcode 11 (`LISTEN`) marking a document-level key listener
 /// (`Engine.on_document_key` in `roc-signals`).
 pub const DOCUMENT_KEY_POLICY: u32 = 16;
+/// Policy bit marking the listener of an edited attribute
+/// (`Engine.attr_edited` in `roc-signals`): the program takes the text it is
+/// sent as the attribute's value, and answers only when it wants another.
+pub const EDITED_POLICY: u32 = 64;
 /// Listener payload kind for keyboard events (`Engine.on_key` / `Engine.on_document_key`).
 pub const KEY_LISTENER_KIND: u8 = 4;
 #[derive(Clone)]
@@ -674,6 +678,14 @@ impl Tree {
         let route = std::iter::successors(Some(key), |&key| self.node(key).parent)
             .find_map(|key| self.node(key).id)?;
         Some((route, listener))
+    }
+
+    /// Take `value` as what the program knows the attribute to be. It is no
+    /// change for the view, which shows the value already.
+    pub(crate) fn assume_attr(&mut self, key: Key, name: &str, value: &str) {
+        if let Some(node) = self.nodes.get_mut(&key) {
+            node.set_attr(name.to_owned(), Some(value.to_owned()));
+        }
     }
 
     pub fn caption(&self, key: Key) -> String {

@@ -4,7 +4,7 @@
 use crate::Result;
 use crate::batch::{self, Applied, Effect, NAMES, OPCODES};
 use crate::event;
-use crate::tree::{Changes, Key, Kind, Tree};
+use crate::tree::{Changes, EDITED_POLICY, Key, Kind, Tree};
 use roc_gui_observe::{self as observe, Recorder};
 use std::collections::VecDeque;
 
@@ -197,6 +197,20 @@ impl Session {
             return Ok(false);
         };
         self.event(node, listener.handler, &payload(listener.kind))?;
+        Ok(true)
+    }
+
+    /// Deliver a person's edit of the attribute `name`. Afterwards the
+    /// attribute is the text to show: the edit, or what the program made of
+    /// it. Answers whether anything listened.
+    pub fn edit(&mut self, key: Key, name: &str, event: &str, text: &str) -> Result<bool> {
+        let Some((node, listener)) = self.tree.mounted_event(key, event) else {
+            return Ok(false);
+        };
+        if listener.policies & EDITED_POLICY != 0 {
+            self.tree.assume_attr(key, name, text);
+        }
+        self.event(node, listener.handler, text.as_bytes())?;
         Ok(true)
     }
 
