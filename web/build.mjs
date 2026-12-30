@@ -16,6 +16,18 @@ import { fileURLToPath } from "node:url";
 const web = dirname(fileURLToPath(import.meta.url));
 const root = dirname(web);
 const TARGET = "wasm32-unknown-unknown";
+// What Rust and Roc emit. With more, wasm-opt writes encodings that browsers
+// still keep behind a flag.
+const FEATURES = [
+  "bulk-memory",
+  "bulk-memory-opt",
+  "multivalue",
+  "mutable-globals",
+  "nontrapping-float-to-int",
+  "reference-types",
+  "sign-ext",
+  "simd",
+].map((feature) => `--enable-${feature}`);
 
 const words = process.argv.slice(2);
 const release = words.includes("--release");
@@ -65,7 +77,7 @@ run("wasm-bindgen", [
 ]);
 if (release) {
   for (const module of [app, join(site, "host_bg.wasm")]) {
-    run("wasm-opt", ["-Oz", "--all-features", "--strip-debug", "--strip-producers", module, "-o", module]);
+    run("wasm-opt", ["-Oz", ...FEATURES, "--strip-debug", "--strip-producers", module, "-o", module]);
   }
 }
 
