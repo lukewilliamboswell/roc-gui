@@ -409,9 +409,9 @@ mod tests {
         let rows = lock(&kept.0);
         let status = |family: &str| {
             let family = Value::Text(family.into());
-            let row = rows.iter().find(|row| {
-                row.family == Family::MeasurementStatus && row.values[0] == family
-            });
+            let row = rows
+                .iter()
+                .find(|row| row.family == Family::MeasurementStatus && row.values[0] == family);
             row.unwrap().values[1..].to_vec()
         };
         assert_eq!(status("logs")[0], Value::Text("partial".into()));

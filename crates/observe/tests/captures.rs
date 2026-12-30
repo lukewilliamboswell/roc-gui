@@ -37,14 +37,22 @@ fn work(recorder: &Recorder) {
 #[test]
 fn a_file_can_be_read_while_it_is_recorded_and_is_whole_at_the_end() {
     let path = place("live.db");
-    let recorder = record_file(&path, Full::Wait, vec![("display", "headless".into())], vec![])
-        .unwrap();
+    let recorder = record_file(
+        &path,
+        Full::Wait,
+        vec![("display", "headless".into())],
+        vec![],
+    )
+    .unwrap();
     assert!(record_file(&path, Full::Wait, vec![], vec![]).is_err());
     work(&recorder);
     let reader = Connection::open(&path).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while number(&reader, "SELECT count(*) FROM logs") == 0 {
-        assert!(std::time::Instant::now() < deadline, "nothing was committed");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "nothing was committed"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let ended = "SELECT count(*) FROM metadata WHERE key = 'final_state'";

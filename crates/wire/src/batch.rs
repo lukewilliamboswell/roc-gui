@@ -8,6 +8,49 @@ use crate::tree::{Key, Tree};
 /// The number of opcodes a batch can count, including the unused zero.
 pub const OPCODES: usize = 39;
 
+/// Each opcode's name in the protocol. Those without one are rejected.
+pub const NAMES: [&str; OPCODES] = [
+    "",
+    "INST",
+    "TEXT",
+    "HATTR",
+    "MOVE",
+    "REMOVE",
+    "CLEAR",
+    "TEMPLATE",
+    "ELEM",
+    "ATTR",
+    "TEXTNODE",
+    "LISTEN",
+    "SETTEXT",
+    "",
+    "CANCEL",
+    "",
+    "",
+    "",
+    "REF",
+    "",
+    "",
+    "PROP",
+    "HPROP",
+    "RELEASE",
+    "TRANSITION",
+    "GUARD",
+    "COMMENT",
+    "",
+    "STARTUP",
+    "STARTUP_ACK",
+    "STARTUP_COMPLETE",
+    "OPPORTUNITY",
+    "SERVICE_FX",
+    "SERVICE_CMD",
+    "SERVICE_WAIT",
+    "SERVICE_SEND",
+    "SERVICE_DROP",
+    "NOTICE",
+    "UNLISTEN",
+];
+
 /// A service request or command before the host gives it to a service.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {

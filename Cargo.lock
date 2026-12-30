@@ -3910,6 +3910,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "png",
+ "roc-gui-observe",
  "roc-gui-view",
  "roc-gui-wire",
 ]
@@ -3931,12 +3932,16 @@ version = "0.0.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "roc-gui-observe",
  "roc-gui-wire",
 ]
 
 [[package]]
 name = "roc-gui-wire"
 version = "0.0.1"
+dependencies = [
+ "roc-gui-observe",
+]
 
 [[package]]
 name = "roxmltree"
