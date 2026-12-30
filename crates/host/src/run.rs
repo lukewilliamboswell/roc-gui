@@ -63,6 +63,10 @@ impl Host for Native {
         eprintln!("roc-gui: {reason}");
         std::process::exit(EXIT_FAULT);
     }
+
+    fn primary_is_command(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
 }
 
 /// What the program learns of its surroundings. A run with steps gets fixed

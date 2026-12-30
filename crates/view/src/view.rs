@@ -2,7 +2,7 @@
 
 use crate::look::{Fonts, Theme};
 use crate::part::{Draw, Drawn, Shared};
-use crate::semantics::Place;
+use crate::semantics::{self, Place};
 use crate::vocabulary;
 use gpui::{
     App, Context, InteractiveElement, IntoElement, KeyDownEvent, Render, Styled, Window,
@@ -24,6 +24,9 @@ pub trait Host {
     fn perform(&self, effect: Effect, cx: &mut App);
     /// The application can't go on. `reason` is a sentence for a developer.
     fn fault(&self, reason: &str, cx: &mut App);
+    /// Whether the person's primary shortcut key is Command, and not Control.
+    /// A browser learns this only when it runs.
+    fn primary_is_command(&self) -> bool;
 }
 
 pub struct AppView {
@@ -40,11 +43,21 @@ impl AppView {
         // Every part draws in the colors of the appearance.
         cx.observe_window_appearance(window, |_, window, _| window.refresh())
             .detach();
+        // A window sends its keys to whatever has focus, and to nothing when
+        // nothing has. The view itself has it whenever no control does, so
+        // shortcuts and Tab work from the first frame.
+        let rest = cx.focus_handle();
+        window.focus(&rest, cx);
+        cx.on_focus_lost(window, |view, window, cx| {
+            window.focus(&view.shared.rest, cx);
+        })
+        .detach();
         let mut view = Self {
             shared: Rc::new(Shared {
                 session,
                 host,
                 app: cx.weak_entity(),
+                rest,
                 fonts: Fonts::new(cx),
                 places: RefCell::default(),
                 focus: RefCell::default(),
@@ -122,7 +135,7 @@ impl AppView {
                             RefOp::Focus | RefOp::FocusSelect | RefOp::FocusWithoutScroll => {
                                 self.focus_key(key, window, cx)
                             }
-                            RefOp::Blur => window.blur(cx),
+                            RefOp::Blur => window.focus(&self.shared.rest, cx),
                             _ => {}
                         }
                     }
@@ -167,11 +180,53 @@ impl AppView {
         Ok(())
     }
 
+    /// Take a key press that no control took: a shortcut first, and then Tab,
+    /// which moves the focus.
+    fn key_down(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hear(press, window, cx) {
+            return;
+        }
+        let held = press.keystroke.modifiers;
+        if press.keystroke.key == "tab" && !(held.control || held.alt || held.platform) {
+            self.step_focus(!held.shift, window, cx);
+            // The browser or window system would move focus on its own.
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    /// Move the focus to the next or the previous control in reading order,
+    /// and around at the end.
+    fn step_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let stops = {
+            let session = self.shared.session.borrow();
+            let places = self.shared.places.borrow();
+            semantics::stops(session.tree())
+                .into_iter()
+                .filter(|key| places.contains_key(key))
+                .collect::<Vec<_>>()
+        };
+        let Some(last) = stops.len().checked_sub(1) else {
+            return;
+        };
+        let now = self
+            .focused(window)
+            .and_then(|key| stops.iter().position(|&stop| stop == key));
+        let next = match (now, forward) {
+            (Some(at), true) if at < last => at + 1,
+            (Some(at), false) if at > 0 => at - 1,
+            (_, true) => 0,
+            (_, false) => last,
+        };
+        self.focus_key(stops[next], window, cx);
+    }
+
     /// Offer a key press to the shortcuts of the whole window, the most
-    /// recently mounted first.
-    fn hear(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// recently mounted first. Answers whether one took it.
+    fn hear(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let pressed = modifiers(&press.keystroke.modifiers);
         let key = wire_key(&press.keystroke);
+        let command = self.shared.host.primary_is_command();
         let heard = {
             let session = self.shared.session.borrow();
             let tree = session.tree();
@@ -179,16 +234,14 @@ impl AppView {
                 .find_map(|(at, node, listener)| {
                     let entries = keymap::decode(tree.node(at).attr("keymap-down")?).ok()?;
                     let entry = entries.into_iter().find(|entry| match &entry.chord {
-                        Some(chord) => {
-                            keymap::hears(chord, &key, pressed, cfg!(target_os = "macos"))
-                        }
+                        Some(chord) => keymap::hears(chord, &key, pressed, command),
                         None => true,
                     })?;
                     Some((node, listener, entry))
                 })
         };
         let Some((node, listener, entry)) = heard else {
-            return;
+            return false;
         };
         let chord = entry.chord.unwrap_or_else(|| event::Chord {
             key: key.clone(),
@@ -212,6 +265,7 @@ impl AppView {
             .borrow_mut()
             .event(node, listener.handler, &payload);
         self.settle(result, window, cx);
+        true
     }
 }
 
@@ -222,6 +276,7 @@ impl Render for AppView {
         let tree = session.tree();
         let root = div()
             .id("app")
+            .track_focus(&self.shared.rest)
             .size_full()
             .flex()
             .flex_col()
@@ -229,9 +284,9 @@ impl Render for AppView {
             .text_color(theme.ink)
             .text_size(px(14.))
             .font_family(self.shared.fonts.text.clone())
-            .on_key_down(
-                cx.listener(|this, press: &KeyDownEvent, window, cx| this.hear(press, window, cx)),
-            );
+            .on_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| {
+                this.key_down(press, window, cx)
+            }));
         Draw::new(&self.shared, tree, window).root(root, &tree.node(ROOT).children.to_vec(), cx)
     }
 }

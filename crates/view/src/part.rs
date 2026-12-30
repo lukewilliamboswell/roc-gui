@@ -36,6 +36,8 @@ pub struct Shared {
     pub session: Rc<RefCell<Session>>,
     pub host: Rc<dyn Host>,
     pub app: WeakEntity<AppView>,
+    /// Has keyboard focus while no control does.
+    pub rest: FocusHandle,
     pub fonts: Fonts,
     pub places: RefCell<HashMap<Key, Place>>,
     pub focus: RefCell<HashMap<Key, FocusHandle>>,

@@ -62,6 +62,8 @@ pub struct Element {
     pub role_name: &'static str,
     /// Whether the text inside is the element's name when it has no label.
     pub named_by_text: bool,
+    /// Whether the keyboard can reach it.
+    pub focusable: bool,
 }
 
 pub const ELEMENTS: &[Element] = &[
@@ -72,6 +74,7 @@ pub const ELEMENTS: &[Element] = &[
         role: Some(Role::Window),
         role_name: "window",
         named_by_text: false,
+        focusable: false,
     },
     Element {
         tag: "gui-column",
@@ -80,6 +83,7 @@ pub const ELEMENTS: &[Element] = &[
         role: Some(Role::Group),
         role_name: "group",
         named_by_text: false,
+        focusable: false,
     },
     Element {
         tag: "gui-row",
@@ -88,6 +92,7 @@ pub const ELEMENTS: &[Element] = &[
         role: Some(Role::Group),
         role_name: "group",
         named_by_text: false,
+        focusable: false,
     },
     Element {
         tag: "gui-text",
@@ -96,6 +101,7 @@ pub const ELEMENTS: &[Element] = &[
         role: Some(Role::Label),
         role_name: "text",
         named_by_text: true,
+        focusable: false,
     },
     Element {
         tag: "gui-button",
@@ -104,6 +110,7 @@ pub const ELEMENTS: &[Element] = &[
         role: Some(Role::Button),
         role_name: "button",
         named_by_text: true,
+        focusable: true,
     },
     Element {
         tag: "gui-shortcut",
@@ -112,6 +119,7 @@ pub const ELEMENTS: &[Element] = &[
         role: None,
         role_name: "shortcut",
         named_by_text: false,
+        focusable: false,
     },
 ];
 

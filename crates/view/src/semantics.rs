@@ -28,6 +28,20 @@ pub fn enabled(node: &Node) -> bool {
     node.attr("enabled") != Some("false")
 }
 
+/// The controls that keyboard focus can rest on, in reading order.
+pub fn stops(tree: &Tree) -> Vec<Key> {
+    let mut found = Vec::new();
+    let mut pending = vec![ROOT];
+    while let Some(key) = pending.pop() {
+        let node = tree.node(key);
+        if element(node).is_some_and(|known| known.focusable) && enabled(node) {
+            found.push(key);
+        }
+        pending.extend(node.children.iter().rev());
+    }
+    found
+}
+
 /// Every element with this role and name, in document order.
 pub fn find(tree: &Tree, role: &str, wanted: &str) -> Vec<Key> {
     let mut found = Vec::new();

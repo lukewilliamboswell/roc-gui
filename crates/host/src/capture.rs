@@ -18,6 +18,10 @@ impl Host for Still {
     fn fault(&self, reason: &str, _: &mut App) {
         eprintln!("roc-gui: {reason}");
     }
+
+    fn primary_is_command(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
 }
 
 pub fn write(

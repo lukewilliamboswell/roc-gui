@@ -1,7 +1,10 @@
 //! A program made of canned answers, shown in an offscreen window.
 #![allow(dead_code)]
 
-use gpui::{App, AppContext, TestAppContext, WindowHandle, px, size};
+use gpui::{
+    App, AppContext, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext,
+    WindowHandle, px, size,
+};
 use roc_gui_view::{AppView, Drawn, Host};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::build::Commands;
@@ -48,7 +51,9 @@ fn batch(commands: &Commands) -> Vec<u8> {
     [&[0], commands.bytes()].concat()
 }
 
-struct Strict;
+struct Strict {
+    command: bool,
+}
 
 impl Host for Strict {
     fn perform(&self, effect: Effect, _: &mut App) {
@@ -57,6 +62,10 @@ impl Host for Strict {
 
     fn fault(&self, reason: &str, _: &mut App) {
         panic!("{reason}");
+    }
+
+    fn primary_is_command(&self) -> bool {
+        self.command
     }
 }
 
@@ -67,7 +76,19 @@ pub struct Bench {
 }
 
 impl Bench {
-    pub fn new(mount: &Commands, mut answer: impl FnMut(u32, u32, &[u8]) -> Commands + 'static) -> Self {
+    pub fn new(
+        mount: &Commands,
+        answer: impl FnMut(u32, u32, &[u8]) -> Commands + 'static,
+    ) -> Self {
+        Self::with(false, mount, answer)
+    }
+
+    /// Say whether the person's primary shortcut key is Command.
+    pub fn with(
+        command: bool,
+        mount: &Commands,
+        mut answer: impl FnMut(u32, u32, &[u8]) -> Commands + 'static,
+    ) -> Self {
         let heard = Heard::default();
         let script = Script {
             mount: batch(mount),
@@ -82,7 +103,12 @@ impl Bench {
         let window = cx
             .open_headless_window(size(px(800.), px(600.)), |window, cx| {
                 cx.new(|cx| {
-                    AppView::new(Rc::new(RefCell::new(session)), Rc::new(Strict), window, cx)
+                    AppView::new(
+                        Rc::new(RefCell::new(session)),
+                        Rc::new(Strict { command }),
+                        window,
+                        cx,
+                    )
                 })
             })
             .unwrap();
@@ -108,6 +134,33 @@ impl Bench {
             })
             .unwrap();
         self.draw();
+    }
+
+    /// Press and release a key, then draw.
+    pub fn press(&mut self, keys: &'static str) {
+        let keystroke = Keystroke::parse(keys).expect("a keystroke");
+        self.cx
+            .update_window(self.window.into(), |_, window, cx| {
+                let down = PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                });
+                window.dispatch_event(down, cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            })
+            .unwrap();
+        self.draw();
+    }
+
+    /// The wire id of the node that has focus.
+    pub fn focused(&mut self) -> Option<u32> {
+        self.window
+            .update(&mut self.cx, |view, window, _| {
+                let key = view.focused(window)?;
+                view.session().borrow().tree().id(key)
+            })
+            .unwrap()
     }
 
     pub fn drawn(&mut self) -> Drawn {
