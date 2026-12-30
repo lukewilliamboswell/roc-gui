@@ -95,6 +95,7 @@ pub fn finish(state: &'static str) -> bool {
 
 /// Stop the process on a defect.
 pub fn stop(state: &'static str) -> ! {
+    crate::drive::stopped();
     finish(state);
     std::process::exit(crate::EXIT_FAULT)
 }

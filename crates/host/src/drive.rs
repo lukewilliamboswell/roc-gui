@@ -13,6 +13,7 @@ use roc_gui_observe::{SpecStep, SpecWork};
 use roc_gui_view::steps::{self, Found, Line, Locator, Step, escape, outline};
 use roc_gui_view::{AppView, semantics};
 use roc_gui_wire::tree::Key;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Why a step was not carried out.
 enum Trouble {
@@ -40,6 +41,18 @@ struct Driver<'a> {
 /// The deterministic counters by name. `None` was not measured.
 type Counts = Vec<(&'static str, Option<u64>)>;
 
+/// The line of the step under way, from 1.
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+/// Say which step was under way when the application broke.
+pub fn stopped() {
+    let line = CURRENT.load(Ordering::Relaxed);
+    if line > 0 {
+        let reason = "the application stopped on a defect";
+        say(line, "stopped", &[reason.into()]);
+    }
+}
+
 /// Run every step, and answer the status to exit with.
 pub async fn run(lines: &[Line], window: WindowHandle<AppView>, cx: &mut AsyncApp) -> i32 {
     let mut driver = Driver {
@@ -53,6 +66,7 @@ pub async fn run(lines: &[Line], window: WindowHandle<AppView>, cx: &mut AsyncAp
         return EXIT_FAULT;
     }
     for line in lines {
+        CURRENT.store(line.number, Ordering::Relaxed);
         let recorder = crate::observing::recorder();
         let start_ns = recorder.now();
         let result = driver.step(&line.step).await;
