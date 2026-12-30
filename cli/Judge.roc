@@ -1,0 +1,261 @@
+import Sexp
+import Spec
+
+## What a run showed, against what its specification expects. Pure: it reads
+## the host's standard output, which `crates/host/src/drive.rs` writes.
+##
+## The host prints `@LINE verb` for each step that has something to say and
+## then its answer, each line after a `|`. It ends with `@done`. A step that
+## can't be carried out prints `@LINE failed`, one that can't be used
+## `@LINE unusable`, and one in which the application broke `@LINE stopped`,
+## each with the reason.
+Judge := [].{
+
+	Run : { seen : List({ line : U64, verb : Str, lines : List(Str) }), done : Bool }
+
+	## `Failed` is an expectation or an action that did not hold. `Unusable`
+	## is a specification that this host can't run.
+	Verdict : [Passed, Failed(List(Sexp.Problem)), Unusable(List(Sexp.Problem)), Unfinished(List(Sexp.Problem))]
+
+	read : Str -> Run
+	read = |printed| {
+		var $seen = []
+		var $done = Bool.False
+		for line in printed.split_on("\n") {
+			if line == "@done" {
+				$done = Bool.True
+			} else if line.starts_with("@") {
+				match line.drop_prefix("@").split_first(" ") {
+					Ok({ before, after }) => {
+						$seen = $seen.append({ line: U64.from_str(before) ?? 0, verb: after, lines: [] })
+					}
+					Err(_) => {}
+				}
+			} else if line.starts_with("|") {
+				match $seen {
+					[.. as before, last] => {
+						$seen = before.append({ ..last, lines: last.lines.append(line.drop_prefix("|")) })
+					}
+					[] => {}
+				}
+			}
+		}
+		{ seen: $seen, done: $done }
+	}
+
+	judge : Spec.Lowered, Run -> Verdict
+	judge = |{ lines, .. }, run| {
+		# Where the application stopped, if the host could still say it.
+		halted = run.seen.any(|entry| entry.verb == "stopped")
+		stops = |verb| run.seen.keep_if(|entry| entry.verb == verb).map(
+			|entry| {
+				pos = match lines.find_first(|given| given.line == entry.line) {
+					Ok({ step, .. }) => step.pos
+					Err(_) => { line: 1, column: 1 }
+				}
+				{ pos, message: with_nearest(reason(entry.lines), entry.lines) }
+			},
+		)
+		unusable = stops("unusable")
+		if !unusable.is_empty() {
+			return Unusable(unusable)
+		}
+		unmet = lines.keep_oks(
+			|{ line, step }| match run.seen.find_first(|entry| entry.line == line and !["failed", "stopped"].contains(entry.verb)) {
+				Ok(entry) => match met(step.op, entry.lines) {
+					Ok({}) => Err(Met)
+					Err(message) => Ok({ pos: step.pos, message })
+				}
+				# The run stopped before this step, and says where.
+				Err(_) => Err(NotReached)
+			},
+		)
+		stopped = stops("failed")
+		problems = unmet.concat(stopped).concat(stops("stopped"))
+		if halted or (!run.done and stopped.is_empty()) {
+			Unfinished(problems)
+		} else if problems.is_empty() {
+			Passed
+		} else {
+			Failed(problems)
+		}
+	}
+
+	## The specification with each tree that differs replaced by the one the
+	## run showed, an element to a line.
+	update : Str, Spec.Lowered, Run -> Str
+	update = |source, { lines, .. }, run| {
+		edits = lines.keep_oks(
+			|{ line, step }| match step.op {
+				ExpectTree(_, { start, end, column, .. }) => {
+					entry = run.seen.find_first(|given| given.line == line and given.verb == "tree") ? |_| Same
+					if met(step.op, entry.lines).is_ok() and !is_blank(step.op) {
+						return Err(Same)
+					}
+					if reason(entry.lines).starts_with("count ") {
+						return Err(Same)
+					}
+					pad = Str.repeat(" ", column - 1)
+					Ok({ start, end, text: Str.join_with(entry.lines, "\n${pad}") })
+				}
+				_ => Err(Same)
+			},
+		)
+		bytes = source.to_utf8()
+		var $out = []
+		var $at = 0.U64
+		for { start, end, text } in edits {
+			$out = $out.concat(bytes.sublist({ start: $at, len: start - $at })).concat(text.to_utf8())
+			$at = end
+		}
+		Str.from_utf8_lossy($out.concat(bytes.drop_first($at)))
+	}
+
+	## The counters that a `work` step printed.
+	counts : List(Str) -> List((Str, U64))
+	counts = |lines| lines.keep_oks(
+		|line| match line.split_on(" ") {
+			[name, count] => U64.from_str(count).map_ok(|n| (name, n)).map_err(|_| Other)
+			_ => Err(Other)
+		},
+	)
+
+	located : Str, Sexp.Problem -> Str
+	located = |file, { pos, message }| "${file}:${pos.line.to_str()}:${pos.column.to_str()}: ${message}"
+}
+
+is_blank : Spec.Op -> Bool
+is_blank = |op|
+	match op {
+		ExpectTree(_, { want: Sym("_", _), .. }) => Bool.True
+		_ => Bool.False
+	}
+
+reason : List(Str) -> Str
+reason = |lines| unescape(lines.first() ?? "")
+
+unescape : Str -> Str
+unescape = |text| {
+	# A stand-in keeps an escaped backslash apart from the other escapes.
+	mark = "\u(1)"
+	text.replace_each("\\\\", mark).replace_each("\\t", "\t").replace_each("\\n", "\n").replace_each(mark, "\\")
+}
+
+## The values that follow `key` at the start of a line.
+values : List(Str), Str -> List(Str)
+values = |lines, key| lines.keep_if(|line| line.starts_with("${key} ")).map(|line| unescape(line.drop_prefix("${key} ")))
+
+value : List(Str), Str -> Str
+value = |lines, key| values(lines, key).first() ?? ""
+
+with_nearest : Str, List(Str) -> Str
+with_nearest = |message, lines| {
+	near = Sexp.nearest(value(lines, "wanted"), values(lines, "candidate"))
+	if (near.is_empty()) message else "${message}; the nearest are ${Str.join_with(near.map(Sexp.quote), ", ")}"
+}
+
+met : Spec.Op, List(Str) -> Try({}, Str)
+met = |op, lines| {
+	count = U64.from_str(value(lines, "count")) ?? 0
+	one = |at|
+		if count == 1 {
+			Ok({})
+		} else {
+			Err(with_nearest("expected one ${Spec.show_loc(at)}, saw ${if (count == 0) "none" else count.to_str()}", lines))
+		}
+	property = |at, key, want, message| {
+		one(at)?
+		if (value(lines, key) == want) Ok({}) else Err("expected ${Spec.show_loc(at)} ${message}")
+	}
+	match op {
+		ExpectVisible(at) => property(at, "shown", "true", "to be visible, but it is outside the window")
+		ExpectAbsent(at) => if (count == 0) Ok({}) else Err("expected no ${Spec.show_loc(at)}, saw ${count.to_str()}")
+		ExpectCount(at, want) => if (count == want) Ok({}) else Err(with_nearest("expected ${want.to_str()} of ${Spec.show_loc(at)}, saw ${count.to_str()}", if (count == 0) lines else []))
+		ExpectText(at, want) => property(at, "text", want, "to show ${Sexp.quote(want)}, saw ${Sexp.quote(value(lines, "text"))}")
+		ExpectDisabled(at, want) => property(at, "enabled", if (want) "false" else "true", if (want) "to be disabled, but it can be used" else "to be usable, but it is disabled")
+		ExpectFocused(at) => property(at, "focused", "true", "to have the keyboard focus, but it does not")
+		ExpectTree(at, { want, .. }) => {
+			if reason(lines).starts_with("count ") {
+				return one(at)
+			}
+			got = Sexp.read(Str.join_with(lines, "\n")) ? |_| "the host printed a tree that can't be read"
+			Sexp.matches(want, got).map_err(|message| "${message} (to accept what it shows now, run the test with --update)")
+		}
+		ExpectWork(rules) => {
+			broken = rules.keep_if(
+				|{ counter, bound, count: limit }| {
+					saw = value(lines, counter)
+					match U64.from_str(saw) {
+						Ok(n) => !(
+							match bound {
+								AtMost => n <= limit
+								Exactly => n == limit
+								AtLeast => n >= limit
+							}
+						)
+						# What was not measured can't meet a bound.
+						Err(_) => Bool.True
+					}
+				},
+			)
+			if broken.is_empty() {
+				return Ok({})
+			}
+			told = broken.map(
+				|given| {
+					saw = value(lines, given.counter)
+					"expected ${Spec.show_rule(given)}, saw ${if (saw.is_empty()) "no measurement" else saw}"
+				},
+			)
+			Err("${Str.join_with(told, ", ")} (the step before did ${Str.join_with(lines, ", ")})")
+		}
+		_ => Ok({})
+	}
+}
+
+# ------------------------------------------------------------------- tests
+
+## The problems of one step, when the host answers `lines` to it.
+told : Str, List(Str) -> List(Str)
+told = |given, lines| {
+	parsed = Spec.parse("(test \"t\" (steps ${given}))") ?? crash "the test's own specification"
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "" })
+	printed = Str.join_with(["@2 answer"].concat(lines.map(|line| "|${line}")).append("@done"), "\n")
+	match Judge.judge(spec, Judge.read(printed)) {
+		Passed => []
+		Failed(problems) => problems.map(|problem| problem.message)
+		_ => ["another verdict"]
+	}
+}
+
+found = ["count 1", "text Save\\tas", "enabled true", "shown true", "focused false"]
+
+expect told("(expect-visible (button \"Save\"))", found) == []
+expect told("(expect-text (button \"Save\") \"Save\\tas\")", found) == []
+expect told("(expect-text (button) \"Go\")", found) == ["expected (button) to show \"Go\", saw \"Save\\tas\""]
+expect told("(expect-disabled (button) true)", found) == ["expected (button) to be disabled, but it can be used"]
+expect told("(expect-absent (button \"Save\"))", found) == ["expected no (button \"Save\"), saw 1"]
+expect told("(expect-visible (button \"Svae\"))", ["count 0", "wanted Svae", "candidate Open", "candidate Save"]) == ["expected one (button \"Svae\"), saw none; the nearest are \"Save\", \"Open\""]
+expect told("(expect-work (turns = 1) (commands <= 4) (allocations <= 9))", ["turns 1", "commands 5"]) == ["expected commands <= 4, saw 5, expected allocations <= 9, saw no measurement (the step before did turns 1, commands 5)"]
+expect told("(expect-dump (window (text \"1\")))", ["(window", "  (text \"2\"))"]).first().map_ok(|message| message.starts_with("at window/text#1: expected \"1\", saw \"2\"")) == Ok(Bool.True)
+
+## An action that could not be done is a failure at its own place, and the
+## steps after it are not judged.
+expect {
+	parsed = Spec.parse("(test \"t\" (steps (click (button \"a\")) (expect-visible (button \"b\"))))") ?? crash "parse"
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "" })
+	judged = |printed| Judge.judge(spec, Judge.read(printed))
+	judged("@2 failed\n|no (button \"a\")\n") == Failed([{ pos: { line: 1, column: 18 }, message: "no (button \"a\")" }])
+		and judged("@2 unusable\n|there is no role \"button\"\n") == Unusable([{ pos: { line: 1, column: 18 }, message: "there is no role \"button\"" }])
+		and judged("") == Unfinished([])
+}
+
+## `--update` writes a tree where one was asked for, and leaves one that
+## matches as it was written.
+expect {
+	source = "(test \"t\"\n  (steps\n    (expect-dump _) ; first\n    (expect-tree (row) (row _))))"
+	parsed = Spec.parse(source) ?? crash "parse"
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "" })
+	run = Judge.read("@2 tree\n|(window\n|  (text \"é\"))\n@3 tree\n|(row 1)\n@done\n")
+	Judge.update(source, spec, run) == "(test \"t\"\n  (steps\n    (expect-dump (window\n                   (text \"é\"))) ; first\n    (expect-tree (row) (row _))))"
+}

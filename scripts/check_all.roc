@@ -102,7 +102,8 @@ main! = |args| {
 	# the platform's among them. Every root runs, so one report names them all.
 	Stdout.line!("\n== Applications")?
 	var $failed = []
-	for root in applications {
+	# The gui tool is checked like an application, though it uses another platform.
+	for root in applications.append("cli/main.roc") {
 		for command in [["check", "--no-cache", root], ["test", "--no-cache", root]] {
 			Stdout.line!("+ roc ${Str.join_with(command, " ")}")?
 			if Cmd.new("roc").args(command.map(OsStr.from_str)).inherit_stdio().run!()?.status != Exited(0) {

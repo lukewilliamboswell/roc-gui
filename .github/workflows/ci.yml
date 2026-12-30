@@ -126,7 +126,7 @@ jobs:
       - run: blueprint run lint
       - run: blueprint run build
       # Run the staged host against the runner's native Mesa driver and loader.
-      - run: python3 scripts/headless_wayland.py -- python3 scripts/run_specs.py --skip-host-build --only semantic --jobs 2 --timeout 300
+      - run: blueprint run test
 
   # Each target's host is produced once; its tests wait only for that host.
   host-x64glibc:
@@ -206,8 +206,7 @@ jobs:
             scripts/test_cargo_build_evidence.py \
             scripts/test_git_cargo_sources.py \
             scripts/test_macos_interfaces.py \
-            scripts/test_gpui_smoke.py \
-            scripts/test_window_routing.py
+            scripts/test_gpui_smoke.py
 
   native-x64glibc:
     needs: [resolve, host-x64glibc]
@@ -220,7 +219,7 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/native.yml
-    with: { os: macos-15, target: arm64mac, smoke_executable: counter, window: true, missing_shots: --allow-missing-shots, nightly-tag: "${{ needs.resolve.outputs.nightly-tag }}" }
+    with: { os: macos-15, target: arm64mac, smoke_executable: counter, window: true, nightly-tag: "${{ needs.resolve.outputs.nightly-tag }}" }
   native-x64mingw:
     needs: [resolve, host-x64mingw]
     permissions:

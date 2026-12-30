@@ -160,7 +160,7 @@ downloads schemas during validation.
 ----
 python3 scripts/run_cargo.py test --locked --package roc-gui-host
 roc check examples/counter/main.roc
-python3 scripts/run_specs.py 'examples/counter/specs/*.scm'
+roc cli/main.roc test examples/counter-tea
 ----
 
 `roc check` answers whether a program type-checks, which is not the same

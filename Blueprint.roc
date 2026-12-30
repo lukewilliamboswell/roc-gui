@@ -99,7 +99,7 @@ config = [
 	Shell("default", [Use("dev")]),
 	Task("check", [Use("scripts"), Run(["scripts/check_all.roc"])]),
 	Task("build", [Use("dev"), Run(["scripts/build.roc"])]),
-	Task("test", [Use("dev"), Run(["python3", "scripts/run_specs.py", "--roc", "roc"])]),
+	Task("test", [Use("dev"), Run(["roc", "cli/main.roc", "test", "examples/counter-tea"])]),
 	Task("lint", [Use("dev"), Run(["python3", "scripts/run_cargo.py", "clippy", "--locked", "--package", "roc-gui-host", "--all-targets", "--no-deps", "--", "-D", "warnings"])]),
 	Task("docs", [Use("docs"), Run(["roc-docs", "build", "--workspace", ".", "--pdf-filename", "roc-gui.pdf", "--site-url", "https://lukewilliamboswell.github.io/roc-gui/", "--api-entrypoint", "platform/main.roc"])]),
 	Task("bootstrap", [Use("scripts"), Run(["scripts/bootstrap.roc"])]),

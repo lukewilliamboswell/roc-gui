@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import runpy
 import subprocess
 from pathlib import Path
 import tempfile
@@ -130,41 +129,13 @@ class CompilerInstallationTests(unittest.TestCase):
 
 
 class CompilerEnvironmentTests(unittest.TestCase):
-    def test_fixture_bootstrap_keeps_configuration_and_product_compilers_separate(self):
-        import run_specs
-        with tempfile.TemporaryDirectory() as temporary:
-            case = run_specs.Case(ROOT / 'examples/counter/specs/counting.scm',
-                                  ROOT / 'examples/counter/main.roc',
-                                  Path(temporary) / 'counter', Path(temporary) / 'counting.rgstats')
-            with patch.dict(os.environ, {'ROC': 'configuration-compiler'}), \
-                    patch('toolchain.compiler_version', return_value='product-compiler'), \
-                    patch('run_specs.subprocess.run', return_value=subprocess.CompletedProcess([], 0, '', '')) as command:
-                run_specs.build([case], 'product-compiler', True)
-            bootstrap = command.call_args_list[0]
-            self.assertEqual(bootstrap.args[0], ['blueprint', 'run', 'bootstrap'])
-            self.assertEqual(bootstrap.kwargs['env']['ROC'], 'configuration-compiler')
-            self.assertEqual(bootstrap.kwargs['env'][run_specs.APP_COMPILER], 'product-compiler')
-
-    def test_observatory_nested_runs_use_the_product_compiler(self):
-        generator = runpy.run_path(str(ROOT / 'examples/observatory/generate_fixture.py'))
-        with patch.dict(os.environ, {'ROC': 'configuration-compiler', 'ROC_GUI_APP_COMPILER': 'product-compiler'}), \
-                patch('subprocess.run') as command:
-            generator['run_specs'](['examples/counter/specs/counting.scm'], Path('fixture-output'))
-        arguments = command.call_args.args[0]
-        self.assertEqual(arguments[arguments.index('--roc') + 1], 'product-compiler')
-        self.assertEqual(command.call_args.kwargs['env']['ROC'], 'configuration-compiler')
-
-    def test_folder_rewatch_is_discovered_through_the_normal_spec_runner(self):
-        import run_specs
-        with tempfile.TemporaryDirectory() as temporary:
-            cases = run_specs.discover(['examples/observatory/specs/folder-rewatch.scm'], Path(temporary))
-        self.assertEqual([case.spec.relative_to(ROOT).as_posix() for case in cases],
-                         ['examples/observatory/specs/folder-rewatch.scm'])
-
     def test_every_application_has_specifications(self):
+        """Its own, or those of an application that names it as a peer."""
         for directory in ('examples', 'benchmarks'):
+            specs = {spec: spec.read_text(encoding='utf-8') for spec in (ROOT / directory).glob('*/specs/*.scm')}
             for app in (ROOT / directory).glob('*/main.roc'):
-                self.assertTrue(list(app.parent.glob('specs/*.scm')), str(app))
+                peer = f'"../{app.parent.name}"'
+                self.assertTrue(any(spec.parent.parent == app.parent or peer in text for spec, text in specs.items()), str(app))
 
     def test_archive_preserves_bytes_and_logical_names_reproducibly(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -195,23 +166,6 @@ class CompilerEnvironmentTests(unittest.TestCase):
                         self.assertEqual(hashlib.sha256(packed.read(prefix + alias['source'])).hexdigest(), alias['sha256'])
                 self.assertEqual(suite_archive.pack(plan, root / 'out').read_bytes(), first)
                 self.assertEqual((root / 'examples/demo/main.roc').read_text(), 'original')
-
-    def test_archived_runtime_reports_protocol_bytes_on_every_system(self):
-        program = (
-            "import pathlib,runpy,sys\n"
-            "script=sys.argv.pop()\n"
-            "sys.path.insert(0,str(pathlib.Path(script).parent))\n"
-            "sys.stderr.reconfigure(newline='\\r\\n')\n"
-            "runpy.run_path(script,run_name='__main__')\n"
-        )
-        ran = subprocess.run([sys.executable, '-c', program, str(ROOT / 'scripts/archived_semantic.py')],
-                             capture_output=True, timeout=10)
-        self.assertEqual(ran.returncode, 1)
-        self.assertEqual(ran.stdout, b'')
-        self.assertIn(b'FAIL semantic specification:', ran.stderr)
-        self.assertTrue(ran.stderr.endswith(b'\n'))
-        self.assertNotIn(b'\r', ran.stderr)
-        ran.stderr.decode('utf-8')
 
     def test_archive_refuses_symlink_sources(self):
         with tempfile.TemporaryDirectory() as temporary:

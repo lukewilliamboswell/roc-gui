@@ -4,6 +4,7 @@
 //! render the same `Session` through `AppView`.
 
 mod look;
+pub mod observe;
 pub mod semantics;
 pub mod steps;
 mod view;

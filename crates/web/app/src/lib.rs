@@ -34,9 +34,9 @@ thread_local! {
 }
 
 /// Tell a developer something that does not end the program.
-fn report(text: &str) {
+fn report(kind: &str, text: &str) {
     LOG.with_borrow_mut(|log| {
-        log.push_str(text);
+        log.push_str(&format!("[{kind}] {text}"));
         log.push('\n');
     });
 }
