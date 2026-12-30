@@ -13,7 +13,9 @@ SELECT
         WHEN lost.rows > 0 THEN lost.rows || ' rows were left out because the writer fell behind'
         WHEN state.value = 'complete' THEN 'the run ended normally and nothing was lost'
         WHEN state.value = 'failed' THEN 'a step could not be carried out, so the run ended early'
-        ELSE 'the run ended early: ' || state.value
+        WHEN state.value = 'crashed' THEN 'the application crashed, which ended the run early'
+        WHEN state.value = 'unusable' THEN 'the application refused what the steps ask for'
+        ELSE 'the application or the host stopped on a defect'
     END AS meaning
 FROM (SELECT 1)
 LEFT JOIN metadata AS state ON state.key = 'final_state'

@@ -37,6 +37,7 @@ Growth := [].{
 	## more than a power of 0.15 of the size. A linear cost is judged by what
 	## each added item costs, so that a fixed part can't hide growth: the
 	## items added last may cost a power of 0.15 more than those added first.
+	## Allocated bytes may cost 0.35 more, because a buffer that grows doubles.
 	fit : { counter : Str, declared : Declared, sizes : Three, counts : Three } -> Fit
 	fit = |{ counter, declared, sizes, counts }| {
 		least = floor(counter)
@@ -58,7 +59,8 @@ Growth := [].{
 					(1.0 + 2.0 * (ln(per_second) - ln(per_first)) / (ln(sizes.large.to_f64()) - ln(sizes.small.to_f64())), 1.0)
 				}
 		}
-		if power <= allowed + 0.15 {
+		slack = if (declared == Linear and counter == "allocated-bytes") 0.35 else 0.15
+		if power <= allowed + slack {
 			return Holds
 		}
 		saw = "${counts.small.to_str()}, ${counts.medium.to_str()} and ${counts.large.to_str()} at sizes ${sizes.small.to_str()}, ${sizes.medium.to_str()} and ${sizes.large.to_str()}"
@@ -145,3 +147,11 @@ expect fits(Linear, 1_020, 1_200, 3_000) == Holds
 expect fits(Linear, 20, 60, 60) == Holds
 
 expect fits(Linear, 100, 10_000, 1_000_000) != Holds
+
+# A list's buffer doubled between the last two sizes.
+expect Growth.fit({ counter: "allocated-bytes", declared: Linear, sizes: { small: 10, medium: 40, large: 160 }, counts: { small: 15_386, medium: 19_290, large: 40_026 } }) == Holds
+
+expect Growth.step({ declared: Constant, sizes, small: [("turns", 1), ("commands", 2)], medium: [("turns", 1), ("commands", 2)], large: [("turns", 0), ("commands", 0)] }).len() == 1
+
+# What one run did not measure is not judged.
+expect Growth.step({ declared: Constant, sizes, small: [("turns", 1), ("allocations", 9)], medium: [("turns", 1)], large: [("turns", 1), ("allocations", 900)] }) == []
