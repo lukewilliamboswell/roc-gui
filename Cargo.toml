@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/wire", "crates/view", "crates/host"]
+members = ["crates/observe", "crates/wire", "crates/view", "crates/host"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false }
+roc-gui-observe = { path = "crates/observe" }
 roc-gui-view = { path = "crates/view" }
 roc-gui-wire = { path = "crates/wire" }
 
@@ -22,6 +23,14 @@ khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42
 [profile.dev]
 debug = 0
 panic = "abort"
+
+# The recorder hashes the whole program and writes thousands of rows, which
+# would dominate what it measures if these were not optimised.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
 
 [profile.release]
 panic = "abort"
