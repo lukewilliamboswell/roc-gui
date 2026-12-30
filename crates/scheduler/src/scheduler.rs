@@ -545,6 +545,8 @@ struct Admitted {
     /// This attempt called a waiting effect, so
     /// it is never run again from the start.
     marked: bool,
+    /// Its key in the ready set while it is `Ready`.
+    ready_turn: u64,
 }
 
 impl Admitted {
@@ -600,8 +602,10 @@ pub struct Scheduler {
     /// pool). `admitted` holds the active set, so the scans over it stay
     /// bounded by the admission limit however many jobs wait.
     waiting: HashMap<u32, Admitted>,
-    /// The ready jobs by age, oldest first.
+    /// The ready jobs in the order they were woken. By age, jobs that give
+    /// up their slots in turn would pass every younger one.
     ready: BTreeMap<u64, u32>,
+    next_ready_turn: u64,
     /// Sum of `charged` over `waiting`.
     wait_pool: u64,
     /// A budget shrink left the waiting pool over its cap.
@@ -624,6 +628,7 @@ impl Scheduler {
             shrunk_over_budget: false,
             waiting: HashMap::new(),
             ready: BTreeMap::new(),
+            next_ready_turn: 0,
             wait_pool: 0,
             wait_shrunk: false,
             ready_streak: 0,
@@ -1098,7 +1103,7 @@ impl Scheduler {
         let job = self.waiting.remove(&id)?;
         self.wait_pool = self.wait_pool.saturating_sub(job.charged);
         if job.state == JobState::Ready {
-            self.ready.remove(&job.age);
+            self.ready.remove(&job.ready_turn);
         }
         Some(job)
     }
@@ -1191,7 +1196,7 @@ impl Scheduler {
             }
             job.claimed = true;
             if job.state == JobState::Ready {
-                self.ready.remove(&job.age);
+                self.ready.remove(&job.ready_turn);
             }
             return CancelAction::ClaimAbandon { id, owner_thread };
         }
@@ -1244,6 +1249,16 @@ impl Scheduler {
         }
     }
 
+    /// Stop job `id` whatever it says about being cancelled.
+    pub fn stop(&mut self, id: u32, now: Instant) -> CancelAction {
+        if let Some(job) = self.waiting.get_mut(&id) {
+            job.finish_on_cancel = false;
+        } else if let Some(job) = self.admitted.iter_mut().find(|job| job.id == id) {
+            job.finish_on_cancel = false;
+        }
+        self.cancel(id, now)
+    }
+
     /// Expire all queued and admitted jobs whose deadline is `<= now`.
     pub fn expire_deadlines(&mut self, now: Instant) -> Vec<DeadlineAction> {
         let mut actions = Vec::new();
@@ -1279,7 +1294,7 @@ impl Scheduler {
                 job.stopping = Some(StopReason::Timeout);
                 job.claimed = true;
                 if job.state == JobState::Ready {
-                    self.ready.remove(&job.age);
+                    self.ready.remove(&job.ready_turn);
                 }
                 actions.push(DeadlineAction::ClaimAbandon {
                     id: job.id,
@@ -1869,7 +1884,9 @@ impl Scheduler {
             return WokenWait::NotWaiting;
         }
         job.state = JobState::Ready;
-        self.ready.insert(job.age, id);
+        job.ready_turn = self.next_ready_turn;
+        self.next_ready_turn += 1;
+        self.ready.insert(job.ready_turn, id);
         let mut release = self.run_release(now);
         if let Some(pos) = release.resumed.iter().position(|job| job.id == id) {
             let resumed = release.resumed.remove(pos);
@@ -1878,7 +1895,7 @@ impl Scheduler {
         WokenWait::Ready(release)
     }
 
-    /// `readmitReady`: give the oldest ready job a slot. Its charge is in
+    /// `readmitReady`: give the job that was woken first a slot. Its charge is in
     /// the total already, so it needs only a slot, and the total within
     /// the budget (or no job active) after a shrink.
     fn readmit_ready(&mut self, now: Instant) -> Option<ResumedJob> {
@@ -1888,8 +1905,7 @@ impl Scheduler {
         if !self.admitted.is_empty() && self.total_u128() > u128::from(self.budget) {
             return None;
         }
-        let (&age, &id) = self.ready.iter().next()?;
-        self.ready.remove(&age);
+        let (_, id) = self.ready.pop_first()?;
         let mut job = self.waiting.remove(&id)?;
         self.wait_pool = self.wait_pool.saturating_sub(job.charged);
         job.state = JobState::Paused;
@@ -2035,6 +2051,7 @@ impl Scheduler {
             paused_since,
             slices: 0,
             marked: false,
+            ready_turn: 0,
         });
         self.refresh_shrink_flag();
         Some(AdmittedJob {
@@ -2188,7 +2205,7 @@ impl Scheduler {
             if !job.marked {
                 return Err(format!("waiting job {id} is not marked"));
             }
-            let listed = self.ready.get(&job.age) == Some(&id);
+            let listed = self.ready.get(&job.ready_turn) == Some(&id);
             let should = job.state == JobState::Ready && !job.claimed && job.stopping.is_none();
             if listed != should {
                 return Err(format!("ready set disagrees about job {id}"));
@@ -2649,6 +2666,34 @@ mod tests {
         );
         assert!(!cap.low_memory);
         s.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn jobs_that_never_end_let_a_woken_job_in() {
+        let start = Instant::now();
+        let mut limits = Limits::for_threads(1);
+        limits.max_admitted = 2;
+        let mut s = Scheduler::new(1000 * MIB, limits);
+        for id in 1..=4 {
+            s.request(req(id, "t", MemoryExpect::Bytes(1)), start);
+        }
+        // Every job waits once, so that all four hold no slot at some time.
+        let mut seen = std::collections::HashSet::new();
+        let mut now = start;
+        for _ in 0..12 {
+            now += Duration::from_millis(11);
+            let id = s
+                .running_on(0)
+                .or_else(|| s.dispatch_thread(0, now))
+                .unwrap();
+            seen.insert(id);
+            now += Duration::from_millis(11);
+            assert!(s.should_give_slot(0, now));
+            assert!(s.enter_wait(id, now).is_some());
+            s.woken(id, now);
+            s.check_invariants().unwrap();
+        }
+        assert_eq!(seen.len(), 4);
     }
 
     #[test]

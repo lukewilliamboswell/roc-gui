@@ -822,6 +822,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "corosensei"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6886a0c0f263965933c438626e7179139a62b978a33aa18281cbf0cd5a975f34"
+dependencies = [
+ "autocfg",
+ "cfg-if",
+ "scopeguard",
+]
+
+[[package]]
 name = "cosmic-text"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3920,6 +3931,17 @@ dependencies = [
 [[package]]
 name = "roc-gui-wire"
 version = "0.0.1"
+
+[[package]]
+name = "roc-gui-workers"
+version = "0.0.1"
+dependencies = [
+ "corosensei",
+ "libc",
+ "polling",
+ "roc-gui-reactor",
+ "roc-gui-scheduler",
+]
 
 [[package]]
 name = "roxmltree"
