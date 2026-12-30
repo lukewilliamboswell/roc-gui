@@ -1,4 +1,8 @@
 //! The Roc side of the boundary: allocation, faults and the engine calls.
+//!
+//! The web's application module compiles this file too. How a sentence reaches
+//! a person and how the program ends are the including crate's `report` and
+//! `stop`.
 
 use crate::roc_platform_abi::{self as glue, RocBox, RocList, RocListWith};
 use roc_gui_wire::session::Program;
@@ -117,21 +121,21 @@ unsafe fn message(ptr: *const u8, len: usize) -> String {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_dbg(ptr: *const u8, len: usize) {
     // SAFETY: Roc passes a buffer that lives for this call.
-    eprintln!("[dbg] {}", unsafe { message(ptr, len) });
+    crate::report(&format!("[dbg] {}", unsafe { message(ptr, len) }));
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_expect_failed(ptr: *const u8, len: usize) {
     // SAFETY: as for `roc_dbg`.
-    eprintln!("[expect failed] {}", unsafe { message(ptr, len) });
+    crate::report(&format!("[expect failed] {}", unsafe { message(ptr, len) }));
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_crashed(ptr: *const u8, len: usize) -> ! {
     // SAFETY: as for `roc_dbg`.
-    eprintln!("Roc crashed: {}", unsafe { message(ptr, len) });
-    // Roc's frames can't be unwound, so the process ends here.
-    std::process::exit(crate::EXIT_FAULT)
+    let reason = unsafe { message(ptr, len) };
+    // Roc's frames can't be unwound, so the program ends here.
+    crate::stop(&format!("Roc crashed: {reason}"))
 }
 
 fn empty<T, const COUNTED: bool>() -> RocListWith<T, COUNTED> {
