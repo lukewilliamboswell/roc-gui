@@ -844,19 +844,23 @@ impl Scheduler {
         }
     }
 
+    /// Whether a request with this much input would be refused now.
+    pub fn is_full(&self, input_bytes: u64) -> bool {
+        let outstanding = self.queue.len() + self.admitted.len() + self.waiting.len();
+        let outstanding_limit =
+            self.limits.max_admitted + self.limits.queue_count + self.limits.waiting_count;
+        !self.queue.is_empty()
+            && (self.queue.len() >= self.limits.queue_count
+                || outstanding >= outstanding_limit
+                || self.queued_bytes.saturating_add(input_bytes) > self.limits.queue_bytes)
+    }
+
     /// Submit a new worker job request.
     ///
     /// Never refuses a request when no worker request is currently queued,
     /// whatever its input size. Attempts immediate admission when possible.
     pub fn request(&mut self, req: JobRequest, now: Instant) -> RequestDecision {
-        let outstanding = self.queue.len() + self.admitted.len() + self.waiting.len();
-        let outstanding_limit =
-            self.limits.max_admitted + self.limits.queue_count + self.limits.waiting_count;
-        if !self.queue.is_empty()
-            && (self.queue.len() >= self.limits.queue_count
-                || outstanding >= outstanding_limit
-                || self.queued_bytes.saturating_add(req.input_bytes) > self.limits.queue_bytes)
-        {
+        if self.is_full(req.input_bytes) {
             return RequestDecision::Refused;
         }
         let ask = match req.memory_expect {

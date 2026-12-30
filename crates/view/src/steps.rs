@@ -35,6 +35,12 @@ pub enum Step {
     Tree,
     /// Print the deterministic counters.
     Counters,
+    /// Print the counters of the worker jobs.
+    Work,
+    /// Wait until every request of the page has its last answer.
+    Answered,
+    /// Let this many milliseconds pass.
+    Wait(u64),
     /// Write what is drawn to a PNG file.
     Capture(String),
 }
@@ -71,6 +77,12 @@ fn step(line: &str) -> Result<Step, String> {
         }),
         ["tree"] => Ok(Step::Tree),
         ["counters"] => Ok(Step::Counters),
+        ["work"] => Ok(Step::Work),
+        ["answered"] => Ok(Step::Answered),
+        ["wait", ms] => ms
+            .parse()
+            .map(Step::Wait)
+            .map_err(|_| format!("{ms:?} is not a number of milliseconds")),
         ["capture", path] => Ok(Step::Capture(path.into())),
         _ => Err(format!("{line:?} is not a step")),
     }
@@ -98,5 +110,7 @@ mod tests {
                 .starts_with("step 2:")
         );
         assert!(parse("expect\ttext\t1\tmany").is_err());
+        assert_eq!(parse("wait\t20").unwrap(), [Step::Wait(20)]);
+        assert!(parse("wait\t-1").is_err());
     }
 }

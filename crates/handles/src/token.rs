@@ -26,6 +26,7 @@ pub struct Kind(pub u8);
 
 /// A handle token as Roc holds it inside its `Box(U64)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct Token(pub u64);
 
 /// Bits of the slot index below the kind field.

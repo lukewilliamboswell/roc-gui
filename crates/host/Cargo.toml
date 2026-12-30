@@ -26,6 +26,7 @@ gpui_platform.workspace = true
 png = { version = "0.18", optional = true }
 roc-gui-view.workspace = true
 roc-gui-wire.workspace = true
+roc-gui-workers.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland"] }

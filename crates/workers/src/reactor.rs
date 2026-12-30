@@ -28,6 +28,8 @@ pub enum Ready {
     Write,
 }
 
+type Call = Box<dyn FnOnce() + Send>;
+
 pub(crate) struct Reactor {
     poller: Poller,
     waits: Mutex<Waits>,
@@ -39,6 +41,8 @@ struct Waits {
     /// The entries of `due`. One that has fired is gone from both.
     pending: HashSet<Due>,
     wakers: HashMap<Due, Waker>,
+    calls: HashMap<Due, Call>,
+    next_call: u64,
     sources: HashMap<usize, Waker>,
     next_source: usize,
 }
@@ -81,6 +85,18 @@ impl Reactor {
 
     pub(crate) fn forget_job(&self, id: u32) {
         self.forget(Due::Timer(id.into()));
+    }
+
+    pub(crate) fn call(&self, at: Deadline, call: Call) {
+        let due = {
+            let mut waits = lock(&self.waits);
+            waits.next_call += 1;
+            // The numbers of jobs have 32 bits.
+            let due = Due::Timer(waits.next_call << 32);
+            waits.calls.insert(due, call);
+            due
+        };
+        self.push(at, due, None);
     }
 
     fn push(&self, at: Deadline, due: Due, waker: Option<Waker>) {
@@ -144,6 +160,7 @@ impl Reactor {
             }
             let mut wakers = Vec::new();
             let mut jobs = Vec::new();
+            let mut calls = Vec::new();
             {
                 let mut waits = lock(&self.waits);
                 for event in events.iter() {
@@ -159,12 +176,18 @@ impl Reactor {
                                 wakers.push((waker, WakeCause::Deadline));
                             }
                         }
-                        Due::Timer(id) => jobs.extend(u32::try_from(id)),
+                        Due::Timer(id) => match u32::try_from(id) {
+                            Ok(id) => jobs.push(id),
+                            Err(_) => calls.extend(waits.calls.remove(&due)),
+                        },
                     }
                 }
             }
             for (waker, cause) in wakers {
                 waker.fire(cause);
+            }
+            for call in calls {
+                call();
             }
             if !jobs.is_empty() {
                 pool.expire();

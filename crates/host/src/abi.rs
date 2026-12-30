@@ -2,9 +2,12 @@
 
 use crate::roc_platform_abi::{self as glue, RocBox, RocList, RocListWith};
 use roc_gui_wire::session::Program;
+use roc_gui_workers::handles::token::Token;
+use roc_gui_workers::requests::Entries;
+use roc_gui_workers::{calls, handles, job};
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
 use std::ffi::c_void;
-use std::ptr::copy_nonoverlapping;
+use std::ptr::{NonNull, copy_nonoverlapping};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type Bytes = RocListWith<u8, false>;
@@ -13,7 +16,8 @@ type Step = glue::AnonStruct7c0e3d2acda9b15f;
 
 const WORD: usize = size_of::<usize>();
 
-/// Allocator calls since the process started, on every thread.
+/// Allocator calls of the page's code since the process started. Jobs count
+/// their own.
 pub static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 pub static FREES: AtomicU64 = AtomicU64::new(0);
 
@@ -40,6 +44,9 @@ fn layout(size: usize, alignment: usize) -> (Layout, usize) {
 
 #[unsafe(no_mangle)]
 extern "C" fn roc_alloc(size: usize, alignment: usize) -> *mut c_void {
+    if let Some(address) = job::alloc(size, alignment) {
+        return address.as_ptr().cast();
+    }
     ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
     let (layout, front) = layout(size, alignment);
     // SAFETY: the layout has a size above zero, and `front` leaves room for
@@ -60,7 +67,14 @@ extern "C" fn roc_alloc(size: usize, alignment: usize) -> *mut c_void {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
-    if ptr.is_null() {
+    let Some(address) = NonNull::new(ptr.cast::<u8>()) else {
+        return;
+    };
+    if handles::is_box(ptr.addr()) {
+        return handles::drop_box(ptr.addr());
+    }
+    // SAFETY: Roc frees in a job what the job allocated.
+    if unsafe { job::free(address) } {
         return;
     }
     FREES.fetch_add(1, Ordering::Relaxed);
@@ -74,8 +88,12 @@ unsafe extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_realloc(ptr: *mut c_void, size: usize, alignment: usize) -> *mut c_void {
-    if ptr.is_null() {
+    let Some(address) = NonNull::new(ptr.cast::<u8>()) else {
         return roc_alloc(size, alignment);
+    };
+    // SAFETY: as for `roc_dealloc`.
+    if let Some(address) = unsafe { job::realloc(address, size, alignment) } {
+        return address.as_ptr().cast();
     }
     // SAFETY: as for `roc_dealloc`. An unchanged alignment keeps the header
     // at the same offset, so the bytes can move as one block.
@@ -104,14 +122,17 @@ unsafe extern "C" fn roc_realloc(ptr: *mut c_void, size: usize, alignment: usize
     }
 }
 
+/// Borrowed, because a job that ends here drops nothing.
+///
 /// # Safety
-/// `ptr` and `len` name bytes that live for this call.
-unsafe fn message(ptr: *const u8, len: usize) -> String {
+/// `ptr` and `len` name bytes that live as long as the answer is used.
+unsafe fn message<'a>(ptr: *const u8, len: usize) -> &'a str {
     if len == 0 || ptr.is_null() {
-        return String::new();
+        return "";
     }
     // SAFETY: the caller's promise.
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned()
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len) })
+        .unwrap_or("a message that is not UTF-8")
 }
 
 #[unsafe(no_mangle)]
@@ -123,13 +144,18 @@ unsafe extern "C" fn roc_dbg(ptr: *const u8, len: usize) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_expect_failed(ptr: *const u8, len: usize) {
     // SAFETY: as for `roc_dbg`.
-    eprintln!("[expect failed] {}", unsafe { message(ptr, len) });
+    let message = unsafe { message(ptr, len) };
+    calls::expect_failed(message);
+    eprintln!("[expect failed] {message}");
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_crashed(ptr: *const u8, len: usize) -> ! {
     // SAFETY: as for `roc_dbg`.
-    eprintln!("Roc crashed: {}", unsafe { message(ptr, len) });
+    let message = unsafe { message(ptr, len) };
+    // A crash in a job ends that job alone.
+    calls::crash(message);
+    eprintln!("Roc crashed: {message}");
     // Roc's frames can't be unwound, so the process ends here.
     std::process::exit(crate::EXIT_FAULT)
 }
@@ -163,36 +189,30 @@ pub fn list(bytes: &[u8]) -> Bytes {
 }
 
 /// A list of `Box(U64)` tokens that the callee owns.
-fn tokens(handles: &[u64]) -> Handles {
-    if handles.is_empty() {
+fn tokens(held: &[u64]) -> Handles {
+    if held.is_empty() {
         return empty();
     }
     // SAFETY: a list of counted elements stores its length and reference
-    // count before them. A box is a reference count and then its value.
+    // count before them. The host opened each handle and
+    // gives its box to one list only.
     unsafe {
-        let base = roc_alloc((2 + handles.len()) * WORD, WORD).cast::<usize>();
-        base.write(handles.len());
+        let base = roc_alloc((2 + held.len()) * WORD, WORD).cast::<usize>();
+        base.write(held.len());
         base.add(1).write(1);
         let elements = base.add(2).cast::<*mut u64>();
-        for (index, &token) in handles.iter().enumerate() {
-            let boxed = roc_alloc(2 * size_of::<u64>(), align_of::<u64>()).cast::<u64>();
-            boxed
-                .cast::<u8>()
-                .add(size_of::<u64>() - WORD)
-                .cast::<usize>()
-                .write(1);
-            boxed.add(1).write(token);
-            elements.add(index).write(boxed.add(1));
+        for (index, &token) in held.iter().enumerate() {
+            elements.add(index).write(handles::boxed(Token(token)));
         }
         RocListWith {
             elements,
-            length: handles.len(),
-            capacity_or_alloc_ptr: handles.len() << 1,
+            length: held.len(),
+            capacity_or_alloc_ptr: held.len() << 1,
         }
     }
 }
 
-fn bytes(list: &Bytes) -> &[u8] {
+pub fn bytes(list: &Bytes) -> &[u8] {
     if list.length == 0 {
         return &[];
     }
@@ -202,7 +222,7 @@ fn bytes(list: &Bytes) -> &[u8] {
 }
 
 /// Copy an owned list out and release it.
-fn take(list: Bytes) -> Vec<u8> {
+pub fn take(list: Bytes) -> Vec<u8> {
     let out = bytes(&list).to_vec();
     release(list);
     out
@@ -257,6 +277,41 @@ pub fn grants() -> Result<Vec<u8>, String> {
 pub fn register_grants() {
     // SAFETY: called once, on the main thread, before mount.
     unsafe { glue::roc_engine_register_grants() }
+}
+
+/// The program's code for jobs.
+pub struct Jobs;
+
+fn tokens_of(handles: &[Token]) -> Handles {
+    // A job that ends here must drop nothing, so this makes no vector.
+    // SAFETY: a token is a transparent number.
+    tokens(unsafe { std::slice::from_raw_parts(handles.as_ptr().cast::<u64>(), handles.len()) })
+}
+
+impl Entries for Jobs {
+    fn work(&self, payload: &[u8], handles: &[Token]) -> Vec<u8> {
+        // SAFETY: both lists are fresh and move into Roc. The answer is ours.
+        take(unsafe { glue::roc_engine_work(list(payload), tokens_of(handles)) })
+    }
+
+    fn prepare(&self, payload: &[u8], handles: &[Token]) -> (bool, *mut c_void) {
+        // SAFETY: as for `work`.
+        let made = unsafe { glue::roc_engine_prepare(list(payload), tokens_of(handles)) };
+        (made.failed, made.held.cast())
+    }
+
+    unsafe fn ask(
+        &self,
+        state: *mut c_void,
+        payload: &[u8],
+        handles: &[Token],
+    ) -> (*mut c_void, Vec<u8>) {
+        // SAFETY: as for `work`. The caller gives the state, which moves in
+        // and out again.
+        let answered =
+            unsafe { glue::roc_engine_ask(state.cast(), list(payload), tokens_of(handles)) };
+        (answered.held.cast(), take(answered.out))
+    }
 }
 
 /// The mounted program. Roc owns what is inside `state`; the host lends the

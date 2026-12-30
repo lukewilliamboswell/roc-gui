@@ -15,9 +15,16 @@ use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations, Facts};
 use roc_gui_wire::session::Session;
 use roc_gui_wire::tree::Key;
+use roc_gui_workers::counters::COUNTERS;
+use roc_gui_workers::grants::Grants;
+use roc_gui_workers::handles;
+use roc_gui_workers::pool::Pool;
+use roc_gui_workers::requests::{self, Workers};
+use roc_gui_workers::service::{Answer, Outbox, Services};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "options:
   --headless    run without a display
@@ -47,16 +54,28 @@ fn options() -> Result<Options, String> {
     Ok(out)
 }
 
-struct Native;
+/// What the page asks for beside its own window.
+struct Native {
+    services: RefCell<Services>,
+}
 
 impl Host for Native {
     fn perform(&self, effect: Effect, cx: &mut App) {
-        match effect {
-            Effect::Notice(text) => eprintln!("roc-gui: {text}"),
+        let left = self.services.borrow_mut().perform(effect);
+        match left {
+            Ok(None) => {}
+            Ok(Some(Effect::Notice(text))) => eprintln!("roc-gui: {text}"),
             // There is no close button to guard before services land.
-            Effect::Guard(_) => {}
-            other => self.fault(&format!("this host has no service for {other:?}"), cx),
+            Ok(Some(Effect::Guard(_))) => {}
+            Ok(Some(other)) => {
+                self.fault(&format!("this host has no service for {other:?}"), cx);
+            }
+            Err(reason) => self.fault(&reason, cx),
         }
+    }
+
+    fn settled(&self) {
+        handles::publish_page();
     }
 
     fn fault(&self, reason: &str, _: &mut App) {
@@ -83,7 +102,16 @@ fn facts(declared: &Declarations, fixed: bool) -> Result<Facts, String> {
     Ok(facts)
 }
 
-fn session(fixed: bool) -> Result<Session, String> {
+/// The application and the services that its grants allow.
+struct Mounted {
+    session: Session,
+    services: Services,
+    workers: Option<Rc<Workers>>,
+    /// Gets a message when answers wait.
+    answered: async_channel::Receiver<()>,
+}
+
+fn mount(fixed: bool) -> Result<Mounted, String> {
     let version = abi::version();
     if version != roc_gui_wire::VERSION {
         return Err(format!(
@@ -91,11 +119,80 @@ fn session(fixed: bool) -> Result<Session, String> {
             roc_gui_wire::VERSION
         ));
     }
-    abi::grants()?;
+    let grants = Grants::decode(&abi::grants()?)?;
     let declared = Declarations::decode(&abi::declarations())?;
     abi::register_grants();
     let facts = facts(&declared, fixed)?;
-    Session::mount(Box::<Engine>::default(), &boot::encode(&declared, &facts)?)
+    let (wake, answered) = async_channel::bounded(1);
+    let outbox = Outbox::new(move || {
+        // A full channel wakes the page already.
+        let _ = wake.try_send(());
+    });
+    let mut services = Services::new(outbox.clone());
+    let workers = if grants.workers {
+        let facts = if fixed {
+            job_facts(&facts)
+        } else {
+            requests::Facts::System
+        };
+        // One core is left for the page.
+        let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
+        let pool = Pool::start(cores.saturating_sub(1))
+            .map_err(|error| format!("can't start the threads for jobs: {error}"))?;
+        let jobs = Box::new(abi::Jobs);
+        let workers = Rc::new(Workers::new(Arc::new(pool), jobs, grants, facts, outbox));
+        services.add(&requests::KINDS, workers.clone());
+        Some(workers)
+    } else {
+        None
+    };
+    let session = Session::mount(Box::<Engine>::default(), &boot::encode(&declared, &facts)?)?;
+    Ok(Mounted {
+        session,
+        services,
+        workers,
+        answered,
+    })
+}
+
+fn job_facts(facts: &Facts) -> requests::Facts {
+    requests::Facts::Fixed {
+        now_ms: u64::try_from(facts.now_ms).unwrap_or(0),
+        seed: facts.seed,
+    }
+}
+
+/// Give the page every answer that waits, in one turn.
+fn deliver(
+    native: &Native,
+    view: &mut AppView,
+    window: &mut Window,
+    cx: &mut gpui::Context<AppView>,
+) {
+    let answers: Vec<_> = native
+        .services
+        .borrow_mut()
+        .take()
+        .into_iter()
+        .map(Answer::into_record)
+        .collect();
+    if answers.is_empty() {
+        return;
+    }
+    let result = view.session().borrow_mut().answers(
+        answers
+            .iter()
+            .map(|(id, record, handles)| (*id, &record[..], &handles[..])),
+    );
+    view.settle(result, window, cx);
+}
+
+/// End the jobs and close what the application held.
+fn close(workers: Option<Rc<Workers>>) {
+    if let Some(workers) = workers {
+        workers.close();
+        handles::publish_page();
+    }
 }
 
 pub fn main() -> i32 {
@@ -106,13 +203,23 @@ pub fn main() -> i32 {
             return EXIT_USAGE;
         }
     };
-    let session = match session(options.steps.is_some()) {
-        Ok(session) => Rc::new(RefCell::new(session)),
+    let mounted = match mount(options.steps.is_some()) {
+        Ok(mounted) => mounted,
         Err(message) => {
             eprintln!("roc-gui: {message}");
             return EXIT_FAULT;
         }
     };
+    let Mounted {
+        session,
+        services,
+        workers,
+        answered,
+    } = mounted;
+    let session = Rc::new(RefCell::new(session));
+    let native = Rc::new(Native {
+        services: RefCell::new(services),
+    });
     let status = Rc::new(Cell::new(0));
     let result = status.clone();
     let application = if options.headless {
@@ -127,7 +234,7 @@ pub fn main() -> i32 {
             }
         })
         .detach();
-        let opening = open(session, cx);
+        let opening = open(session, native.clone(), cx);
         cx.spawn(async move |cx| {
             let window = match opening.await {
                 Ok(window) => window,
@@ -137,11 +244,22 @@ pub fn main() -> i32 {
                     return cx.update(|cx| cx.quit());
                 }
             };
+            let host = native.clone();
+            cx.spawn(async move |cx| {
+                while answered.recv().await.is_ok() {
+                    let delivered =
+                        window.update(cx, |view, window, cx| deliver(&host, view, window, cx));
+                    if delivered.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
             let Some(steps) = options.steps else {
                 return;
             };
             for (at, step) in steps.iter().enumerate() {
-                if let Err(error) = perform(step, window, cx).await {
+                if let Err(error) = perform(step, &native, window, cx).await {
                     eprintln!("step {}: {error}", at + 1);
                     result.set(EXIT_FAILED);
                     break;
@@ -151,11 +269,13 @@ pub fn main() -> i32 {
         })
         .detach();
     });
+    close(workers);
     status.get()
 }
 
 fn open(
     session: Rc<RefCell<Session>>,
+    native: Rc<Native>,
     cx: &mut App,
 ) -> Task<anyhow::Result<WindowHandle<AppView>>> {
     let request = WindowRequest::of(session.borrow().tree());
@@ -169,7 +289,7 @@ fn open(
         ..Default::default()
     };
     cx.open_window(options, |window, cx| {
-        cx.new(|cx| AppView::new(session, Rc::new(Native), window, cx))
+        cx.new(|cx| AppView::new(session, native, window, cx))
     })
 }
 
@@ -205,6 +325,7 @@ fn one(session: &Session, role: &str, name: &str) -> Result<Key, String> {
 
 async fn perform(
     step: &Step,
+    native: &Native,
     window: WindowHandle<AppView>,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
@@ -296,6 +417,29 @@ async fn perform(
             );
             Ok(())
         }),
+        Step::Work => {
+            for (name, count) in COUNTERS.all() {
+                println!("{name} {count}");
+            }
+            Ok(())
+        }
+        Step::Answered => {
+            let started = Instant::now();
+            loop {
+                let open = native.services.borrow().open();
+                if open == 0 {
+                    return Ok(());
+                }
+                if started.elapsed() > PATIENCE {
+                    return Err(format!("{open} requests have no answer yet"));
+                }
+                pause(LOOK, cx).await;
+            }
+        }
+        Step::Wait(ms) => {
+            pause(Duration::from_millis(*ms), cx).await;
+            Ok(())
+        }
         Step::Capture(path) => {
             let (session, view_size) = window
                 .update(cx, |view, window: &mut Window, _| {
@@ -305,6 +449,14 @@ async fn perform(
             capture(session, view_size, path)
         }
     }
+}
+
+/// How long a step waits for answers, and how often it looks.
+const PATIENCE: Duration = Duration::from_secs(60);
+const LOOK: Duration = Duration::from_millis(5);
+
+async fn pause(time: Duration, cx: &mut AsyncApp) {
+    cx.background_executor().timer(time).await;
 }
 
 #[cfg(feature = "capture")]

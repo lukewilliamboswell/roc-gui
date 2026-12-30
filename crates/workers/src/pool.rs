@@ -12,6 +12,7 @@ use crate::reactor::Reactor;
 use crate::stack::{self, Stack};
 use corosensei::{Coroutine, CoroutineResult};
 use roc_gui_reactor::latch::ParkCas;
+use roc_gui_reactor::time::Deadline;
 use roc_gui_scheduler::scheduler::{
     CancelAction, DeadlineAction, FINISH_BACKSTOP, JobRequest, Limits, MemoryExpect, MemoryLimit,
     Priority, ReleaseActions, RequestDecision, Scheduler, WaitPlacement, WokenWait,
@@ -71,7 +72,7 @@ struct Entry {
 /// A fixed number of threads and any number of jobs.
 pub struct Pool {
     shared: Arc<Shared>,
-    threads: Vec<JoinHandle<()>>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Pool {
@@ -91,9 +92,9 @@ impl Pool {
             empty: Condvar::new(),
             reactor: Reactor::new()?,
         });
-        let mut pool = Self {
+        let pool = Self {
             shared,
-            threads: Vec::new(),
+            threads: Mutex::default(),
         };
         for index in 0..threads {
             let shared = pool.shared.clone();
@@ -104,10 +105,10 @@ impl Pool {
         Ok(pool)
     }
 
-    fn spawn(&mut self, name: String, run: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    fn spawn(&self, name: String, run: impl FnOnce() + Send + 'static) -> io::Result<()> {
         let thread = std::thread::Builder::new().name(name).spawn(run)?;
         COUNTERS.threads.add(1);
-        self.threads.push(thread);
+        lock(&self.threads).push(thread);
         Ok(())
     }
 
@@ -164,6 +165,16 @@ impl Pool {
         self.shared.stop(id, Scheduler::cancel);
     }
 
+    /// Whether a job with this much input would be refused now.
+    pub fn is_full(&self, input_bytes: u64) -> bool {
+        self.shared.lock().scheduler.is_full(input_bytes)
+    }
+
+    /// Call `f` at `at`, on the thread that ends waits. It must not block.
+    pub fn at(&self, at: Deadline, f: impl FnOnce() + Send + 'static) {
+        self.shared.reactor.call(at, Box::new(f));
+    }
+
     /// Jobs that have not ended.
     pub fn jobs(&self) -> usize {
         self.shared.lock().jobs.len()
@@ -171,7 +182,7 @@ impl Pool {
 
     /// Stop every job but those that quitting waits for, and wait until all
     /// have ended.
-    pub fn close(self) {
+    pub fn close(&self) {
         let stopping: Vec<u32> = {
             let mut state = self.shared.lock();
             state.closed = true;
@@ -190,7 +201,7 @@ impl Pool {
             thread.notify_all();
         }
         self.shared.reactor.wake();
-        for thread in self.threads {
+        for thread in std::mem::take(&mut *lock(&self.threads)) {
             assert!(thread.join().is_ok(), "a thread of the pool panicked");
         }
     }

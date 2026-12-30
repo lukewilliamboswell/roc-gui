@@ -23,6 +23,8 @@ use std::rc::Rc;
 pub trait Host {
     /// Perform an effect that is not the view's own.
     fn perform(&self, effect: Effect, cx: &mut App);
+    /// Every effect of the turns so far is performed.
+    fn settled(&self) {}
     /// The application can't go on. `reason` is a sentence for a developer.
     fn fault(&self, reason: &str, cx: &mut App);
 }
@@ -132,6 +134,7 @@ impl AppView {
                 other => self.host.clone().perform(other, cx),
             }
         }
+        self.host.settled();
     }
 
     fn take_in(&mut self) -> Result<()> {
