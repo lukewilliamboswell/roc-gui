@@ -20,7 +20,6 @@ Msg : [
 	Ticked(Try(Worker.Frame(U64), Worker.StreamError([WrongContext]))),
 	Report,
 	Reported(Try(U64, Worker.Error(Worker.Never))),
-	Forget,
 	Crash,
 	Crashed(Try(U64, Worker.Error(Worker.Never))),
 ]
@@ -83,12 +82,11 @@ init = |_| ({ due: 0, rung: 0, lost: 0, clock: Stopped, report: Unasked }, Tea.n
 update : Model, Msg -> (Model, Tea.Cmd(Msg))
 update = |model, msg| match msg {
 	Remind(count) => {
-		asks = reminders_up_to(count).map(|n| Tea.latest("reminder ${n.to_str()}", reminder.ask(n), |answer| Rang(answer)))
+		asks = numbers_below(count).map(|n| Tea.send(reminder.ask(n), |answer| Rang(answer)))
 		({ ..model, due: count, rung: 0, lost: 0 }, Tea.batch(asks))
 	}
 	Rang(Ok(_)) => ({ ..model, rung: model.rung + 1 }, Tea.none())
 	Rang(Err(_)) => ({ ..model, lost: model.lost + 1 }, Tea.none())
-	Forget => ({ ..model, due: 0 }, Tea.batch(reminders_up_to(model.due).map(|n| Tea.cancel("reminder ${n.to_str()}"))))
 	StartClock => ({ ..model, clock: Running(0) }, Tea.none())
 	StopClock => ({ ..model, clock: Stopped }, Tea.none())
 	Ticked(Ok(Updates(numbers))) => ({ ..model, clock: Running(numbers.last() ?? 0) }, Tea.none())
@@ -101,8 +99,8 @@ update = |model, msg| match msg {
 	Crashed(_) => (model, Tea.none())
 }
 
-reminders_up_to : U64 -> List(U64)
-reminders_up_to = |count| {
+numbers_below : U64 -> List(U64)
+numbers_below = |count| {
 	var $all = List.with_capacity(count)
 	for n in (0.U64).until(count) {
 		$all = $all.append(n)
@@ -146,7 +144,6 @@ view = |model| {
 					Ui.button("16", { label: "Remind 16 times", on_press: Remind(16) }),
 					Ui.button("256", { label: "Remind 256 times", on_press: Remind(256) }),
 					Ui.button("10,000", { label: "Remind 10,000 times", on_press: Remind(10_000) }),
-					Ui.button("Forget", { on_press: Forget }),
 				],
 			),
 			Ui.row(

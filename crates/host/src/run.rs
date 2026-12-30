@@ -187,12 +187,23 @@ fn deliver(
     view.settle(result, window, cx);
 }
 
-/// End the jobs and close what the application held.
-fn close(workers: Option<Rc<Workers>>) {
-    if let Some(workers) = workers {
-        workers.close();
-        handles::publish_page();
+/// End the jobs, once the page is gone. The error says what they left behind.
+fn close(workers: Option<Rc<Workers>>) -> Result<(), String> {
+    let Some(workers) = workers else {
+        return Ok(());
+    };
+    workers.close();
+    let open = handles::settle(Duration::from_secs(1));
+    if let Some((kind, count)) = open.first() {
+        return Err(format!("{count} handles of kind {kind} are still open"));
     }
+    let (allocated, freed) = (COUNTERS.allocations.get(), COUNTERS.frees.get());
+    if allocated != freed {
+        return Err(format!(
+            "worker jobs made {allocated} allocations and freed {freed}"
+        ));
+    }
+    Ok(())
 }
 
 pub fn main() -> i32 {
@@ -269,7 +280,12 @@ pub fn main() -> i32 {
         })
         .detach();
     });
-    close(workers);
+    if let Err(left) = close(workers) {
+        eprintln!("roc-gui: {left}");
+        if status.get() == 0 {
+            return EXIT_FAULT;
+        }
+    }
     status.get()
 }
 
