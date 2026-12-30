@@ -3853,6 +3853,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "roc-gui-web"
+version = "0.0.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "gpui_platform_web",
+ "js-sys",
+ "log",
+ "roc-gui-view",
+ "roc-gui-wire",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "roc-gui-web-app"
+version = "0.0.1"
+dependencies = [
+ "roc-gui-wire",
+]
+
+[[package]]
 name = "roc-gui-wire"
 version = "0.0.1"
 

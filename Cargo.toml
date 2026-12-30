@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/wire", "crates/view", "crates/host"]
+members = ["crates/wire", "crates/view", "crates/host", "crates/web", "crates/web/app"]
 resolver = "3"
 
 [workspace.package]
@@ -27,3 +27,11 @@ panic = "abort"
 panic = "abort"
 lto = "thin"
 strip = "debuginfo"
+
+# A page downloads its modules, so size comes first.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "none"

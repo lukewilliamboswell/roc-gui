@@ -1,0 +1,91 @@
+[#web]
+= Applications in a browser
+
+An application runs in a browser as two WebAssembly modules on one page. Its
+source does not change, and the page draws the same tree through the same view
+as a native window does.
+
+[cols="1,1,3",options="header"]
+|===
+| Module | Built from | Contents
+
+| `app.wasm`
+| the application, `platform/` and `crates/web/app`
+| The Roc program. It imports nothing.
+
+| `host_bg.wasm`
+| `crates/web`
+| GPUI, `crates/view` and `crates/wire`.
+|===
+
+`web/page.mjs` loads both and the fonts, and starts the host with the
+application. `web/app.mjs` copies bytes between the two memories.
+
+== Build one
+
+[source,sh]
+----
+node web/build.mjs examples/counter-tea/main.roc out/counter
+node web/serve.mjs out/counter
+----
+
+The build needs Node.js, Roc, Cargo with the `wasm32-unknown-unknown` target,
+and the `wasm-bindgen` command of the version that `Cargo.lock` names. The
+`CARGO`, `ROC` and `WASM_BINDGEN` environment variables can name each tool.
+
+`--release` optimizes both modules for size, and also needs `wasm-opt`. The
+output is a directory of plain files. Any server can offer it that sends
+`.wasm` files as `application/wasm`. The page needs no special headers.
+
+== A turn
+
+. GPUI's canvas receives the click, and the view finds the listener.
+. The host's `Program` calls `App.event` in `web/app.mjs` with the payload.
+. `App` asks the application's module for room with `app_reserve`, copies the
+  payload in and calls `app_event`.
+. The module runs the turn and keeps the batch. `App` copies it out, and the
+  host applies it to the tree.
+
+`crates/web/app/src/lib.rs` defines the exports, and the `wasm32` target in
+`platform/main.roc` lists them. The Roc side of that module is the native
+host's own `abi.rs`.
+
+== Defects
+
+A Roc crash traps the application's module. The module keeps the sentence in
+its memory, where `App` reads it after the trap. The host then ends the
+session, shows the sentence on the page in an element with the role `alert`,
+and writes it to the console. A trapped module is never called again.
+Reloading the page starts the application afresh.
+
+What `dbg` prints goes to the console after the turn that printed it.
+
+== Graphics, fonts and scale
+
+GPUI draws with WebGPU, and with WebGL 2 where the browser offers no WebGPU
+adapter. The canvas fills the page, so the size that a window asks for has no
+effect. The page's title is the window's.
+
+A browser lends a canvas no installed fonts. The build brings IBM Plex Sans for
+text and Lilex for `font-face`, with their licenses. The browser draws emoji
+and the Chinese, Japanese and Korean text that these lack.
+
+The canvas has one pixel for each pixel of the screen, and follows a change of
+zoom or display.
+
+[#web-check]
+== Check it
+
+`web/check.mjs` drives built counters in a headless Chromium. It clicks and
+presses keys through the browser, reads the tree and the counters from the
+host, and looks at the pixels at two scales. Every counter it is given must end
+with the same tree and the same counters.
+
+[source,sh]
+----
+CHROME=path/to/chrome-headless-shell \
+  node web/check.mjs out/counter-tea out/counter-signals
+----
+
+`--webgl` checks WebGL 2 instead of WebGPU, and `--shots DIR` keeps the
+screenshots. Both use software graphics, so no GPU is needed.
