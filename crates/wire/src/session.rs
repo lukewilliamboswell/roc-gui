@@ -17,6 +17,11 @@ pub trait Program {
     /// The answer to request `id`, in a turn that `settle` ends.
     fn collect(&mut self, id: u64, record: &[u8], handles: &[u64]);
     fn settle(&mut self) -> Vec<u8>;
+    /// Why the last call did not finish. The program can't be called again.
+    /// A native program has no such answer, because its process ends.
+    fn fault(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Counters over the session's life. Each is counted where the work happens.
@@ -161,7 +166,11 @@ impl Session {
     }
 
     fn apply(&mut self, batch: &[u8]) -> Result<()> {
-        let applied = match batch::apply(&mut self.tree, batch) {
+        let applied = match self.program.fault() {
+            Some(reason) => Err(reason),
+            None => batch::apply(&mut self.tree, batch),
+        };
+        let applied = match applied {
             Ok(applied) => applied,
             Err(error) => {
                 self.fault = Some(error.clone());
@@ -199,5 +208,47 @@ impl Session {
             *total += count;
         }
         totals.nodes_changed += self.tree.changes().changed.len() as u64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Stops in its first event.
+    struct Stops {
+        stopped: bool,
+    }
+
+    impl Program for Stops {
+        fn mount(&mut self, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn event(&mut self, _: u32, _: u32, _: &[u8]) -> Vec<u8> {
+            self.stopped = true;
+            Vec::new()
+        }
+        fn handles(&mut self, _: u32, _: u32, _: &[u8], _: &[u64]) -> Vec<u8> {
+            unreachable!("a stopped program is not called")
+        }
+        fn collect(&mut self, _: u64, _: &[u8], _: &[u64]) {
+            unreachable!("a stopped program is not called")
+        }
+        fn settle(&mut self) -> Vec<u8> {
+            unreachable!("a stopped program is not called")
+        }
+        fn fault(&self) -> Option<String> {
+            self.stopped.then(|| "it stopped".into())
+        }
+    }
+
+    #[test]
+    fn a_program_that_stops_ends_the_session() {
+        let mut session = Session::mount(Box::new(Stops { stopped: false }), &[]).unwrap();
+        assert_eq!(session.event(1, 1, &[]), Err("it stopped".into()));
+        assert_eq!(session.fault(), Some("it stopped"));
+        assert_eq!(session.totals().turns, 1);
+        assert!(session.handles(1, 1, &[], &[]).is_err());
+        assert!(session.answers([(1, &[][..], &[][..])]).is_err());
     }
 }

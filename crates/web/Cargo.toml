@@ -1,0 +1,33 @@
+[package]
+name = "roc-gui-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+# The crate is empty for any other target.
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui_platform_web = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false }
+js-sys = "0.3"
+log = "0.4"
+roc-gui-view.workspace = true
+roc-gui-wire.workspace = true
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "Crypto",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "Location",
+    "MediaQueryList",
+    "Navigator",
+    "VisibilityState",
+    "Window",
+    "console",
+] }

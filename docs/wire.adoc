@@ -26,6 +26,10 @@ user interface library.
 
 | `crates/host`
 | Links with the application, calls its entry points and runs the event loop.
+
+| `crates/web`
+| Does the same in a browser, where the application is a second module. See
+<<web>>.
 |===
 
 == A turn

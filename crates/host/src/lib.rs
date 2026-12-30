@@ -17,6 +17,17 @@ pub const EXIT_USAGE: i32 = 2;
 /// The application or the host stopped on a defect.
 pub const EXIT_FAULT: i32 = 70;
 
+/// Tell a developer something that does not end the program.
+fn report(text: &str) {
+    eprintln!("{text}");
+}
+
+/// End the process on a defect.
+fn stop(reason: &str) -> ! {
+    eprintln!("{reason}");
+    std::process::exit(EXIT_FAULT)
+}
+
 /// Roc's linked executable starts here. The arguments are read through
 /// `std::env` instead.
 #[unsafe(no_mangle)]
