@@ -48,8 +48,10 @@ Spec := [].{
 
 	Parsed : {
 		name : Str,
+
 		## Tells a recording whether its specification has changed.
 		digest : Str,
+
 		## Other applications, by directory, that must behave alike.
 		peers : List(Str),
 		storage : List((Str, Str)),
@@ -91,16 +93,20 @@ Spec := [].{
 				_ => {}
 			}
 		}
-		if sized and !parsed.steps.any(|{ op, .. }| match op {
-			ExpectGrowth(_) => Bool.True
-			_ => Bool.False
-		}) {
+		if sized and !parsed.steps.any(
+			|{ op, .. }| match op {
+				ExpectGrowth(_) => Bool.True
+				_ => Bool.False
+			},
+		) {
 			return Err({ pos, message: "(sizes …) runs a test three times to compare them, so it needs an (expect-growth …) step" })
 		}
-		shots = parsed.steps.keep_oks(|{ op, .. }| match op {
-			Screenshot(shot) => Ok(shot.with_ascii_lowercased())
-			_ => Err(Other)
-		})
+		shots = parsed.steps.keep_oks(
+			|{ op, .. }| match op {
+				Screenshot(shot) => Ok(shot.with_ascii_lowercased())
+				_ => Err(Other)
+			},
+		)
 		if shots.any(|shot| shots.count_if(|other| other == shot) > 1) {
 			return Err({ pos, message: "two screenshots have one name" })
 		}

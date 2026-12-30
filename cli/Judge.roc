@@ -6,8 +6,9 @@ import Spec
 ##
 ## The host prints `@LINE verb` for each step that has something to say and
 ## then its answer, each line after a `|`. It ends with `@done`. A step that
-## can't be carried out prints `@LINE failed`, and one that can't be used
-## `@LINE unusable`, with the reason.
+## can't be carried out prints `@LINE failed`, one that can't be used
+## `@LINE unusable`, and one in which the application broke `@LINE stopped`,
+## each with the reason.
 Judge := [].{
 
 	Run : { seen : List({ line : U64, verb : Str, lines : List(Str) }), done : Bool }
@@ -44,6 +45,8 @@ Judge := [].{
 
 	judge : Spec.Lowered, Run -> Verdict
 	judge = |{ lines, .. }, run| {
+		# Where the application stopped, if the host could still say it.
+		halted = run.seen.any(|entry| entry.verb == "stopped")
 		stops = |verb| run.seen.keep_if(|entry| entry.verb == verb).map(
 			|entry| {
 				pos = match lines.find_first(|given| given.line == entry.line) {
@@ -58,7 +61,7 @@ Judge := [].{
 			return Unusable(unusable)
 		}
 		unmet = lines.keep_oks(
-			|{ line, step }| match run.seen.find_first(|entry| entry.line == line and entry.verb != "failed") {
+			|{ line, step }| match run.seen.find_first(|entry| entry.line == line and !["failed", "stopped"].contains(entry.verb)) {
 				Ok(entry) => match met(step.op, entry.lines) {
 					Ok({}) => Err(Met)
 					Err(message) => Ok({ pos: step.pos, message })
@@ -68,8 +71,8 @@ Judge := [].{
 			},
 		)
 		stopped = stops("failed")
-		problems = unmet.concat(stopped)
-		if !run.done and stopped.is_empty() {
+		problems = unmet.concat(stopped).concat(stops("stopped"))
+		if halted or (!run.done and stopped.is_empty()) {
 			Unfinished(problems)
 		} else if problems.is_empty() {
 			Passed
@@ -108,6 +111,15 @@ Judge := [].{
 		Str.from_utf8_lossy($out.concat(bytes.drop_first($at)))
 	}
 
+	## The counters that a `work` step printed.
+	counts : List(Str) -> List((Str, U64))
+	counts = |lines| lines.keep_oks(
+		|line| match line.split_on(" ") {
+			[name, count] => U64.from_str(count).map_ok(|n| (name, n)).map_err(|_| Other)
+			_ => Err(Other)
+		},
+	)
+
 	located : Str, Sexp.Problem -> Str
 	located = |file, { pos, message }| "${file}:${pos.line.to_str()}:${pos.column.to_str()}: ${message}"
 }
@@ -139,7 +151,7 @@ value = |lines, key| values(lines, key).first() ?? ""
 with_nearest : Str, List(Str) -> Str
 with_nearest = |message, lines| {
 	near = Sexp.nearest(value(lines, "wanted"), values(lines, "candidate"))
-	if near.is_empty() message else "${message}; the nearest are ${Str.join_with(near.map(Sexp.quote), ", ")}"
+	if (near.is_empty()) message else "${message}; the nearest are ${Str.join_with(near.map(Sexp.quote), ", ")}"
 }
 
 met : Spec.Op, List(Str) -> Try({}, Str)
