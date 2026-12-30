@@ -20,7 +20,7 @@ Command := [].{
 	]
 
 	queries : List(Str)
-	queries = ["health", "summary", "ticks", "turns", "commands", "syncs", "frames", "input_latency", "effects", "allocations", "resources", "spec_steps", "logs"]
+	queries = ["health", "summary", "ticks", "turns", "commands", "syncs", "frames", "input_latency", "effects", "jobs", "allocations", "resources", "spec_steps", "logs"]
 
 	## Where everything that the tool makes goes, in the current directory.
 	made : Str

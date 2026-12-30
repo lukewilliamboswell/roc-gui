@@ -11,6 +11,7 @@ corosensei = { version = "0.3", default-features = false }
 getrandom = "0.3"
 polling = "3.12"
 roc-gui-handles.workspace = true
+roc-gui-observe.workspace = true
 roc-gui-reactor.workspace = true
 roc-gui-scheduler.workspace = true
 roc-gui-wire.workspace = true

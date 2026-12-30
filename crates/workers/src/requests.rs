@@ -9,7 +9,7 @@ use crate::files::{self, FILES, Held, Part};
 use crate::grants::Grants;
 use crate::handles::{Ledger, OwnerLedger, exclusive, heap, new_owner, register};
 use crate::heap::Heap;
-use crate::job::{Ended, Failure, Work};
+use crate::job::{Ended, Failure, Spent, Work};
 use crate::lock;
 use crate::pool::{Pool, Terms};
 use crate::service::{Answer, Outbox, Service};
@@ -17,6 +17,7 @@ use crate::updates::{Report, Updates};
 use roc_gui_handles::slot::{Destroy, Owner, Sharing};
 use roc_gui_handles::table::KindTable;
 use roc_gui_handles::token::{Kind, Token};
+use roc_gui_observe::{Job as JobRow, Recorder};
 use roc_gui_wire::batch::Call;
 use roc_gui_wire::reader::{Reader, put_str};
 use std::collections::HashMap;
@@ -99,6 +100,7 @@ pub(crate) struct Central {
     pub(crate) facts: Facts,
     pub(crate) started: Instant,
     outbox: Arc<Outbox>,
+    recorder: Recorder,
     /// The job of each request.
     jobs: Mutex<HashMap<u64, u32>>,
     /// Oldest first.
@@ -112,6 +114,7 @@ impl Workers {
         grants: Grants,
         facts: Facts,
         outbox: Arc<Outbox>,
+        recorder: Recorder,
     ) -> Self {
         // The kinds of handles exist before a token of them can come.
         LazyLock::force(&FILES);
@@ -124,6 +127,7 @@ impl Workers {
                 facts,
                 started: Instant::now(),
                 outbox,
+                recorder,
                 jobs: Mutex::default(),
                 idle: Mutex::default(),
             }),
@@ -267,6 +271,9 @@ impl Workers {
         let every = Duration::from_millis(call.progress_ms.into());
         let attempt = Arc::new(Attempt {
             id,
+            kind: call.kind,
+            asked_ns: central.recorder.now(),
+            started_ns: AtomicU64::new(NOT_STARTED),
             task: question.task.to_owned(),
             payload,
             handles,
@@ -663,8 +670,15 @@ impl Instance {
 }
 
 /// One job of the program.
+/// Stands for no start.
+const NOT_STARTED: u64 = u64::MAX;
+
 pub(crate) struct Attempt {
     pub(crate) id: u64,
+    kind: u16,
+    /// When it was asked for, if that is recorded.
+    asked_ns: Option<u64>,
+    started_ns: AtomicU64,
     pub(crate) task: String,
     payload: Vec<u8>,
     handles: Vec<Token>,
@@ -695,6 +709,9 @@ impl Work for Attempt {
     fn run(&self) {
         let entries = &*self.central.entries;
         let instance = &*self.instance;
+        if let Some(now) = self.central.recorder.now() {
+            self.started_ns.store(now, Ordering::Relaxed);
+        }
         if let Some((payload, handles)) = &self.prepare {
             self.is_preparing.store(true, Ordering::Relaxed);
             let (failed, state) = entries.prepare(payload, handles);
@@ -714,7 +731,8 @@ impl Work for Attempt {
         *lock(&self.output) = output;
     }
 
-    fn end(&self, ended: Ended) {
+    fn end(&self, ended: Ended, spent: Spent) {
+        self.record(ended, spent);
         // Before the last answer, the page hears of what came before it.
         if ended != Ended::Cancelled {
             if let Some(updates) = &self.updates {
@@ -753,6 +771,31 @@ impl Work for Attempt {
 }
 
 impl Attempt {
+    fn record(&self, ended: Ended, spent: Spent) {
+        let recorder = &self.central.recorder;
+        let (Some(asked_ns), Some(ended_ns)) = (self.asked_ns, recorder.now()) else {
+            return;
+        };
+        let started_ns = self.started_ns.load(Ordering::Relaxed);
+        recorder.write(|| JobRow {
+            id: recorder.id(),
+            request: self.id,
+            kind: self.kind.into(),
+            asked_ns,
+            started_ns: (started_ns != NOT_STARTED).then_some(started_ns),
+            ended_ns,
+            waits: spent.waits.into(),
+            slices: spent.slices.into(),
+            outcome: match ended {
+                Ended::Returned => "returned",
+                Ended::Failed(_) => "failed",
+                Ended::Cancelled => "cancelled",
+                Ended::TimedOut => "timed-out",
+                Ended::Refused => "refused",
+            },
+        });
+    }
+
     fn fault(&self, failure: Failure) -> Answer {
         Answer::last(self.id, FAULT, vec![class(failure)])
     }

@@ -20,7 +20,7 @@ use std::any::Any;
 use std::cell::Cell;
 use std::ptr::{NonNull, null};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
 pub use roc_gui_reactor::wait::WakeCause;
@@ -37,7 +37,16 @@ pub trait Work: Any + Send + Sync {
     /// The job has ended, and nothing of it runs any more. This is called
     /// once, for a job that never started too, on any thread and with no lock
     /// held.
-    fn end(&self, ended: Ended);
+    fn end(&self, ended: Ended, spent: Spent);
+}
+
+/// How often a job left its thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+    /// To wait.
+    pub waits: u32,
+    /// To let another job run.
+    pub slices: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +109,8 @@ pub struct Job {
     pub(crate) pool: Arc<Shared>,
     pub(crate) latch: Latch,
     stop: AtomicU8,
+    pub(crate) waits: AtomicU32,
+    pub(crate) slices: AtomicU32,
 }
 
 impl Job {
@@ -110,6 +121,15 @@ impl Job {
             pool,
             latch: Latch::new(),
             stop: AtomicU8::new(0),
+            waits: AtomicU32::new(0),
+            slices: AtomicU32::new(0),
+        }
+    }
+
+    pub(crate) fn spent(&self) -> Spent {
+        Spent {
+            waits: self.waits.load(Ordering::Relaxed),
+            slices: self.slices.load(Ordering::Relaxed),
         }
     }
 

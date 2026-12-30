@@ -6,6 +6,7 @@ import "../observatory/queries/frames.sql" as frames : Str
 import "../observatory/queries/growth.sql" as growth_sql : Str
 import "../observatory/queries/health.sql" as health : Str
 import "../observatory/queries/input_latency.sql" as input_latency : Str
+import "../observatory/queries/jobs.sql" as jobs : Str
 import "../observatory/queries/logs.sql" as logs : Str
 import "../observatory/queries/resources.sql" as resources : Str
 import "../observatory/queries/spec_steps.sql" as spec_steps : Str
@@ -19,7 +20,7 @@ Queries := [].{
 
 	## `SCHEMA_VERSION` of `crates/observe/src/tables.rs`.
 	schema_version : Str
-	schema_version = "1"
+	schema_version = "2"
 
 	compare : Str
 	compare = compare_sql
@@ -39,6 +40,7 @@ Queries := [].{
 			"frames" => frames
 			"input_latency" => input_latency
 			"effects" => effects
+			"jobs" => jobs
 			"allocations" => allocations
 			"resources" => resources
 			"spec_steps" => spec_steps

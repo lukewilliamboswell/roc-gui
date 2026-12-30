@@ -4051,6 +4051,7 @@ dependencies = [
  "libc",
  "polling",
  "roc-gui-handles",
+ "roc-gui-observe",
  "roc-gui-reactor",
  "roc-gui-scheduler",
  "roc-gui-wire",

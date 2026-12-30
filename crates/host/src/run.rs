@@ -188,7 +188,14 @@ fn mount(script: Option<&Script>) -> Result<Mounted, Refused> {
         let pool = Pool::start(threads)
             .map_err(|error| format!("can't start the threads for jobs: {error}"))?;
         let entries = Box::new(jobs::Entry);
-        let workers = Rc::new(Workers::new(Arc::new(pool), entries, grants, facts, outbox));
+        let workers = Rc::new(Workers::new(
+            Arc::new(pool),
+            entries,
+            grants,
+            facts,
+            outbox,
+            observing::recorder(),
+        ));
         services.add(&requests::KINDS, workers.clone());
         Some(workers)
     } else {

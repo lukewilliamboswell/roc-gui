@@ -6,7 +6,7 @@
 
 use crate::clock;
 use crate::counters::COUNTERS;
-use crate::job::{Ended, Failure, Frame, Job, Step, Stop, Work, set_current};
+use crate::job::{Ended, Failure, Frame, Job, Spent, Step, Stop, Work, set_current};
 use crate::lock;
 use crate::reactor::Reactor;
 use crate::stack::{self, Stack};
@@ -137,7 +137,7 @@ impl Pool {
         match decision {
             RequestDecision::Refused => {
                 drop(state);
-                work.end(Ended::Refused);
+                work.end(Ended::Refused, Spent::default());
             }
             RequestDecision::Accepted { admitted, .. } => {
                 let job = Arc::new(Job::new(id, work, self.shared.clone()));
@@ -320,7 +320,7 @@ impl Shared {
             any = true;
             self.reactor.forget_job(job.id);
             COUNTERS.stopped.add(1);
-            job.work.end(ended);
+            job.work.end(ended, job.spent());
         }
         if any && self.lock().jobs.is_empty() {
             self.empty.notify_all();
@@ -422,6 +422,7 @@ fn resume<'a>(
     let ended = match step {
         CoroutineResult::Yield(Step::Slice) => {
             COUNTERS.slices.add(1);
+            job.slices.fetch_add(1, Ordering::Relaxed);
             let mut state = shared.lock();
             // A stopped job goes on until it ends.
             if job.stopped().is_none() {
@@ -445,6 +446,7 @@ fn resume<'a>(
                 && shared.set_aside(&mut state, id)
             {
                 COUNTERS.parked.add(1);
+                job.waits.fetch_add(1, Ordering::Relaxed);
                 let waiting = state.scheduler.waiting_count();
                 COUNTERS
                     .most_parked
@@ -484,7 +486,7 @@ fn finish(shared: &Arc<Shared>, job: Arc<Job>, ended: Ended) -> MutexGuard<'_, S
         _ => COUNTERS.stopped.add(1),
     }
     shared.reactor.forget_job(job.id);
-    job.work.end(ended);
+    job.work.end(ended, job.spent());
     let mut state = shared.lock();
     let now = Instant::now();
     let release = if ended == Ended::Returned {

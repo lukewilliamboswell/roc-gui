@@ -3,7 +3,7 @@
 
 use roc_gui_workers::counters::COUNTERS;
 use roc_gui_workers::heap::Heap;
-use roc_gui_workers::job::{self, Ended, Failure, Stopped, Waker, Work};
+use roc_gui_workers::job::{self, Ended, Failure, Spent, Stopped, Waker, Work};
 use roc_gui_workers::pool::{Pool, Terms};
 use roc_gui_workers::reactor::{Ready, wait_for};
 use roc_gui_workers::{blocking, clock};
@@ -34,7 +34,7 @@ impl Work for Task {
         (self.run)();
     }
 
-    fn end(&self, ended: Ended) {
+    fn end(&self, ended: Ended, _: Spent) {
         // SAFETY: the job has ended.
         unsafe { self.heap.sweep() };
         self.ended.lock().unwrap().send(ended).unwrap();

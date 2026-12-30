@@ -70,6 +70,9 @@ cost?
 | `effects`
 | What did the application ask of services, and how long did answers take?
 
+| `jobs`
+| How long did worker jobs wait for a thread, run and wait, and how did they end?
+
 | `allocations`
 | Which turns allocate most?
 
@@ -141,6 +144,10 @@ it was the first to draw.
 | `effects`
 | An event in the life of a service request: `requested`, `commanded`, `waiting`,
 `sent`, `dropped`, `cancelled` or `delivered`. `request` joins them.
+
+| `jobs`
+| A worker job: when it was asked for, had its first thread and ended, how often it
+waited or gave way, and its outcome. `request` joins it to its effects.
 
 | `samples`
 | Memory and processor time, four times a second.
