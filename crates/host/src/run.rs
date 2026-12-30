@@ -286,13 +286,16 @@ async fn perform(
         Step::Counters => read(window, cx, |view| {
             let session = view.session().borrow();
             let totals = session.totals();
+            let drawn = view.drawn();
             println!(
-                "turns {} commands {} bytes {} changed {} nodes {}",
+                "turns {} commands {} bytes {} changed {} nodes {} views {} elements {}",
                 totals.turns,
                 totals.commands,
                 totals.command_bytes,
                 totals.nodes_changed,
-                session.tree().len()
+                session.tree().len(),
+                drawn.views,
+                drawn.elements
             );
             Ok(())
         }),
