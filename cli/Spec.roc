@@ -1,0 +1,461 @@
+import Sexp
+
+## Behaviour specifications: one `(test "name" (setup …) (steps …))` form in
+## `specs/<name>.scm` beside the application it exercises.
+##
+## The grammar follows `cli/Spec.roc` of roc-native-macos (e8f4e65, Copyright
+## © 2026 Luke Boswell, UPL 1.0), with this platform's roles and steps.
+##
+## Everything here is pure. `parse` checks a file and `lower` writes the
+## host's step lines, which `crates/view/src/steps.rs` reads.
+Spec := [].{
+
+	## A locator: what to find, outermost first. `(within A B)` is A's parts
+	## and then B's: B is looked for inside the one element that A finds.
+	Loc : List({ role : Str, name : [Any, Named(Str)], nth : [Only, Nth(U64)] })
+
+	## How often to repeat an action. `EachSize` is the size of the run.
+	Times : [Times(U64), EachSize]
+
+	Rule : { counter : Str, bound : [AtMost, Exactly, AtLeast], count : U64 }
+
+	## What the cost of an action may depend on: nothing, or the run's size.
+	Growth : [Constant, Linear]
+
+	Tree : { want : Sexp, start : U64, end : U64, column : U64 }
+
+	Op : [
+		Click(Loc, Times),
+		Hover(Loc),
+		Press(Str, Times),
+		Screenshot(Str),
+		ExpectVisible(Loc),
+		ExpectAbsent(Loc),
+		ExpectCount(Loc, U64),
+		ExpectText(Loc, Str),
+		ExpectDisabled(Loc, Bool),
+		ExpectFocused(Loc),
+		ExpectTree(Loc, Tree),
+		ExpectWork(List(Rule)),
+		ExpectGrowth(Growth),
+	]
+
+	Step : { pos : Sexp.Pos, text : Str, op : Op }
+
+	## A specification runs once, or once at each of three sizes. An
+	## application reads the size from local storage when there is a `key`.
+	Sizes : [Once, Each({ key : [NoKey, Key(Str)], small : U64, medium : U64, large : U64 })]
+
+	Parsed : {
+		name : Str,
+		## Tells a recording whether its specification has changed.
+		digest : Str,
+		## Other applications, by directory, that must behave alike.
+		peers : List(Str),
+		storage : List((Str, Str)),
+		sizes : Sizes,
+		steps : List(Step),
+	}
+
+	## The deterministic counts that a step may bound. The host prints them
+	## for `work`, and reports a name that it does not know.
+	counters : List(Str)
+	counters = ["turns", "commands", "command-bytes", "nodes-changed", "nodes-removed", "frame-elements", "allocations", "allocated-bytes"]
+
+	parse : Str -> Try(Parsed, Sexp.Problem)
+	parse = |source| {
+		root = Sexp.read(source)?
+		usage = "a specification is one (test \"name\" (steps …)) form"
+		(name, sections, pos) = match root {
+			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
+			other => return Err({ pos: Sexp.pos_of(other), message: usage })
+		}
+		none = { name, digest: digest_of(root), peers: [], storage: [], sizes: Once, steps: [] }
+		parsed = match sections {
+			[Form([Sym("setup", _), .. as facts], _), Form([Sym("steps", _), .. as steps], _)] => {
+				setup = facts.fold_try(none, fact)?
+				{ ..setup, steps: steps.map_try(step)? }
+			}
+			[Form([Sym("steps", _), .. as steps], _)] => { ..none, steps: steps.map_try(step)? }
+			[other, ..] => return Err({ pos: Sexp.pos_of(other), message: "a test holds an optional (setup …) and then one (steps …)" })
+			[] => return Err({ pos, message: "this test has no (steps …)" })
+		}
+		if parsed.steps.is_empty() {
+			return Err({ pos, message: "(steps …) holds at least one step" })
+		}
+		sized = parsed.sizes != Once
+		for { pos: at, op, .. } in parsed.steps {
+			match op {
+				ExpectGrowth(_) if !sized => return Err({ pos: at, message: "(expect-growth …) compares three sizes, so the setup needs (sizes SMALL MEDIUM LARGE)" })
+				Click(_, EachSize) | Press(_, EachSize) if !sized => return Err({ pos: at, message: ":times size repeats a step as often as the run's size, so the setup needs (sizes SMALL MEDIUM LARGE)" })
+				_ => {}
+			}
+		}
+		if sized and !parsed.steps.any(|{ op, .. }| match op {
+			ExpectGrowth(_) => Bool.True
+			_ => Bool.False
+		}) {
+			return Err({ pos, message: "(sizes …) runs a test three times to compare them, so it needs an (expect-growth …) step" })
+		}
+		shots = parsed.steps.keep_oks(|{ op, .. }| match op {
+			Screenshot(shot) => Ok(shot.with_ascii_lowercased())
+			_ => Err(Other)
+		})
+		if shots.any(|shot| shots.count_if(|other| other == shot) > 1) {
+			return Err({ pos, message: "two screenshots have one name" })
+		}
+		Ok(parsed)
+	}
+
+	## The runs of a specification: no size, or its three.
+	runs : Parsed -> List([Whole, Size(U64)])
+	runs = |{ sizes, .. }|
+		match sizes {
+			Once => [Whole]
+			Each({ small, medium, large, .. }) => [Size(small), Size(medium), Size(large)]
+		}
+
+	Lowered : { input : Str, lines : List({ line : U64, step : Step }) }
+
+	## The host's step lines. Each step is preceded by its place in the file,
+	## which a recording keeps in place of its text. `lines` says which line
+	## each step went to, because the host answers by line. `shots` is the
+	## directory for screenshots.
+	lower : Parsed, { file : Str, size : [Whole, Size(U64)], shots : Str } -> Lowered
+	lower = |parsed, { file, size, shots }| {
+		stored = match (parsed.sizes, size) {
+			(Each({ key: Key(key), .. }), Size(n)) => parsed.storage.append((key, n.to_str()))
+			_ => parsed.storage
+		}
+		(suffix, times) = match size {
+			Size(n) => (n.to_str(), n)
+			Whole => ("-", 1)
+		}
+		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value])))
+		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
+		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, shots))}")
+		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
+	}
+
+	show_loc : Loc -> Str
+	show_loc = |loc|
+		match loc.map(show_part) {
+			[] => "the window"
+			[one] => one
+			[first, .. as rest] => rest.fold(first, |outer, inner| "(within ${outer} ${inner})")
+		}
+
+	show_rule : Rule -> Str
+	show_rule = |{ counter, bound, count }| {
+		word = match bound {
+			AtMost => "<="
+			Exactly => "="
+			AtLeast => ">="
+		}
+		"${counter} ${word} ${count.to_str()}"
+	}
+}
+
+digest_of : Sexp -> Str
+digest_of = |root| Crypto.SHA256.hash(Sexp.render(root).to_utf8()).to_hex()
+
+show_part = |{ role, name, nth }| {
+	named = match name {
+		Any => ""
+		Named(text) => " ${Sexp.quote(text)}"
+	}
+	placed = match nth {
+		Only => ""
+		Nth(n) => " ${n.to_str()}"
+	}
+	"(${role}${named}${placed})"
+}
+
+# ------------------------------------------------------------------- setup
+
+fact : Spec.Parsed, Sexp -> Try(Spec.Parsed, Sexp.Problem)
+fact = |parsed, sexp|
+	match sexp {
+		Form([Sym("peers", pos), .. as items], _) =>
+			if parsed.peers.is_empty() and !items.is_empty() {
+				peers = items.map_try(
+					|item| match item {
+						Text(path, _) => Ok(path)
+						other => Err({ pos: Sexp.pos_of(other), message: "a peer is an application's directory, such as \"../counter-signals\"" })
+					},
+				)?
+				Ok({ ..parsed, peers })
+			} else {
+				Err({ pos, message: "(peers DIRECTORY …) comes once and names at least one application" })
+			}
+		Form([Sym("storage", _), Text(key, _), Text(value, _)], _) => Ok({ ..parsed, storage: parsed.storage.append((key, value)) })
+		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
+		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+	}
+
+sizes = |parsed, pos, key, small, medium, large|
+	if parsed.sizes != Once {
+		Err({ pos, message: "(sizes …) comes once" })
+	} else if small < 1 or medium <= small or large <= medium {
+		Err({ pos, message: "the three sizes are above zero and ascend" })
+	} else {
+		Ok({ ..parsed, sizes: Each({ key, small: natural(small), medium: natural(medium), large: natural(large) }) })
+	}
+
+natural : I64 -> U64
+natural = |n| n.to_u64_try() ?? 0
+
+# ------------------------------------------------------------------- steps
+
+step : Sexp -> Try(Spec.Step, Sexp.Problem)
+step = |sexp| {
+	pos = Sexp.pos_of(sexp)
+	(verb, args) = match sexp {
+		Form([Sym(word, _), .. as rest], _) => (word, rest)
+		_ => return Err({ pos, message: "a step is a list that starts with its name, such as (click (button \"Save\"))" })
+	}
+	wrong = |form| Err({ pos, message: "write this step as ${form}" })
+	op = match (verb, args) {
+		("click", [at, .. as rest]) => Click(locator(at)?, times(rest, pos)?)
+		("hover", [at]) => Hover(locator(at)?)
+		("press", [Text(chord, at), .. as rest]) => Press(keystroke(chord).map_err(|message| { pos: at, message })?, times(rest, pos)?)
+		("screenshot", [Text(name, at)]) => if (is_file_stem(name)) Screenshot(name) else return Err({ pos: at, message: "a screenshot's name has letters, digits, - and _, and is not \"failure\"" })
+		("expect-visible", [at]) => ExpectVisible(locator(at)?)
+		("expect-absent", [at]) => ExpectAbsent(locator(at)?)
+		("expect-count", [at, Int(count, _)]) if count >= 0 => ExpectCount(locator(at)?, natural(count))
+		("expect-text", [at, Text(text, _)]) => ExpectText(locator(at)?, text)
+		("expect-disabled", [at, Sym("true", _)]) => ExpectDisabled(locator(at)?, Bool.True)
+		("expect-disabled", [at, Sym("false", _)]) => ExpectDisabled(locator(at)?, Bool.False)
+		("expect-focused", [at]) => ExpectFocused(locator(at)?)
+		("expect-dump", [want]) => ExpectTree([], tree(want, sexp))
+		("expect-tree", [at, want]) => ExpectTree(locator(at)?, tree(want, sexp))
+		("expect-work", [_, ..]) => ExpectWork(args.map_try(rule)?)
+		("expect-growth", [Sym("constant", _)]) => ExpectGrowth(Constant)
+		("expect-growth", [Sym("linear", _)]) => ExpectGrowth(Linear)
+		_ => return match forms.find_first(|form| form.starts_with("(${verb} ")) {
+			Ok(form) => wrong(form)
+			Err(_) => Err({ pos, message: "there is no step ${Sexp.quote(verb)}; the steps are ${Str.join_with(forms.map(|form| form.drop_prefix("(").split_on(" ").first() ?? ""), ", ")}" })
+		}
+	}
+	Ok({ pos, text: Sexp.render(sexp), op })
+}
+
+forms : List(Str)
+forms = [
+	"(click LOCATOR) or (click LOCATOR :times N)",
+	"(hover LOCATOR)",
+	"(press \"KEYS\") or (press \"KEYS\" :times N)",
+	"(screenshot \"NAME\")",
+	"(expect-visible LOCATOR)",
+	"(expect-absent LOCATOR)",
+	"(expect-count LOCATOR N)",
+	"(expect-text LOCATOR \"TEXT\")",
+	"(expect-disabled LOCATOR true) or (expect-disabled LOCATOR false)",
+	"(expect-focused LOCATOR)",
+	"(expect-dump TREE)",
+	"(expect-tree LOCATOR TREE)",
+	"(expect-work (COUNTER <= N) …), with <=, = or >=",
+	"(expect-growth constant) or (expect-growth linear)",
+]
+
+times : List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
+times = |rest, pos|
+	match rest {
+		[] => Ok(Times(1))
+		[Sym(":times", _), Sym("size", _)] => Ok(EachSize)
+		[Sym(":times", _), Int(n, _)] if n > 0 => Ok(Times(natural(n)))
+		_ => Err({ pos, message: "a step repeats with :times N, or with :times size for the size of the run" })
+	}
+
+## The tree and its bytes in the file, so that `--update` can replace it.
+tree : Sexp, Sexp -> Spec.Tree
+tree = |want, whole| {
+	end = match whole {
+		Form(_, span) => span.end
+		_ => 0
+	}
+	match want {
+		Form(_, span) => { want, start: span.start, end: span.end, column: span.pos.column }
+		# An atom is the last item, so it ends where the closing parenthesis is.
+		_ => { want, start: end - 1 - Sexp.render(want).count_utf8_bytes(), end: end - 1, column: Sexp.pos_of(want).column }
+	}
+}
+
+rule : Sexp -> Try(Spec.Rule, Sexp.Problem)
+rule = |sexp|
+	match sexp {
+		Form([Sym(counter, pos), Sym(word, at), Int(count, _)], _) if count >= 0 => {
+			if !Spec.counters.contains(counter) {
+				return Err({ pos, message: "there is no counter ${Sexp.quote(counter)}; the counters are ${Str.join_with(Spec.counters, ", ")}" })
+			}
+			bound = match word {
+				"<=" => AtMost
+				"=" => Exactly
+				">=" => AtLeast
+				_ => return Err({ pos: at, message: "a count is bounded with <=, = or >=" })
+			}
+			Ok({ counter, bound, count: natural(count) })
+		}
+		other => Err({ pos: Sexp.pos_of(other), message: "a count is bounded as (commands <= 4)" })
+	}
+
+locator : Sexp -> Try(Spec.Loc, Sexp.Problem)
+locator = |sexp|
+	match sexp {
+		Form([Sym("within", _), outer, inner], _) => Ok(locator(outer)?.concat(locator(inner)?))
+		Form([Sym(role, _)], _) => Ok([{ role, name: Any, nth: Only }])
+		Form([Sym(role, _), Int(n, _)], _) if n > 0 => Ok([{ role, name: Any, nth: Nth(natural(n)) }])
+		Form([Sym(role, _), Text(name, _)], _) => Ok([{ role, name: Named(name), nth: Only }])
+		Form([Sym(role, _), Text(name, _), Int(n, _)], _) if n > 0 => Ok([{ role, name: Named(name), nth: Nth(natural(n)) }])
+		other => Err({ pos: Sexp.pos_of(other), message: "a locator is (ROLE), (ROLE \"NAME\"), (ROLE N), (ROLE \"NAME\" N) or (within LOCATOR LOCATOR), where N counts from 1" })
+	}
+
+is_file_stem : Str -> Bool
+is_file_stem = |name|
+	!name.is_empty()
+		and name.with_ascii_lowercased() != "failure"
+		and name.to_utf8().all(|b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '-' or b == '_')
+
+## `ctrl+shift+ArrowUp` as the host reads keystrokes, `ctrl-shift-up`.
+keystroke : Str -> Try(Str, Str)
+keystroke = |chord| {
+	plus = chord == "+" or chord.ends_with("++")
+	parts = (if (plus) chord.drop_suffix("+") else chord).split_on("+")
+	key = if (plus) "+" else parts.last() ?? ""
+	held = parts.drop_last(1).map_try(
+		|word| match word {
+			"ctrl" | "alt" | "shift" | "cmd" => Ok(word)
+			"primary" => Ok("secondary")
+			_ => Err("${Sexp.quote(word)} is not a modifier; they are ctrl, alt, shift, cmd and primary, which is cmd on a Mac and ctrl elsewhere")
+		},
+	)?
+	name = match keys.find_first(|(known, _)| known == key) {
+		Ok((_, word)) => word
+		Err(_) =>
+			if key.count_utf8_bytes() == 1 or is_function_key(key) {
+				key.with_ascii_lowercased()
+			} else {
+				return Err("${Sexp.quote(key)} is not a key; a key is one character, F1 to F24, or ${Str.join_with(keys.map(|(known, _)| known), ", ")}")
+			}
+	}
+	Ok(Str.join_with(held.append(name), "-"))
+}
+
+is_function_key : Str -> Bool
+is_function_key = |key|
+	key.starts_with("F")
+		and match U64.from_str(key.drop_prefix("F")) {
+			Ok(n) => n >= 1 and n <= 24
+			Err(_) => Bool.False
+		}
+
+keys : List((Str, Str))
+keys = [
+	("ArrowUp", "up"),
+	("ArrowDown", "down"),
+	("ArrowLeft", "left"),
+	("ArrowRight", "right"),
+	("Enter", "enter"),
+	("Escape", "escape"),
+	("Tab", "tab"),
+	("Space", "space"),
+	("Backspace", "backspace"),
+	("Delete", "delete"),
+	("Home", "home"),
+	("End", "end"),
+	("PageUp", "pageup"),
+	("PageDown", "pagedown"),
+]
+
+# ---------------------------------------------------------------- lowering
+
+lowered : Spec.Op, U64, Str -> List(Str)
+lowered = |op, size, shots| {
+	repeated = |often, words| {
+		n = match often {
+			Times(count) => count
+			EachSize => size
+		}
+		if (n == 1) words else ["repeat", n.to_str()].concat(words)
+	}
+	match op {
+		Click(at, often) => repeated(often, ["click"].concat(parts(at)))
+		Hover(at) => ["hover"].concat(parts(at))
+		Press(chord, often) => repeated(often, ["press", chord])
+		Screenshot(name) => ["capture", "${shots}/${name}.png"]
+		ExpectVisible(at) | ExpectAbsent(at) | ExpectCount(at, _) | ExpectText(at, _) | ExpectDisabled(at, _) | ExpectFocused(at) => ["find"].concat(parts(at))
+		ExpectTree(at, _) => ["tree"].concat(parts(at))
+		ExpectWork(_) => ["work"]
+		ExpectGrowth(Constant) => ["work", "constant"]
+		ExpectGrowth(Linear) => ["work", "linear"]
+	}
+}
+
+## Two fields for each part: the role, with `*` for any name and `#N` for the
+## Nth of several, and the name.
+parts : Spec.Loc -> List(Str)
+parts = |loc|
+	loc.map(
+		|{ role, name, nth }| {
+			(any, text) = match name {
+				Any => ("*", "")
+				Named(given) => ("", given)
+			}
+			placed = match nth {
+				Only => ""
+				Nth(n) => "#${n.to_str()}"
+			}
+			["${role}${any}${placed}", text]
+		},
+	).join()
+
+fields : List(Str) -> Str
+fields = |words| Str.join_with(words.map(|word| word.replace_each("\\", "\\\\").replace_each("\t", "\\t").replace_each("\n", "\\n")), "\t")
+
+# ------------------------------------------------------------------- tests
+
+lines_of : Str -> List(Str)
+lines_of = |source|
+	match Spec.parse(source) {
+		Ok(parsed) => Spec.lower(parsed, { file: "a", size: Spec.runs(parsed).first() ?? Whole, shots: "out" }).input.split_on("\n").drop_first(1).drop_last(1)
+		Err({ pos, message }) => ["${pos.line.to_str()}:${pos.column.to_str()}: ${message}"]
+	}
+
+in_steps : Str -> Str
+in_steps = |steps| Str.join_with(lines_of("(test \"t\" (steps ${steps}))"), "|").replace_each("1:18\t", "")
+
+expect in_steps("(click (button \"Save\"))") == "click\tbutton\tSave"
+expect in_steps("(click (within (group \"A\\tB\") (button 2)) :times 3)") == "repeat\t3\tclick\tgroup\tA\\tB\tbutton*#2\t"
+expect in_steps("(expect-text (text \"1\" 2) \"1\")") == "find\ttext#2\t1"
+expect in_steps("(press \"ctrl+shift+ArrowUp\")") == "press\tctrl-shift-up"
+expect in_steps("(press \"primary++\")") == "press\tsecondary-+"
+expect in_steps("(expect-tree (row) _)") == "tree\trow*\t"
+expect in_steps("(screenshot \"first\")") == "capture\tout/first.png"
+expect in_steps("(expect-work (turns = 1) (commands <= 4))") == "work"
+
+## A mistake is named where it is, with what to write.
+expect in_steps("(clik (button \"a\"))").contains("there is no step \"clik\"; the steps are click, hover")
+expect in_steps("(click)").contains("write this step as (click LOCATOR)")
+expect in_steps("(press \"hyper+a\")").contains("1:25: \"hyper\" is not a modifier")
+expect in_steps("(press \"Up\")").contains("\"Up\" is not a key")
+expect in_steps("(expect-work (turn = 1))").contains("there is no counter \"turn\"")
+expect in_steps("(click (button \"a\") :times size)").contains("needs (sizes SMALL MEDIUM LARGE)")
+expect in_steps("(expect-growth constant)").contains("compares three sizes")
+expect in_steps("(screenshot \"a\") (screenshot \"A\")").contains("two screenshots have one name")
+
+## A sized test runs at each size, with the size in storage.
+expect {
+	source = "(test \"t\" (setup (peers \"../b\") (sizes \"rows\" 2 4 8))\n  (steps (click (button \"a\") :times size) (expect-growth linear)))"
+	Spec.parse(source).map_ok(|parsed| (parsed.peers, Spec.runs(parsed))) == Ok((["../b"], [Size(2), Size(4), Size(8)]))
+		and lines_of(source) == ["storage\trows\t2", "2:10\trepeat\t2\tclick\tbutton\ta", "2:43\twork\tlinear"]
+}
+expect Spec.parse("(test \"t\" (setup (sizes 8 4 2)) (steps (hover (a))))").is_err()
+expect Spec.parse("(test \"t\" (setup (sizes 1 2 4)) (steps (hover (a))))").is_err()
+
+## Layout and comments leave the digest as it is.
+expect {
+	digest = |source| Spec.parse(source).map_ok(|parsed| parsed.digest)
+	digest("(test \"t\" (steps (hover (a))))") == digest("; why\n(test \"t\"\n  (steps (hover (a))))")
+		and digest("(test \"t\" (steps (hover (a))))") != digest("(test \"t\" (steps (hover (b))))")
+}
