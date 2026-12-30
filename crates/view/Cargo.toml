@@ -12,3 +12,4 @@ roc-gui-wire.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+roc-gui-wire = { workspace = true, features = ["build"] }

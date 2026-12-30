@@ -12,12 +12,14 @@ pub fn element(node: &Node) -> Option<&'static Element> {
     }
 }
 
-/// The accessible name: a label, or else the text the node shows.
+/// The accessible name: a label, or else the text that a control shows. A
+/// container has only the name it is given.
 pub fn name(tree: &Tree, key: Key) -> String {
     let node = tree.node(key);
     match node.attr("label").or_else(|| node.attr("title")) {
         Some(label) => label.to_owned(),
-        None => tree.caption(key),
+        None if element(node).is_some_and(|known| known.named_by_text) => tree.caption(key),
+        None => String::new(),
     }
 }
 

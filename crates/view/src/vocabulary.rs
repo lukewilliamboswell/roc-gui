@@ -47,6 +47,8 @@ pub const STYLE: &[&str] = &[
     "overflow-y",
     "align",
     "justify",
+    "wrap",
+    "text-align",
 ];
 
 /// One element of the vocabulary.
@@ -58,6 +60,8 @@ pub struct Element {
     pub role: Option<Role>,
     /// The role's name in a specification.
     pub role_name: &'static str,
+    /// Whether the text inside is the element's name when it has no label.
+    pub named_by_text: bool,
 }
 
 pub const ELEMENTS: &[Element] = &[
@@ -67,6 +71,7 @@ pub const ELEMENTS: &[Element] = &[
         events: &[],
         role: Some(Role::Window),
         role_name: "window",
+        named_by_text: false,
     },
     Element {
         tag: "gui-column",
@@ -74,6 +79,7 @@ pub const ELEMENTS: &[Element] = &[
         events: &[],
         role: Some(Role::Group),
         role_name: "group",
+        named_by_text: false,
     },
     Element {
         tag: "gui-row",
@@ -81,6 +87,7 @@ pub const ELEMENTS: &[Element] = &[
         events: &[],
         role: Some(Role::Group),
         role_name: "group",
+        named_by_text: false,
     },
     Element {
         tag: "gui-text",
@@ -88,6 +95,7 @@ pub const ELEMENTS: &[Element] = &[
         events: &[],
         role: Some(Role::Label),
         role_name: "text",
+        named_by_text: true,
     },
     Element {
         tag: "gui-button",
@@ -95,6 +103,7 @@ pub const ELEMENTS: &[Element] = &[
         events: &["click"],
         role: Some(Role::Button),
         role_name: "button",
+        named_by_text: true,
     },
     Element {
         tag: "gui-shortcut",
@@ -102,6 +111,7 @@ pub const ELEMENTS: &[Element] = &[
         events: &["keydown"],
         role: None,
         role_name: "shortcut",
+        named_by_text: false,
     },
 ];
 
