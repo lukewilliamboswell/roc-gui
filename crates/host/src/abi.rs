@@ -1,11 +1,12 @@
 //! The Roc side of the boundary: allocation, faults and the engine calls.
 
+use crate::observing;
 use crate::roc_platform_abi::{self as glue, RocBox, RocList, RocListWith};
-use roc_gui_wire::session::Program;
+use roc_gui_wire::session::{Allocations, Program};
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::copy_nonoverlapping;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type Bytes = RocListWith<u8, false>;
 type Handles = RocList<*mut u64>;
@@ -13,9 +14,27 @@ type Step = glue::AnonStruct7c0e3d2acda9b15f;
 
 const WORD: usize = size_of::<usize>();
 
-/// Allocator calls since the process started, on every thread.
-pub static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-pub static FREES: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    /// What Roc allocated on this thread. A turn is charged for the page's
+    /// thread alone, whatever jobs do meanwhile.
+    static USED: Cell<Allocations> = const {
+        Cell::new(Allocations { calls: 0, bytes: 0, free_calls: 0, free_bytes: 0 })
+    };
+}
+
+fn allocated(bytes: usize) {
+    let mut used = USED.get();
+    used.calls += 1;
+    used.bytes += bytes as u64;
+    USED.set(used);
+}
+
+fn freed(bytes: usize) {
+    let mut used = USED.get();
+    used.free_calls += 1;
+    used.free_bytes += bytes as u64;
+    USED.set(used);
+}
 
 /// The words before every Roc allocation. Roc frees by address alone.
 #[derive(Clone, Copy)]
@@ -40,7 +59,7 @@ fn layout(size: usize, alignment: usize) -> (Layout, usize) {
 
 #[unsafe(no_mangle)]
 extern "C" fn roc_alloc(size: usize, alignment: usize) -> *mut c_void {
-    ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+    allocated(size);
     let (layout, front) = layout(size, alignment);
     // SAFETY: the layout has a size above zero, and `front` leaves room for
     // the header just before an address with the asked alignment.
@@ -63,10 +82,10 @@ unsafe extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
     if ptr.is_null() {
         return;
     }
-    FREES.fetch_add(1, Ordering::Relaxed);
     // SAFETY: Roc passes an address that `roc_alloc` or `roc_realloc` gave.
     unsafe {
         let header = ptr.cast::<Header>().sub(1).read();
+        freed(header.size);
         let (layout, front) = layout(header.size, header.alignment);
         dealloc(ptr.cast::<u8>().sub(front), layout);
     }
@@ -87,8 +106,8 @@ unsafe extern "C" fn roc_realloc(ptr: *mut c_void, size: usize, alignment: usize
             roc_dealloc(ptr, header.alignment);
             return next;
         }
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        FREES.fetch_add(1, Ordering::Relaxed);
+        allocated(size);
+        freed(header.size);
         let (old, front) = layout(header.size, alignment);
         let (new, _) = layout(size, alignment);
         let base = realloc(ptr.cast::<u8>().sub(front), old, new.size());
@@ -117,21 +136,27 @@ unsafe fn message(ptr: *const u8, len: usize) -> String {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_dbg(ptr: *const u8, len: usize) {
     // SAFETY: Roc passes a buffer that lives for this call.
-    eprintln!("[dbg] {}", unsafe { message(ptr, len) });
+    let text = unsafe { message(ptr, len) };
+    observing::log("dbg", &text);
+    eprintln!("[dbg] {text}");
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_expect_failed(ptr: *const u8, len: usize) {
     // SAFETY: as for `roc_dbg`.
-    eprintln!("[expect failed] {}", unsafe { message(ptr, len) });
+    let text = unsafe { message(ptr, len) };
+    observing::log("expect-failed", &text);
+    eprintln!("[expect failed] {text}");
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_crashed(ptr: *const u8, len: usize) -> ! {
     // SAFETY: as for `roc_dbg`.
-    eprintln!("Roc crashed: {}", unsafe { message(ptr, len) });
+    let text = unsafe { message(ptr, len) };
+    observing::log("crash", &text);
+    eprintln!("Roc crashed: {text}");
     // Roc's frames can't be unwound, so the process ends here.
-    std::process::exit(crate::EXIT_FAULT)
+    observing::stop("crashed")
 }
 
 fn empty<T, const COUNTED: bool>() -> RocListWith<T, COUNTED> {
@@ -338,6 +363,10 @@ impl Program for Engine {
         // SAFETY: as for `event`.
         let step = unsafe { glue::roc_engine_settle(state, cmds, work) };
         self.keep(step)
+    }
+
+    fn allocations(&self) -> Option<Allocations> {
+        Some(USED.get())
     }
 }
 
