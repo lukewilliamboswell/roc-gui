@@ -18,7 +18,7 @@ grants : Grants.Config
 grants = Grants.none
 
 main : Tea.Program(Model, Msg)
-main = Tea.program_boot({ storage_keys: ["rooms"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+main = Tea.program_boot({ storage_keys: ["rooms"] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_id("roc-gui.benchmarks.rooms")
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
 init = |boot| ({ rooms: U64.from_str(App.boot_storage(boot, "rooms") ?? "") ?? 40, guests: 0, called: 0, note: Closed }, Tea.none())

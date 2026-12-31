@@ -669,7 +669,7 @@ fn a_count_beyond_the_bytes_allocates_nothing_for_it() {
 /// Sections and keymaps with random damage are refused or make sense.
 fn other_decoders(seed: u64) {
     let mut random = Random::new(seed ^ 0x5eed);
-    let sections: [(u8, &[u8]); 6] = [
+    let sections: [(u8, &[u8]); 7] = [
         (2, &[1, 0, 0, 0, 1, 0, 0, 0, b'k']),
         (6, &[1, 0, 0, 0, 1, 0, 0, 0, b'm']),
         (10, &[7, 0]),
@@ -681,6 +681,7 @@ fn other_decoders(seed: u64) {
                 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, b'd', 1, 0, 0, 0, 1, 0, 0, 0, b'/', 0, 0, 0, 0,
             ],
         ),
+        (16, b"com.example.a"),
     ];
     let mut whole = Vec::new();
     for (tag, body) in sections {

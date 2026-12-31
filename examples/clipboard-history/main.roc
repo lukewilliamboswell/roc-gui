@@ -18,7 +18,7 @@ grants : Grants.Config
 grants = Grants.use([Grants.clipboard])
 
 main : App.Program(_)
-main = Signals.program_store({ storage_keys: ["history"] }, start, |_boot| view)
+main = Signals.program_store({ storage_keys: ["history"] }, start, |_boot| view).with_id("roc-gui.examples.clipboard-history")
 
 Window := [Window]
 

@@ -15,7 +15,7 @@ grants : Grants.Config
 grants = Grants.none
 
 main : Tea.Program(Model, Msg)
-main = Tea.program_boot({ storage_keys: ["bytes"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+main = Tea.program_boot({ storage_keys: ["bytes"] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_id("roc-gui.benchmarks.textarea")
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
 init = |boot| ({ body: note(U64.from_str(App.boot_storage(boot, "bytes") ?? "") ?? 1000), saved: Bool.True }, Tea.none())

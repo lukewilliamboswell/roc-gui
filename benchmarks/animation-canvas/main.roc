@@ -19,7 +19,7 @@ grants : Grants.Config
 grants = Grants.none
 
 main : Tea.Program(Model, Msg)
-main = Tea.program_boot({ storage_keys: ["shapes"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+main = Tea.program_boot({ storage_keys: ["shapes"] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_id("roc-gui.benchmarks.animation-canvas")
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
 init = |boot| ({ layers: stage(U64.from_str(App.boot_storage(boot, "shapes") ?? "") ?? 1000), held: Nothing }, Tea.none())

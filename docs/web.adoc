@@ -69,8 +69,7 @@ and so is the code that reads them. <<resource-access>> describes the grants.
 are the browser's.
 
 | Storage
-| Local values are in `localStorage`, apart for each address that an application is
-served at. Session values last until the page goes.
+| Local values are in `localStorage`, under the application's identifier. Session values last until the page goes.
 
 | Web requests
 | `fetch` sends them without cookies. A server on another origin allows the page

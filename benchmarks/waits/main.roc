@@ -34,7 +34,7 @@ grants : Grants.Config
 grants = Grants.use([Grants.workers])
 
 main : App.Program(_)
-main = Tea.program_boot({ max_inflight: 10_100, storage_keys: [many_key, wait_key] }, { init, update, view, subscriptions }).with_workers([reminder.registration(), ticks.registration(), report.registration(), check.registration(), broken.registration()])
+main = Tea.program_boot({ max_inflight: 10_100, storage_keys: [many_key, wait_key] }, { init, update, view, subscriptions }).with_id("roc-gui.benchmarks.waits").with_workers([reminder.registration(), ticks.registration(), report.registration(), check.registration(), broken.registration()])
 
 ## Local storage holds how many reminders one press asks for.
 many_key : Str

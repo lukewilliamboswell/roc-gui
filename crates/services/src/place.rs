@@ -317,13 +317,10 @@ impl Place {
         Self { root, run: None }
     }
 
-    /// The application goes by the name of its program's file.
-    pub fn of_the_program() -> Result<Self, String> {
-        let program = std::env::current_exe()
-            .map_err(|error| format!("can't tell where the program is: {error}"))?;
-        let name = program.file_stem().ok_or("the program has no name")?;
+    /// Where the application with this identifier has its data.
+    pub fn of(id: &str) -> Result<Self, String> {
         let data = data_folder().ok_or("the system names no folder for the user's data")?;
-        Ok(Self::at(data.join("roc-gui").join(name)))
+        Ok(Self::at(data.join("roc-gui").join(id)))
     }
 
     /// A folder that is removed when the run ends.

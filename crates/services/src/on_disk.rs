@@ -3,7 +3,7 @@
 
 use crate::order::Order;
 use crate::place::{Folder, NotWritten, Place, Refusal, file_name};
-use crate::storage::{Keep, MOST_VALUE};
+use crate::storage::{Keep, MOST_VALUE, NAMELESS};
 use std::io::{Read, Write};
 use std::sync::Arc;
 
@@ -14,14 +14,15 @@ pub struct OnDisk {
 }
 
 impl OnDisk {
-    pub fn open(has_keys: bool, place: &Place, order: Arc<Order>) -> Result<Self, String> {
-        let folder = has_keys.then(|| place.folder("storage").map(Arc::new));
-        let folder = folder.transpose();
-        Ok(Self {
-            folder: folder
-                .map_err(|error| format!("can't open the application's storage: {error}"))?,
-            order,
-        })
+    pub fn open(has_keys: bool, place: Option<&Place>, order: Arc<Order>) -> Result<Self, String> {
+        let folder = if has_keys {
+            let folder = place.ok_or(NAMELESS)?.folder("storage");
+            let failed = |error| format!("can't open the application's storage: {error}");
+            Some(Arc::new(folder.map_err(failed)?))
+        } else {
+            None
+        };
+        Ok(Self { folder, order })
     }
 }
 

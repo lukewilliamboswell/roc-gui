@@ -85,7 +85,7 @@ main : Tea.Program(Model, Msg)
 main = Tea.program_boot(
 	{ storage_keys: ["note"], session_keys: ["draft"], env_vars: ["SERVICE_CHECK_NAME"], media: [dark] },
 	{ init, update, view, subscriptions },
-).with_workers([
+).with_id("roc-gui.examples.service-check").with_workers([
 	check.registration(),
 	ask.registration(),
 	read.registration(),

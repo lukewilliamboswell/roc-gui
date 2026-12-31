@@ -11,6 +11,7 @@ use crate::lock;
 use crate::order::Order;
 use crate::page_files::{FAILED, NOT_GRANTED, file_answer, mime, page_file, page_part};
 use crate::place::{Folder, NotWritten, Place, Refusal, file_name};
+use crate::storage::NAMELESS;
 use roc_gui_wire::batch::Call as PageCall;
 use roc_gui_wire::reader::Reader;
 use roc_gui_workers::blocking;
@@ -101,7 +102,8 @@ impl Shelf {
 
 /// Everything that the application keeps.
 pub struct Keeper {
-    place: Arc<Place>,
+    /// `None` while the application has no identifier.
+    place: Option<Arc<Place>>,
     /// Where its shipped files are, if it has any.
     assets: Option<PathBuf>,
     access: Arc<Access>,
@@ -121,7 +123,7 @@ pub struct Remembered {
 
 impl Keeper {
     pub fn new(
-        place: Arc<Place>,
+        place: Option<Arc<Place>>,
         assets: Option<PathBuf>,
         access: Arc<Access>,
         order: Arc<Order>,
@@ -144,6 +146,12 @@ impl Keeper {
         }
     }
 
+    /// Whether anything can be kept. The error is a sentence about a mistake in
+    /// the application.
+    fn can_keep(&self) -> Result<(), String> {
+        self.place.as_ref().map(|_| ()).ok_or(NAMELESS.into())
+    }
+
     /// Do something with a key after all that was asked for it before. `then`
     /// gets the outcome, on a thread that may block.
     pub fn ask(
@@ -162,7 +170,8 @@ impl Keeper {
     }
 
     fn work(&self, key: &str, name: &str, wanted: Wanted) -> Outcome {
-        let folder = self.shelf(&wanted).open(&self.place)?;
+        let place = self.place.as_ref().ok_or(Failure::Unavailable)?;
+        let folder = self.shelf(&wanted).open(place)?;
         match wanted {
             Wanted::Store(part) => {
                 folder.write(name, |file| given::copy(&part, file))?;
@@ -236,10 +245,13 @@ impl Keeper {
 
     /// The files that a later launch could open without asking. This may block.
     pub fn remembered(&self) -> Vec<Remembered> {
-        if !self.place.path(self.remembered.name).is_dir() {
+        let Some(place) = &self.place else {
+            return Vec::new();
+        };
+        if !place.path(self.remembered.name).is_dir() {
             return Vec::new();
         }
-        let Ok(folder) = self.remembered.open(&self.place) else {
+        let Ok(folder) = self.remembered.open(place) else {
             return Vec::new();
         };
         let entries = folder.dir().entries().into_iter().flatten().flatten();
@@ -257,7 +269,9 @@ impl Keeper {
 
     /// Forget a file for the person, whatever the application wants.
     pub fn forget(&self, file: &Remembered) {
-        if let Ok(folder) = self.remembered.open(&self.place) {
+        if let Some(place) = &self.place
+            && let Ok(folder) = self.remembered.open(place)
+        {
             let _ = folder.remove(&file.record);
         }
     }
@@ -377,6 +391,7 @@ impl Service for Stored {
                 return Ok(());
             }
         };
+        self.keeper.can_keep()?;
         let key = body.str()?;
         if !body.done() {
             return Err("a request about a stored file has bytes after its end".into());
@@ -404,7 +419,7 @@ enum Aside {
     Asked(String, Wanted),
     Asset(String),
     Came(Outcome),
-    /// The asset's name is a mistake, and the job ends.
+    /// The application is wrong to ask, and the job ends.
     Mistake,
 }
 
@@ -439,6 +454,10 @@ impl Keeper {
             return Ok(NOT_IN_A_TASK);
         }
         let came = match call.take_aside::<Aside>() {
+            Some(Aside::Asked(..)) if self.place.is_none() => {
+                roc_gui_observe::notice(NAMELESS);
+                Aside::Mistake
+            }
             Some(Aside::Asked(key, wanted)) => {
                 let slot = Arc::new(Mutex::new(None));
                 let result = slot.clone();
@@ -508,7 +527,7 @@ mod tests {
         let page = Page::new();
         let place = Arc::new(Place::for_this_run().unwrap());
         let access = Arc::new(Access::decode(&table(grants)).unwrap());
-        let keeper = Keeper::new(place.clone(), assets, access, Arc::default());
+        let keeper = Keeper::new(Some(place.clone()), assets, access, Arc::default());
         let stored = Stored::new(keeper.clone(), page.outbox.clone());
         page.add(&KINDS, Rc::new(stored));
         Kept {
@@ -598,6 +617,18 @@ mod tests {
         assert_eq!(get(6), (FAILED, vec![6]));
         std::fs::write(place.path("remembered").join("last"), b"\x01short").unwrap();
         assert_eq!(get(7), (FAILED, vec![3]));
+    }
+
+    #[test]
+    fn an_application_without_an_identifier_keeps_nothing() {
+        let access = Arc::new(Access::decode(&table(&[(7, Vec::new())])).unwrap());
+        let keeper = Keeper::new(None, None, access, Arc::default());
+        assert_eq!(keeper.remembered(), []);
+        let stored = Stored::new(keeper, Page::new().outbox.clone());
+        for kind in [62, 63, 206, 207] {
+            let said = stored.request(1, call(kind, text("a"))).unwrap_err();
+            assert!(said.contains(".with_id("), "{said}");
+        }
     }
 
     #[test]

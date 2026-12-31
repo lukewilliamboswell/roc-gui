@@ -25,8 +25,7 @@ async function font(name) {
 try {
   const [app, fonts] = await Promise.all([App.load("app.wasm"), Promise.all(FONTS.map(font)), init()]);
   // The check in `web/check.mjs` reads the tree through this.
-  const name = new URL(".", import.meta.url).pathname;
-  globalThis.rocGui = start(app, new Edges(name), new Jobs(app.module), fonts);
+  globalThis.rocGui = start(app, new Edges(), new Jobs(app.module), fonts);
 } catch (error) {
   const notice = document.createElement("div");
   notice.setAttribute("role", "alert");

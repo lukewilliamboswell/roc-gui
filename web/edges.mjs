@@ -2,23 +2,15 @@
 // decides what may be asked, and what becomes of the answers.
 
 export class Edges {
-  /**
-   * @param {string} name tells this application's values from those of others
-   *   on the same origin
-   */
-  constructor(name) {
-    this.prefix = `roc-gui:${name}:`;
-  }
-
   // -- Values that stay --
 
   kept(key) {
-    return localStorage.getItem(this.prefix + key) ?? undefined;
+    return localStorage.getItem(key) ?? undefined;
   }
 
   keep(key, value) {
-    if (value === undefined) localStorage.removeItem(this.prefix + key);
-    else localStorage.setItem(this.prefix + key, value);
+    if (value === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
   }
 
   // -- The clipboard and links --

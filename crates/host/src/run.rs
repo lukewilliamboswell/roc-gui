@@ -257,6 +257,7 @@ impl From<String> for Refused {
 
 /// The application and the services that its grants allow.
 struct Mounted {
+    id: Option<String>,
     session: Session,
     native: Native,
     /// Gets a message when answers wait.
@@ -307,7 +308,7 @@ pub fn for_jobs() -> Option<&'static Arc<ForJobs>> {
 struct Around {
     desk: Arc<dyn Desk>,
     dial: Arc<dyn Dial>,
-    place: Place,
+    place: Option<Place>,
     time: Time,
     surroundings: Surroundings,
     outer: Option<Rc<Outer>>,
@@ -315,15 +316,16 @@ struct Around {
 }
 
 impl Around {
-    fn of(options: &Options) -> Result<Self, String> {
+    fn of(options: &Options, id: Option<&str>) -> Result<Self, String> {
         let Some(script) = &options.script else {
             let (desk, tasks) = Desktop::new();
             return Ok(Self {
                 desk: Arc::new(desk),
                 dial: Arc::new(Network::default()),
-                place: match &options.data {
-                    Some(data) => Place::at(data.clone()),
-                    None => Place::of_the_program()?,
+                place: match (&options.data, id) {
+                    (_, None) => None,
+                    (Some(data), Some(_)) => Some(Place::at(data.clone())),
+                    (None, Some(id)) => Some(Place::of(id)?),
                 },
                 time: Time::System,
                 surroundings: Surroundings::System,
@@ -344,7 +346,8 @@ impl Around {
             } else {
                 outer.servers.clone()
             },
-            place,
+            // As in a window, so that a mistake shows here too.
+            place: id.map(|_| place),
             time: Time::Fixed(STEPPED_TIME),
             surroundings: Surroundings::Fixed {
                 seed: [0; 16],
@@ -405,7 +408,7 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
         let _ = wake.try_send(());
     });
     let mut services = Services::new(outbox.clone());
-    let around = Around::of(options)?;
+    let around = Around::of(options, declared.id.as_deref())?;
     let quits = Rc::new(Cell::new(None));
     let asked = quits.clone();
     let usual = WindowRequest::of(&roc_gui_wire::tree::Tree::new());
@@ -470,6 +473,7 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
     let session = Session::mount_recorded(Box::<Engine>::default(), &boot, observing::recorder())?;
     let (decided, decisions) = async_channel::unbounded();
     Ok(Mounted {
+        id: declared.id,
         session,
         native: Native {
             services: RefCell::new(services),
@@ -615,6 +619,7 @@ fn start(
         }
     };
     let Mounted {
+        id,
         session,
         native,
         answered,
@@ -624,7 +629,7 @@ fn start(
     let session = Rc::new(RefCell::new(session));
     let native = Rc::new(native);
     *kept.borrow_mut() = Some(native.clone());
-    let opening = open(session, native.clone(), cx);
+    let opening = open(id, session, native.clone(), cx);
     access_panel::install(native.clone(), cx);
     if cfg!(target_os = "linux") {
         // The other desktops have a dialog of their own.
@@ -693,6 +698,7 @@ fn start(
 }
 
 fn open(
+    id: Option<String>,
     session: Rc<RefCell<Session>>,
     native: Rc<Native>,
     cx: &mut App,
@@ -705,6 +711,8 @@ fn open(
             title: Some(request.title.into()),
             ..Default::default()
         }),
+        // A desktop finds the application's icon and its windows by it.
+        app_id: id,
         ..Default::default()
     };
     cx.open_window(options, |window, cx| {

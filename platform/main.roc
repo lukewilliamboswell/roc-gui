@@ -144,13 +144,17 @@ version_for_host : () -> U32
 version_for_host = || Program.driver(main).version
 
 ## Declarations the host reads before mount: local and session storage keys,
-## media queries, time-zone span, environment variable names and the startup profile.
+## media queries, time-zone span, environment variable names, the startup profile
+## and the application's identifier.
 keys_for_host : () -> List(U8)
 keys_for_host = || {
 	declarations = (Program.driver(main).keys)()
 	# A worker catalogue is a property of the program. Its empty marker
 	# makes a missing grant observable before the first job is requested.
-	if (Program.workers(main).is_empty()) declarations else declarations.concat([15, 0, 0, 0, 0])
+	with_workers = if (Program.workers(main).is_empty()) declarations else declarations.concat([15, 0, 0, 0, 0])
+	id = Program.id(main).to_utf8()
+	# An identifier has fewer than 256 bytes.
+	if (id.is_empty()) with_workers else with_workers.concat([16, id.len().to_u8_wrap(), 0, 0, 0]).concat(id)
 }
 
 ## Parse the authority before evaluating the program or registering services.

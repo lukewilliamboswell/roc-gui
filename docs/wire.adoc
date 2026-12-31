@@ -223,6 +223,14 @@ with boot sections. A section is `tag:u8 length:u32 body`, and sections ascend.
 The location is a path with its query and fragment, not a whole address. There
 are 1 to 16 languages of at most 64 bytes.
 
+The declarations also have section 15, which is empty and there when the
+application has worker tasks, and section 16, its identifier. The identifier is
+two parts or more of small letters, digits and hyphens with a dot between them,
+in at most 128 bytes. What the application stores is kept under it: in the folder
+`roc-gui/<identifier>` of the user's data on a desktop, and with it in front of
+each key in a browser. An application that stores something and has none stops
+with a sentence that says so.
+
 An application sees only the storage keys and environment variables that it
 declares. A run that is driven by steps gets fixed facts, so that it repeats
 exactly.
