@@ -79,6 +79,29 @@ Todos := [].{
 		Done => "done"
 	}
 
+	## The todos as local storage keeps them: a line for each, with its mark.
+	to_saved : List(Todo) -> Str
+	to_saved = |todos| Str.join_with(todos.map(|todo| "${if (todo.done) "x" else "-"} ${todo.text}"), "\n")
+
+	## A model with the todos that `to_saved` wrote. What has no mark is no todo.
+	from_saved : Str -> Model
+	from_saved = |saved| {
+		todos = saved.split_on("\n").fold(
+			[],
+			|before, entry| {
+				todo = |text, done| before.append({ id: before.len() + 1, text, done })
+				if entry.starts_with("x ") {
+					todo(entry.drop_prefix("x "), Bool.True)
+				} else if entry.starts_with("- ") {
+					todo(entry.drop_prefix("- "), Bool.False)
+				} else {
+					before
+				}
+			},
+		)
+		{ ..from_texts([]), todos, next: todos.len() + 1 }
+	}
+
 	## The todos in one line of text, which commas separate.
 	texts_in : Str -> List(Str)
 	texts_in = |line| line.split_on(",").map(|text| text.trim()).keep_if(|text| !text.is_empty())
@@ -117,3 +140,9 @@ expect texts(after([Edit(2), Draft(" Rye "), Keep])) == ["Milk", "Rye"]
 expect texts(after([Edit(2), Draft("Rye"), Cancel])) == ["Milk", "Bread"]
 expect texts(after([Edit(2), Draft(" "), Keep])) == ["Milk"]
 expect texts(after([Mark(2, Bool.True), RemoveDone])) == ["Milk"]
+
+# `specs/kept.scm` starts from this text.
+expect Todos.to_saved(after([Mark(1, Bool.True), Add(["Eggs"])]).todos) == "x Milk\n- Bread\n- Eggs"
+expect Todos.from_saved("x Milk\n- Bread\n- Eggs").todos == after([Mark(1, Bool.True), Add(["Eggs"])]).todos
+expect Todos.from_saved("").todos == []
+expect Todos.from_saved(Todos.to_saved([])) == Todos.from_texts([])

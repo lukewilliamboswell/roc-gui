@@ -4,6 +4,7 @@ import pf.App
 import pf.Color
 import pf.Grants
 import pf.Input
+import pf.Storage
 import pf.Style
 import pf.Tea
 import pf.TeaUi as Ui
@@ -16,16 +17,18 @@ grants : Grants.Config
 grants = Grants.none
 
 main : Tea.Program(Todos.Model, Todos.Msg)
-main = Tea.program_boot({ storage_keys: ["sample"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+main = Tea.program_boot({ storage_keys: ["sample", "todos"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
 
-## The `sample` storage key asks for more todos than a person starts with.
+## A person starts with the todos of the last time, or with three at first. The
+## `sample` storage key asks for a number of them instead.
 init : App.Boot -> (Todos.Model, Tea.Cmd(Todos.Msg))
 init = |boot| {
-	texts = match U64.from_str(App.boot_storage(boot, "sample") ?? "") {
-		Ok(count) => List.repeat({}, count).map_with_index(|_, at| "Errand ${(at + 1).to_str()}")
-		Err(_) => ["Water the plants", "Return the books", "Call the garage"]
+	model = match (U64.from_str(App.boot_storage(boot, "sample") ?? ""), App.boot_storage(boot, "todos")) {
+		(Ok(count), _) => Todos.from_texts(List.repeat({}, count).map_with_index(|_, at| "Errand ${(at + 1).to_str()}"))
+		(_, Ok(saved)) => Todos.from_saved(saved)
+		_ => Todos.from_texts(["Water the plants", "Return the books", "Call the garage"])
 	}
-	(Todos.from_texts(texts), Tea.none())
+	(model, Tea.none())
 }
 
 update : Todos.Model, Todos.Msg -> (Todos.Model, Tea.Cmd(Todos.Msg))
@@ -41,7 +44,8 @@ update = |model, msg| {
 			}
 		_ => Tea.none()
 	}
-	(next, cmd)
+	keep = if (next.todos == model.todos) Tea.none() else Tea.exec(Storage.local_set({ key: "todos", value: Todos.to_saved(next.todos) }))
+	(next, Tea.batch([keep, cmd]))
 }
 
 edit_name : U64 -> Str

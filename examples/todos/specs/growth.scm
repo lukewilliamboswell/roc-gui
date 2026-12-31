@@ -1,5 +1,6 @@
 ; The program goes through all todos in a turn, so what it allocates grows with
-; them. What it changes and what is drawn does not.
+; them. So does the text that it keeps, which is one command. What it changes in
+; the window and what is drawn does not grow.
 (test "one todo costs the same among many"
   (setup (sizes "sample" 10 100 1000))
   (steps
@@ -11,7 +12,7 @@
     (expect-work (turns = 1) (commands <= 64) (frame-elements <= 80))
     (expect-growth linear)
     (click (checkbox "Errand 2"))
-    (expect-work (turns = 1) (commands = 5) (nodes-changed = 4) (frame-elements <= 80) (frame-views <= 20))
+    (expect-work (turns = 1) (commands = 6) (nodes-changed = 4) (frame-elements <= 80) (frame-views <= 20))
     (expect-growth linear)
     (click (button "Edit Errand 3"))
     (expect-work (turns = 1) (commands <= 40) (nodes-changed = 7) (nodes-removed = 7) (frame-elements <= 80))
@@ -23,5 +24,5 @@
     (expect-work (turns = 1) (commands <= 40) (nodes-changed = 7) (nodes-removed = 7) (frame-elements <= 80))
     (expect-growth linear)
     (click (button "Remove Errand 4"))
-    (expect-work (turns = 1) (commands = 3) (nodes-removed = 8) (frame-elements <= 80))
+    (expect-work (turns = 1) (commands = 4) (nodes-removed = 8) (frame-elements <= 80))
     (expect-growth linear)))
