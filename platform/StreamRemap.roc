@@ -80,7 +80,7 @@ StreamRemap := [].{
 	init : () -> State
 	init = empty
 
-	## Whether the child island currently holds an active leave guard (`GUARD`).
+	## Whether the child island wants a leave guard. Its own `GUARD` commands are left out.
 	is_guarded : State -> Bool
 	is_guarded = |State.({ guard_on, .. })| guard_on
 
@@ -377,11 +377,11 @@ StreamRemap := [].{
 					$transition = $cur_out
 				}
 				25 => {
-					# GUARD on:u8
+					# GUARD on:u8. The window has one guard for the program and all its
+					# islands, so the program says it, from `is_guarded` of each.
 					on = read_u8(batch, $at)?
 					$at = $at + 1
 					$guard_on = on != 0
-					$out = $out.append(25).append(on)
 				}
 				26 => {
 					# COMMENT node parent before data:str
@@ -1350,7 +1350,7 @@ expect {
 			_ => Bool.False
 		},
 	)
-		and cmds0.any(|c| c == Guard(Bool.True))
+		and !cmds0.any(|c| c == Guard(Bool.True))
 		and cmds0.any(
 			|c| match c {
 				Inst({ node, binds, .. }) => node > 500 and !binds.is_empty() and binds.all(|b| b > 500)
@@ -1376,7 +1376,7 @@ expect {
 				_ => Bool.False
 			},
 		)
-		and cmds1.any(|c| c == Guard(Bool.False))
+		and !cmds1.any(|c| c == Guard(Bool.False))
 
 	# Step 2: empty list -> CLEAR parent (remapped > 500) and site (remapped >= 300).
 	(s2, raw2, _) = (driver.event)(s1, [], [], child_root, 0, [])
