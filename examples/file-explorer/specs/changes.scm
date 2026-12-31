@@ -1,0 +1,18 @@
+(test "the page follows what happens in the folder"
+  (steps
+    (write-file "work/a.txt" "first")
+    (press "primary+o")
+    (folder "work")
+    (await (button "a.txt"))
+    (click (button "a.txt"))
+    (await (textbox "Start of the file"))
+    (write-file "work/b.txt" "new")
+    (await (button "b.txt"))
+    (expect-value (textbox "Start of the file") "first")
+    (write-file "work/a.txt" "first, and more")
+    (await (text "15 B" 2))
+    (await (textbox "Start of the file"))
+    (expect-value (textbox "Start of the file") "first, and more")
+    (remove-file "work/a.txt")
+    (await (text "Choose a file to see how it starts."))
+    (expect-absent (button "a.txt"))))
