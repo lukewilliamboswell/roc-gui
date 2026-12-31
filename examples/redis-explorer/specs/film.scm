@@ -9,7 +9,7 @@
     (expect-visible (text "Ada Lovelace"))
     (click (button "queue:mail"))
     (await-jobs)
-    (scroll (list "Items") 0 900)
+    (scroll (list "Items") 0 600)
     (click (textbox "Name of the keys"))
     (type "session")
     (click (button "Find"))

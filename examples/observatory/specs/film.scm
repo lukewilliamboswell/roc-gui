@@ -16,7 +16,7 @@
     (await (text "Counts at three sizes"))
     (await-jobs)
     (expect-visible (text "every step grows as its specification declares"))
-    (scroll (list "Growth") 0 320)
+    (scroll (list "Growth") 0 150)
     (expect-visible (list "Growth"))
     (click (tab "Compare"))
     (await-jobs)

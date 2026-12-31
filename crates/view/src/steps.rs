@@ -790,6 +790,15 @@ mod tests {
     }
 
     #[test]
+    fn a_window_has_a_size_that_a_screen_could_have() {
+        let script = parse("window\t640\t400\nended").unwrap();
+        assert_eq!(script.window, Some((640., 400.)));
+        for bad in ["window\t640", "window\t64\t400", "window\t640\t-1"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn waiting_for_jobs_is_no_action() {
         let step = parse("await-jobs").unwrap().steps[0].step.clone();
         assert_eq!((step.name(), step.acts()), ("await-jobs", false));

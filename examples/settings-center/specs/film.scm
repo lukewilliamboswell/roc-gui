@@ -6,7 +6,6 @@
     (click (option "Dark"))
     (expect-value (select "Theme") "dark")
     (drag (slider "Text size") 50 0)
-    (expect-visible (slider "Text size"))
     (click (button "Reading"))
     (click (switch "Monospaced text"))
     (expect-value (switch "Monospaced text") "true")

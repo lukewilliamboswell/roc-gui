@@ -12,18 +12,18 @@ pub enum Press {
 }
 
 /// Before the first step.
-pub const START: u64 = 600;
+pub const START: u64 = 500;
 /// One frame of a movement.
 pub const FRAME: u64 = 40;
 /// How long the pointer is held down for a click, and shows that it was.
-pub const PRESS: u64 = 160;
+pub const PRESS: u64 = 120;
 pub const RELEASE: u64 = 120;
 pub const LETTER: u64 = 50;
 /// After an action, before the next one.
-pub const AFTER: u64 = 240;
+pub const AFTER: u64 = 200;
 /// To read what is new, where the specification says what to expect.
 pub const READ: u64 = 1200;
-pub const END: u64 = 2400;
+pub const END: u64 = 2000;
 /// A longer wait for the clock is one jump.
 const WAIT: u64 = 10_000;
 

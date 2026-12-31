@@ -190,6 +190,7 @@ impl Driver<'_> {
     async fn begin(&mut self, film: Option<PathBuf>) -> Result<(), Trouble> {
         self.drawn().await?;
         if let Some(path) = film {
+            self.come_to_rest().await?;
             let (session, held, size) = self.now()?;
             let film = Film::begin(path, session, held, size).map_err(Trouble::Defect)?;
             self.film = Some(film);
