@@ -1,247 +1,158 @@
-## The capture's one clock (US-26, W6): cycles by trigger, drawn frames, and
-## virtual-list passes over a span of the process-relative interval every
-## owner recorded. A frame's causes and a pass's origin are read only through
-## the keys the recorder wrote. Nothing here is inferred from ordering or
-## overlap: two marks that touch on the clock are not thereby related.
-import pf.Gui
-import Capture
+import pf.Shape
+import Look
+import observatory.Pack
 
-## The longest cycle of one trigger that starts in a column, and how many of
-## that trigger's cycles start there.
-CycleMark : { column : I64, cycles : I64, cycle : Capture.Cycle, start : I64, end : I64 }
-
-## The costliest frame, by its host-owned stages, of those that start in a
-## column, and how many cycles its owner recorded it was the first to draw.
-FrameMark : { column : I64, frames : I64, bar : Capture.Bar, start : I64, end : I64, causes : I64 }
-
-## The list pass of a column that materialised the most, and what produced it:
-## the frame whose paint settled it or the cycle whose patch performed it, as
-## recorded, read whole so pressing the pass can open it; `None` is a link the
-## recorder did not make.
-PassMark : {
-	column : I64,
-	## Its place among the window's passes, from one, earliest first.
-	order : I64,
-	passes : I64,
-	list_id : I64,
-	origin : Str,
-	frame : [None, Some(Capture.Bar)],
-	cycle : [None, Some(Capture.Cycle)],
-	visible : I64,
-	materialized : I64,
-	start : I64,
-	end : I64,
-}
-
-## `span` nanoseconds of the clock from `start`, within the capture's own
-## `first` to `last`. `triggers` are every trigger of the capture, so a lane
-## keeps its place as the window moves.
-Window : {
-	first : I64,
-	last : I64,
-	start : I64,
-	span : I64,
-	triggers : List(Str),
-	cycles : List(CycleMark),
-	frames : List(FrameMark),
-	passes : List(PassMark),
-}
-
+## When there was much work: a lane for frames and one for ticks, with a bar
+## for the longest work in each stretch of time.
 Timeline := [].{
-	CycleMark : CycleMark
-	FrameMark : FrameMark
-	PassMark : PassMark
-	Window : Window
 
-	## How many columns a lane is divided into.
-	columns : I64
-	columns = columns_impl
+	Bar : { what : Str, stretch : U64, count : Str, id : Str, longest : F64 }
 
-	## The shortest span a window may be zoomed to.
-	shortest : I64
-	shortest = 100000
+	## What the queries say of a stretch of the run, in nanoseconds.
+	Span : { from : I64, to : I64, frames : U64, ticks : U64, bars : List(Bar) }
 
-	empty : Window
-	empty = { first: 0, last: 0, start: 0, span: 0, triggers: [], cycles: [], frames: [], passes: [] }
+	empty : Span
+	empty = { from: 0, to: 0, frames: 0, ticks: 0, bars: [] }
 
-	## The marks of `span` nanoseconds from `start`; a `span` of zero or less is
-	## the whole capture.
-	read! : Gui.Sqlite.Db, I64, I64 => Try(Window, Str)
-	read! = read_impl!
-
-	## The window a wheel asks for: the vertical wheel halves or doubles the
-	## span around the instant under the pointer at `offset` of `width`
-	## pixels, and the horizontal wheel pans by an eighth.
-	zoomed : Window, I64, I64, I32, I32 -> [None, Some({ start : I64, span : I64 })]
-	zoomed = zoomed_impl
-}
-
-columns_impl : I64
-columns_impl = 360
-
-int_at : List(Gui.Sqlite.Value), U64 -> I64
-int_at = |row, index| match row.get(index) {
-	Ok(Integer(value)) => value
-	_ => 0
-}
-
-option_at : List(Gui.Sqlite.Value), U64 -> [None, Some(I64)]
-option_at = |row, index| match row.get(index) {
-	Ok(Integer(value)) => Some(value)
-	_ => None
-}
-
-text_at : List(Gui.Sqlite.Value), U64 -> Str
-text_at = |row, index| match row.get(index) {
-	Ok(String(value)) => value
-	_ => ""
-}
-
-query! : Gui.Sqlite.Db, Str, List(Gui.Sqlite.Value) => Try(List(List(Gui.Sqlite.Value)), Str)
-query! = |database, sql, values| match database.query_with!(sql, values) {
-	Ok(result) => Ok(result.rows)
-	Err(error) => Err(Gui.Sqlite.detail(error))
-}
-
-extent_sql = "SELECT min(s), max(e) FROM (SELECT min(start_ns) AS s, max(end_ns) AS e FROM cycles UNION ALL SELECT min(start_ns), max(end_ns) FROM gpui_frames UNION ALL SELECT min(start_ns), max(end_ns) FROM virtual_list_frames)"
-
-triggers_sql = "SELECT DISTINCT trigger FROM cycles ORDER BY trigger"
-
-## A mark's column is where it starts, or the window's first column for a
-## mark that began before the window. With one max() aggregate, SQLite takes
-## the bare columns from the row that holds the maximum.
-column_expression = "min((max(start_ns, ?1) - ?1) * ?3 / ?2, ?3 - 1)"
-
-within = "end_ns >= ?1 AND start_ns <= ?1 + ?2"
-
-cycles_sql = "WITH c AS (SELECT id, run_id, ordinal, step_ordinal, measurement_phase, trigger, patch_kind, duration_ns, roc_callback_ns, validate_ns, apply_ns, start_ns, end_ns, target_kind, target_identity, ${column_expression} AS col FROM cycles WHERE ${within}) SELECT col, count(*), max(end_ns - start_ns), id, run_id, ordinal, step_ordinal, measurement_phase, trigger, patch_kind, duration_ns, roc_callback_ns, validate_ns, apply_ns, start_ns, end_ns, target_kind, target_identity FROM c GROUP BY trigger, col ORDER BY trigger, col"
-
-frames_sql = "WITH f AS (SELECT id, run_id, ordinal, layout_request_ns AS l, prepaint_ns AS p, paint_ns AS q, start_ns, end_ns, (SELECT count(*) FROM gpui_frame_cycles k WHERE k.frame_id = gpui_frames.id) AS n, ${column_expression} AS col FROM gpui_frames WHERE ${within}) SELECT col, count(*), max(l + p + q), id, run_id, ordinal, l, p, q, start_ns, end_ns, n FROM f GROUP BY col ORDER BY col"
-
-passes_sql = "WITH v AS (SELECT list_id, origin, frame_id, cycle_id, visible_items, materialized_entities, start_ns, end_ns, ${column_expression} AS col FROM virtual_list_frames WHERE ${within}), p AS (SELECT col, count(*) AS n, max(materialized_entities) AS m, list_id, origin, frame_id, cycle_id, visible_items, start_ns, end_ns FROM v GROUP BY col) SELECT p.col, p.n, p.m, p.list_id, p.origin, p.visible_items, p.start_ns, p.end_ns, g.id, g.run_id, g.ordinal, g.layout_request_ns, g.prepaint_ns, g.paint_ns, c.id, c.run_id, c.ordinal, c.step_ordinal, c.measurement_phase, c.trigger, c.patch_kind, c.duration_ns, c.roc_callback_ns, c.validate_ns, c.apply_ns, c.target_kind, c.target_identity FROM p LEFT JOIN gpui_frames g ON g.id = p.frame_id LEFT JOIN cycles c ON c.id = p.cycle_id ORDER BY p.col"
-
-decode_cycle : List(Gui.Sqlite.Value) -> CycleMark
-decode_cycle = |row| {
-	column: int_at(row, 0),
-	cycles: int_at(row, 1),
-	cycle: {
-		id: int_at(row, 3),
-		run_id: int_at(row, 4),
-		ordinal: int_at(row, 5),
-		step_ordinal: option_at(row, 6),
-		phase: text_at(row, 7),
-		trigger: text_at(row, 8),
-		patch_kind: text_at(row, 9),
-		duration: int_at(row, 10),
-		callback: int_at(row, 11),
-		validate: int_at(row, 12),
-		apply: int_at(row, 13),
-		target: Capture.target_at(row, 16),
-	},
-	start: int_at(row, 14),
-	end: int_at(row, 15),
-}
-
-decode_frame : List(Gui.Sqlite.Value) -> FrameMark
-decode_frame = |row| {
-	column: int_at(row, 0),
-	frames: int_at(row, 1),
-	bar: { column: int_at(row, 0), frames: int_at(row, 1), id: int_at(row, 3), run_id: int_at(row, 4), ordinal: int_at(row, 5), layout: int_at(row, 6), prepaint: int_at(row, 7), paint: int_at(row, 8) },
-	start: int_at(row, 9),
-	end: int_at(row, 10),
-	causes: int_at(row, 11),
-}
-
-decode_pass : List(Gui.Sqlite.Value) -> PassMark
-decode_pass = |row| {
-	column: int_at(row, 0),
-	order: 0,
-	passes: int_at(row, 1),
-	materialized: int_at(row, 2),
-	list_id: int_at(row, 3),
-	origin: text_at(row, 4),
-	visible: int_at(row, 5),
-	start: int_at(row, 6),
-	end: int_at(row, 7),
-	frame: match option_at(row, 8) {
-		Some(id) => Some({ column: int_at(row, 0), frames: 1, id, run_id: int_at(row, 9), ordinal: int_at(row, 10), layout: int_at(row, 11), prepaint: int_at(row, 12), paint: int_at(row, 13) })
-		None => None
-	},
-	cycle: match option_at(row, 14) {
-		Some(id) => Some({
-			id,
-			run_id: int_at(row, 15),
-			ordinal: int_at(row, 16),
-			step_ordinal: option_at(row, 17),
-			phase: text_at(row, 18),
-			trigger: text_at(row, 19),
-			patch_kind: text_at(row, 20),
-			duration: int_at(row, 21),
-			callback: int_at(row, 22),
-			validate: int_at(row, 23),
-			apply: int_at(row, 24),
-			target: Capture.target_at(row, 25),
-		})
-		None => None
-	},
-}
-
-read_impl! : Gui.Sqlite.Db, I64, I64 => Try(Window, Str)
-read_impl! = |database, start, span| {
-	extent = query!(database, extent_sql, [])?
-	bounds = match extent.first() {
-		Ok(row) => match (option_at(row, 0), option_at(row, 1)) {
-			(Some(first), Some(last)) => Some({ first, last })
-			_ => None
+	## Read the answers of `timeline`.
+	read : List(Pack.Table) -> Span
+	read = |tables| match tables {
+		[bars, whole] => {
+			(from, to, frames, ticks) = match whole.rows {
+				[[a, b, c, d]] => (I64.from_str(a) ?? 0, I64.from_str(b) ?? 0, U64.from_str(c) ?? 0, U64.from_str(d) ?? 0)
+				_ => (0, 0, 0, 0)
+			}
+			{
+				from,
+				to,
+				frames,
+				ticks,
+				bars: bars.rows.keep_oks(
+					|row| match row {
+						[what, stretch, count, id, longest] => Ok({ what, stretch: U64.from_str(stretch) ? |_| Other, count, id, longest: F64.from_str(longest) ? |_| Other })
+						_ => Err(Other)
+					},
+				),
+			}
 		}
-		Err(_) => None
+		_ => Timeline.empty
 	}
-	match bounds {
-		None => Ok(Timeline.empty)
-		Some({ first, last }) => {
-			whole = if last - first < 1 1 else last - first
-			shown = if span <= 0 or span > whole whole else span
-			from = if span <= 0 or start < first first else if start + shown > first + whole first + whole - shown else start
-			window = [Integer(from), Integer(shown), Integer(columns_impl)]
-			triggers = query!(database, triggers_sql, [])?
-			cycles = query!(database, cycles_sql, window)?
-			frames = query!(database, frames_sql, window)?
-			passes = query!(database, passes_sql, window)?
-			Ok({
-				first,
-				last: first + whole,
-				start: from,
-				span: shown,
-				triggers: triggers.map(|row| text_at(row, 0)),
-				cycles: cycles.map(decode_cycle),
-				frames: frames.map(decode_frame),
-				passes: passes.map_with_index(|row, index| { ..decode_pass(row), order: index.to_i64_wrap() + 1 }),
-			})
+
+	## A quarter of a span, around a moment in it.
+	closer : Span, I64 -> { from : I64, to : I64 }
+	closer = |{ from, to, .. }, moment| {
+		length = (to - from) // 4
+		start = (moment - length // 2).min(to - length).max(from)
+		{ from: start, to: start + length.max(1_000) }
+	}
+
+	## The middle of a stretch.
+	middle : Span, U64 -> I64
+	middle = |{ from, to, .. }, stretch| from + (to - from) * (stretch.to_i64_wrap() * 2 + 1) // (stretches.to_i64_wrap() * 2)
+
+	## The bar at a place in the drawing. A lane without one there gives the
+	## other lane's.
+	at : Span, { x : I32, y : I32, width : U32 } -> [Nothing, Bar(Bar)]
+	at = |{ bars, .. }, { x, y, width }| {
+		if x < 0 or width == 0 {
+			return Nothing
+		}
+		stretch = x.to_u64_wrap() * stretches // width.to_u64()
+		here = bars.keep_if(|bar| bar.stretch == stretch)
+		lane = if (y < lane_height + lane_gap // 2) "frame" else "tick"
+		match here.find_first(|bar| bar.what == lane) {
+			Ok(bar) => Bar(bar)
+			Err(_) => match here {
+				[other, ..] => Bar(other)
+				[] => Nothing
+			}
 		}
 	}
-}
 
-zoomed_impl : Window, I64, I64, I32, I32 -> [None, Some({ start : I64, span : I64 })]
-zoomed_impl = |window, offset, width, dx, dy| {
-	whole = window.last - window.first
-	if whole <= 0 or width <= 0 or window.span <= 0 {
-		None
-	} else {
-		at = if offset < 0 0 else if offset > width width else offset
-		anchor = window.start + at * window.span / width
-		smallest = if whole < Timeline.shortest whole else Timeline.shortest
-		requested = if dy < 0 window.span / 2 else if dy > 0 window.span * 2 else window.span
-		span = if requested < smallest smallest else if requested > whole whole else requested
-		panned = if dx > 0 span / 8 else if dx < 0 -(span / 8) else 0
-		unclamped = anchor - at * span / width + panned
-		start = if unclamped < window.first window.first else if unclamped > window.last - span window.last - span else unclamped
-		if start == window.start and span == window.span None else Some({ start, span })
+	words : Bar -> Str
+	words = |{ what, id, longest, count, .. }| "${what} ${id} took ${Pack.real(longest)} ms, the longest of ${count} ${what}s here"
+
+	height : U32
+	height = 156
+
+	## `chosen` is a moment to mark.
+	shapes : Span, { width : U32, chosen : [Nothing, At(I64)] } -> List(Shape.Shape)
+	shapes = |span, { width, chosen }| {
+		most = span.bars.fold(0.0, |found, { longest, .. }| if (longest > found) longest else found)
+		wide = width.to_i32_wrap()
+		lanes = [("frame", 0.I32, Look.frame), ("tick", lane_height + lane_gap, Look.tick)]
+		drawn = lanes.map(
+			|(what, top, fill)| {
+				mine = span.bars.keep_if(|bar| bar.what == what)
+				longest = mine.fold(0.0, |found, bar| if (bar.longest > found) bar.longest else found)
+				said = if (mine.is_empty()) "no ${what}s here" else "${what}s, the longest ${Pack.real(longest)} ms"
+				base = top + lane_height
+				bars = mine.map(
+					|bar| {
+						x = left_of(bar.stretch, wide)
+						tall = if (most > 0.0) (bar.longest / most * (lane_height - label_height).to_f64()).to_i32_wrap().max(2) else 2
+						Shape.rect({ key: "${what} ${bar.stretch.to_str()}", x, y: base - tall, width: (left_of(bar.stretch + 1, wide) - x - 2).max(2).to_u32_wrap(), height: tall.to_u32_wrap(), radius: 1, fill })
+					},
+				)
+				[
+					Shape.line({ key: "${what}s base", x1: 0, y1: base, x2: wide, y2: base, stroke: Look.line }),
+					Shape.rect({ key: "${what}s mark", x: 0, y: top + 4, width: 8, height: 8, radius: 2, fill }),
+					Shape.text({ key: "${what}s", x: 14, y: top, width: 300, text: said, fill: Look.faint }),
+				].concat(bars)
+			},
+		).join()
+		times = [("start", 0, span.from, Start), ("middle", wide // 2 - 60, (span.from + span.to) // 2, Center), ("end", wide - 120, span.to, End)].map(
+			|(key, x, time, align)| Shape.text({ key, x, y: height_of_times, width: 120, text: "${ms(time)} ms", align, fill: Look.faint }),
+		)
+		mark = match chosen {
+			At(moment) if moment >= span.from and moment <= span.to and span.to > span.from => {
+				x = ((moment - span.from) * wide.to_i64() // (span.to - span.from)).to_i32_wrap()
+				[Shape.line({ key: "chosen", x1: x, y1: 0, x2: x, y2: height_of_times, stroke: Look.faint })]
+			}
+			_ => []
+		}
+		drawn.concat(times).concat(mark)
 	}
 }
 
-sample : Window
-sample = { ..Timeline.empty, first: 0, last: 1000000, start: 0, span: 1000000 }
+## `timeline.sql` cuts a span into so many.
+stretches : U64
+stretches = 120
 
-expect zoomed_impl(sample, 360, 720, 0, -1) == Some({ start: 250000, span: 500000 })
-expect zoomed_impl(sample, 0, 720, 0, 1) == None
-expect zoomed_impl({ ..sample, span: 500000 }, 0, 720, 1, 0) == Some({ start: 62500, span: 500000 })
+lane_height : I32
+lane_height = 64
+
+lane_gap : I32
+lane_gap = 6
+
+label_height : I32
+label_height = 18
+
+height_of_times : I32
+height_of_times = 2 * lane_height + lane_gap + 4
+
+left_of : U64, I32 -> I32
+left_of = |stretch, wide| (stretch.to_i64_wrap() * wide.to_i64() // stretches.to_i64_wrap()).to_i32_wrap()
+
+## Nanoseconds as milliseconds with one decimal.
+ms : I64 -> Str
+ms = |ns| {
+	tenths = ns // 100_000
+	"${(tenths // 10).to_str()}.${(tenths % 10).to_str()}"
+}
+
+bar = |what, stretch, longest| { what, stretch, count: "1", id: "7", longest }
+
+expect ms(12_345_678) == "12.3"
+expect Timeline.closer({ ..Timeline.empty, to: 400_000 }, 0) == { from: 0, to: 100_000 }
+expect Timeline.closer({ ..Timeline.empty, to: 400_000 }, 400_000) == { from: 300_000, to: 400_000 }
+expect Timeline.middle({ ..Timeline.empty, to: 1_200 }, 1) == 15
+
+expect {
+	span = { ..Timeline.empty, bars: [bar("frame", 2, 5.0), bar("tick", 2, 1.0), bar("tick", 3, 1.0)] }
+	at = |x, y| match Timeline.at(span, { x, y, width: 240 }) {
+		Bar({ what, stretch, .. }) => "${what} ${stretch.to_str()}"
+		Nothing => "nothing"
+	}
+	[at(4, 10), at(5, 100), at(6, 10), at(0, 0), at(-1, 0)] == ["frame 2", "tick 2", "tick 3", "nothing", "nothing"]
+}
