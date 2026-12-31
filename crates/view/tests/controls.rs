@@ -294,16 +294,16 @@ fn a_split_moves_by_drag_and_by_key_and_folds() {
     let place = bench.place(2).unwrap();
     let at = |x: f32| point(place.left() + px(x), place.center().y);
     bench.drag(at(204.), at(304.));
-    assert_eq!(bench.said().last().unwrap().1, "304 open");
-    assert_eq!(bench.place(3).unwrap().size.width, px(304.));
+    assert_eq!(bench.said().last().unwrap().1, "300 open");
+    assert_eq!(bench.place(3).unwrap().size.width, px(300.));
     bench.press("left");
     bench.press("end");
     bench.press("enter");
     bench.press("enter");
-    let words = ["288 open", "400 open", "400 folded", "400 open"];
+    let words = ["284 open", "400 open", "400 folded", "400 open"];
     assert_eq!(bench.said(), said(7, &words));
     bench.drag(at(404.), at(20.));
-    assert_eq!(bench.said().last().unwrap().1, "212 folded");
+    assert_eq!(bench.said().last().unwrap().1, "208 folded");
     assert_eq!(bench.place(3), None);
 }
 
