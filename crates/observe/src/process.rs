@@ -107,8 +107,18 @@ fn readable(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(128).collect())
 }
 
-#[cfg(unix)]
+/// What the process uses now. A system counts the peak now and then, so it can
+/// be behind what is resident.
 pub fn usage() -> Usage {
+    let used = measured();
+    Usage {
+        peak_resident_bytes: used.peak_resident_bytes.max(used.resident_bytes),
+        ..used
+    }
+}
+
+#[cfg(unix)]
+fn measured() -> Usage {
     let mut used = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: the call fills the struct when it answers 0, and zeroes are a
     // valid `rusage` too.
@@ -157,7 +167,7 @@ fn resident_bytes() -> Option<u64> {
 }
 
 #[cfg(windows)]
-pub fn usage() -> Usage {
+fn measured() -> Usage {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::ProcessStatus::{
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,

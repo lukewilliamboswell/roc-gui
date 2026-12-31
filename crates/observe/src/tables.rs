@@ -4,8 +4,8 @@
 //! Change `SCHEMA_VERSION` with any change here. `docs/observatory.adoc`
 //! says what each column means.
 
-/// `cli/Observe.roc` reads captures of this version only.
-pub const SCHEMA_VERSION: u32 = 2;
+/// `observatory/Pack.roc` reads captures of this version only.
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// One value of a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,8 +104,9 @@ tables! {
         value: String,
     }
 
-    /// Whether each measurement is whole. Written when recording ends, so a
-    /// capture without these rows is still being recorded or was cut short.
+    /// Whether each measurement is whole. What the run can't measure is
+    /// written when recording begins. The rest is written when it ends, so a
+    /// capture without it is still being recorded or was cut short.
     MeasurementStatus "measurement_status" {
         family: &'static str,
         status: &'static str,
@@ -140,6 +141,8 @@ tables! {
         kind: &'static str,
         /// The kind of element that was acted on.
         element: Option<String>,
+        /// What happened to it, such as `click`.
+        event: Option<String>,
         node: Option<u64>,
         handler: Option<u64>,
         start_ns: u64,
@@ -193,6 +196,11 @@ tables! {
         /// Placing them, once layout is solved.
         prepaint_ns: u64,
         paint_ns: u64,
+        /// Views that were drawn: the application's own and its parts. The
+        /// others are replayed.
+        views: u64,
+        /// Parts that those views placed, drawn or replayed.
+        parts: u64,
     }
 
     /// The elements that one frame made, by kind.
@@ -218,8 +226,9 @@ tables! {
         request: Option<u64>,
         /// A request that waits for a slot has a ticket until it is sent.
         ticket: Option<u64>,
-        /// The service's number for what is asked.
+        /// The service's number for what is asked, and its name.
         kind: Option<u64>,
+        service: Option<&'static str>,
         bytes: Option<u64>,
     }
 
@@ -229,6 +238,7 @@ tables! {
         /// The request that it answered, as in `effects`.
         request: u64,
         kind: u64,
+        service: &'static str,
         asked_ns: u64,
         /// When it first had a thread, if it ever did.
         started_ns: Option<u64>,
@@ -287,6 +297,8 @@ CREATE INDEX sync_work_by_sync ON sync_work (sync_id);
 CREATE INDEX frame_elements_by_frame ON frame_elements (frame_id);
 CREATE INDEX frame_syncs_by_frame ON frame_syncs (frame_id);
 CREATE INDEX effects_by_request ON effects (request);
+CREATE INDEX effects_by_ticket ON effects (ticket) WHERE ticket IS NOT NULL;
+CREATE INDEX effects_by_turn ON effects (turn_id);
 CREATE INDEX jobs_by_request ON jobs (request);
 CREATE INDEX spec_work_by_step ON spec_work (step_id);
 ";

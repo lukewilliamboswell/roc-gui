@@ -25,7 +25,7 @@ fn work(recorder: &Recorder) {
     };
     recorder.sync(sync, &[("node-update", 2)]);
     let frame = recorder.begin_frame().unwrap();
-    frame.end(Stages::default(), [("it's", 3)]);
+    frame.end(Stages::default(), (1, 0), [("it's", 3)]);
     recorder.write(|| Log {
         id: recorder.id(),
         at_ns: 3,
@@ -57,6 +57,8 @@ fn a_file_can_be_read_while_it_is_recorded_and_is_whole_at_the_end() {
     }
     let ended = "SELECT count(*) FROM metadata WHERE key = 'final_state'";
     assert_eq!(number(&reader, ended), 0);
+    let peak = "SELECT count(*) FROM samples WHERE peak_resident_bytes < resident_bytes";
+    assert_eq!(number(&reader, peak), 0);
     drop(reader);
     recorder.finish("complete").unwrap();
 
@@ -100,4 +102,21 @@ fn the_script_makes_the_capture_that_the_file_is() {
     assert_eq!(number(&made, "SELECT count FROM frame_elements"), 3);
     let missing = "SELECT count(*) FROM measurement_status WHERE status = 'unavailable'";
     assert_eq!(number(&made, missing), 1);
+}
+
+#[test]
+fn a_reader_does_not_keep_a_recording_from_its_end() {
+    let path = place("reader.db");
+    let recorder = record_file(&path, Full::Wait, vec![], vec![]).unwrap();
+    work(&recorder);
+    let reader = Connection::open(&path).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM logs;")
+        .unwrap();
+    recorder.finish("complete").unwrap();
+    reader.execute_batch("COMMIT").unwrap();
+    let ended = "SELECT count(*) FROM metadata WHERE key = 'final_state'";
+    assert_eq!(number(&reader, ended), 1);
+    drop(reader);
+    std::fs::remove_file(path).unwrap();
 }
