@@ -1406,6 +1406,15 @@ flatten_children = |items| {
 	$out
 }
 
+## A fragment with no parent to go into, such as the whole view: nothing, its
+## one node, or a column of several.
+one_node : List(TeaRuntime.VNode(msg)) -> TeaRuntime.VNode(msg)
+one_node = |items| match flatten_children(items) {
+	[] => TeaRuntime.VNode.Empty
+	[single] => single
+	many => TeaRuntime.VNode.Elem({ tag: "gui-column", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many })
+}
+
 has_fragment : List(TeaRuntime.VNode(msg)) -> Bool
 has_fragment = |items| {
 	var $i = 0.U64
@@ -1738,14 +1747,7 @@ mount_node = |bytes, tx, mctx, parent_id, before_id, vnode| match vnode {
 		(node, b1, tx1) = tx_mount_empty(bytes, tx, parent_id, before_id)
 		(node, b1, tx1, mctx)
 	}
-	TeaRuntime.VNode.Fragment(items) => match flatten_children(items) {
-		[] => {
-			(node, b1, tx1) = tx_mount_empty(bytes, tx, parent_id, before_id)
-			(node, b1, tx1, mctx)
-		}
-		[single] => mount_node(bytes, tx, mctx, parent_id, before_id, single)
-		many => mount_node(bytes, tx, mctx, parent_id, before_id, TeaRuntime.VNode.Elem({ tag: "gui-column", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many }))
-	}
+	TeaRuntime.VNode.Fragment(items) => mount_node(bytes, tx, mctx, parent_id, before_id, one_node(items))
 	TeaRuntime.VNode.Lazy({ key, memo, thunk }) => {
 		(inner, b1, tx1, mctx1) = mount_node(bytes, tx, mctx, parent_id, before_id, thunk())
 		(MLazy({ key, memo, inner }), b1, tx1, mctx1)
@@ -1893,6 +1895,7 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 			(MText({ id, text: new_text }), b1, tx1, mctx)
 		}
 	(MEmpty(_), TeaRuntime.VNode.Empty) => (old_node, bytes, tx, mctx)
+	(_, TeaRuntime.VNode.Fragment(items)) => diff_node(bytes, tx, mctx, parent_id, next_sibling_id, old_node, one_node(items))
 	(MLazy({ memo: old_memo, inner: old_inner, .. }), TeaRuntime.VNode.Lazy({ key, memo, thunk })) =>
 		if memo != Always and old_memo == memo {
 			# O(1) memoized skip: thunk is NOT called and 0 bytes are emitted.
@@ -2208,19 +2211,6 @@ has_listener_exact = |listeners, event, kind, policies| {
 	Bool.False
 }
 
-has_listener_event : List(TeaRuntime.Listener(msg)), Str -> Bool
-has_listener_event = |listeners, event| {
-	var $i = 0.U64
-	while $i < listeners.len() {
-		match listeners.get($i) {
-			Ok(l) if l.event == event => return Bool.True
-			_ => {}
-		}
-		$i = $i + 1
-	}
-	Bool.False
-}
-
 find_mounted_listener : List(MountedListener), Str, U8, U32 -> Try(U32, [NotFound])
 find_mounted_listener = |listeners, event, kind, policies| {
 	var $i = 0.U64
@@ -2425,9 +2415,11 @@ diff_children_keyed = |bytes, tx, mctx, parent_id, old_children, new_children| {
 					$moved = Bool.True
 				}
 				new_c = new_children.get($start + nj) ?? crash "internal: diff_children_keyed mid new"
-				next_sib = match old_children.get($start + $oi + 1) {
-					Ok(next_c) => mounted_id(next_c)
-					Err(_) => 0
+				# The old node after the middle can have been made anew with the suffix.
+				next_sib = if $oi + 1 == old_mid_len {
+					suffix_anchor
+				} else {
+					mounted_id(old_children.get($start + $oi + 1) ?? crash "internal: diff_children_keyed next old")
 				}
 				(mchild, next_b, next_tx, next_mc) = diff_node($cur_bytes, $cur_tx, $cur_mctx, parent_id, next_sib, old_c, new_c)
 				$patched = $patched.insert(nj, mchild)
@@ -4693,4 +4685,53 @@ expect {
 		and has_opcode_bytes(growing, set("true"))
 		and still.is_empty()
 		and batches(Bool.True, Bool.False).1 == [0].concat(set("false"))
+}
+
+# --- Which node stays, and what it is called ---
+
+## A view of children that change with each click on the column around them.
+counted_view = |view| TeaRuntime.program({
+	props: {},
+	init: |_| (0.U64, TeaRuntime.none()),
+	update: |n, _| (n + 1, TeaRuntime.none()),
+	view: |n| t_elem("gui-column", NoKey, [], [], [{ event: "go", kind: 0, policies: 0, handler: Tap(Go) }], Unnamed, view(n)),
+	subscriptions: |_| TeaRuntime.no_sub(),
+})
+
+child_ids = |state| match state.mounted {
+	MElem({ children, .. }) => children.map(mounted_id)
+	_ => []
+}
+
+t_leaf = |tag| t_elem(tag, NoKey, [], [], [], Unnamed, [])
+
+## A keyed or memoized fragment of several nodes keeps its column and what is in it.
+expect {
+	two = |n| TeaRuntime.fragment([t_leaf("ui-x"), TeaRuntime.text(n.to_str())])
+	views = [
+		|n| TeaRuntime.keyed("a", two(n)),
+		|n| TeaRuntime.lazy(n.to_str(), || two(n)),
+	]
+	views.all(
+		|view| {
+			d = Program.driver(counted_view(|n| [view(n)]))
+			(s0, b0, w0) = (d.init)([])
+			(s1, b1, _) = (d.event)(s0, b0, w0, 1, 1, [])
+			child_ids(s0) == child_ids(s1) and s1.counters.settexts == 1 and s1.counters.removes == 0 and !b1.is_empty()
+		},
+	)
+}
+
+## A node that is made anew goes before a node that is there, also when the one
+## after it was made anew first.
+expect {
+	row = |key, tag| TeaRuntime.keyed(key, TeaRuntime.lazy(tag, || t_leaf(tag)))
+	view = |n| if (n == 0) [row("a", "ui-x"), row("b", "ui-x"), row("c", "ui-x")] else [row("b", "ui-y"), row("a", "ui-x"), row("c", "ui-y")]
+	d = Program.driver(counted_view(view))
+	(s0, b0, w0) = (d.init)([])
+	(s1, b1, _) = (d.event)(s0, b0, w0, 1, 1, [])
+	last = child_ids(s1).get(2)?
+	# The new b goes before the new c.
+	has_opcode_bytes(b1, ServiceWire.put_u32(ServiceWire.put_u32([], 1), last))
+		and s1.counters.moves == 1
 }
