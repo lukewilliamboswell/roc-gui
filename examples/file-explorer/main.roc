@@ -53,6 +53,7 @@ Preview : [NoPreview, Peeking, Peeked({ file : Files.File, start : Jobs.Start })
 Msg : [
 	Choose,
 	Chose(Try(Files.PickFolderResult, Files.PickFolderError)),
+	Dropped(Files.Received),
 	Close,
 	Listed(Bool, Try(Jobs.Listed, Worker.Error(Str))),
 	Changed([Changed, Gone]),
@@ -145,6 +146,10 @@ update = |model, msg|
 			},
 			Tea.none(),
 		)
+		Dropped(received) => match received.folders.first() {
+			Ok(folder) => update(model, Chose(Ok(PickedFolder(folder))))
+			Err(_) => ({ ..model, notice: "Only a folder that can be read opens here." }, Tea.none())
+		}
 		Close => {
 			(fresh, _) = init({ region: model.region })
 			({ ..fresh, chosen: model.chosen, split: model.split, hidden: model.hidden, order: model.order }, Tea.batch([Tea.cancel("list"), Tea.cancel("peek")]))
@@ -270,28 +275,39 @@ view : Model -> Tea.View(Msg)
 view = |model|
 	Ui.window(
 		{ title: title(model), width: 1000, height: 640, style: { gap: 0 } },
-		match model.root {
-			NoFolder => [welcome(model)]
-			Open(root) => [
-				toolbar(model),
-				trail(model, root),
-				if (model.notice.is_empty()) Tea.fragment([]) else Ui.text(model.notice, { style: { padding: 10, fg: Look.bad } }),
-				Ui.split(
-					{ label: "Folder and preview", size: model.split.size, min: 260, max: 800, collapsed: model.split.collapsed, on_resize: |now| Split(now), style: { grow: Bool.True } },
-					folder_pane(model),
-					preview_pane(model),
-				),
-				status(model),
-				Ui.shortcut([Input.primary("f")], FindIt),
-				Ui.shortcut([Input.plain("ArrowDown")], Step(1)),
-				Ui.shortcut([Input.plain("ArrowUp")], Step(-1)),
-				Ui.shortcut([Input.plain("Enter")], Enter),
-				Ui.shortcut([Input.plain("ArrowLeft").with_alt()], Back),
-				Ui.shortcut([Input.plain("ArrowRight").with_alt()], Forward),
-				Ui.shortcut([Input.plain("ArrowUp").with_alt()], Up),
-			]
-		}.append(Ui.shortcut([Input.primary("o")], Choose)),
+		[
+			Ui.drop_zone(
+				{ label: "Folder to open", folders: Take, on_drop: |received| Dropped(received), style: { plain: Bool.True, gap: 0, grow: Bool.True } },
+				match model.root {
+					NoFolder => [welcome(model)]
+					Open(root) => [
+						toolbar(model),
+						trail(model, root),
+						if (model.notice.is_empty()) Tea.fragment([]) else Ui.text(model.notice, { style: { padding: 10, fg: Look.bad } }),
+						Ui.split(
+							{ label: "Folder and preview", size: model.split.size, min: 260, max: 800, collapsed: model.split.collapsed, on_resize: |now| Split(now), style: { grow: Bool.True } },
+							folder_pane(model),
+							preview_pane(model),
+						),
+						status(model),
+					]
+				},
+			),
+			Ui.paste_files({ folders: Take, on_files: |received| Dropped(received) }),
+			Ui.shortcut([Input.primary("o")], Choose),
+		].concat(if (model.root == NoFolder) [] else keys),
 	)
+
+keys : List(Tea.View(Msg))
+keys = [
+	Ui.shortcut([Input.primary("f")], FindIt),
+	Ui.shortcut([Input.plain("ArrowDown")], Step(1)),
+	Ui.shortcut([Input.plain("ArrowUp")], Step(-1)),
+	Ui.shortcut([Input.plain("Enter")], Enter),
+	Ui.shortcut([Input.plain("ArrowLeft").with_alt()], Back),
+	Ui.shortcut([Input.plain("ArrowRight").with_alt()], Forward),
+	Ui.shortcut([Input.plain("ArrowUp").with_alt()], Up),
+]
 
 title : Model -> Str
 title = |model| match model.root {
@@ -308,6 +324,7 @@ welcome = |model|
 			Ui.text("Look into a folder", { style: Look.title }),
 			Ui.text("File Explorer sees the folder that you choose and what is inside it, and nothing else. It never changes a file.", { style: { fg: Look.quiet, max_width: Px(420), text_align: Center } }),
 			Ui.button("Choose a folder…", { on_press: Choose }),
+			Ui.text("Or drop one here.", { style: { fg: Look.quiet } }),
 			if (model.notice.is_empty()) Tea.fragment([]) else Ui.text(model.notice, { style: { fg: Look.bad } }),
 		],
 	)

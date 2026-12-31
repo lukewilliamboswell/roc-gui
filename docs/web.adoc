@@ -82,7 +82,8 @@ with CORS headers. The browser does not say why a server gave no answer, so that
 both in answer to a click or a key.
 
 | Files
-| The person picks them in the browser's dialog, and answers and jobs bring others.
+| The person picks them in the browser's dialog, drops them on the page or pastes
+them, and answers and jobs bring others. A dropped folder counts as refused.
 The browser holds the bytes until something reads them.
 
 | Leaving

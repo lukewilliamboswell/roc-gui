@@ -1,4 +1,6 @@
 import Color
+import FileInternal
+import GivenInternal
 import Image
 import Input
 import Layout
@@ -458,6 +460,56 @@ TeaUi := [].{
 			make("gui-shape", { key: Key(Shape.key(shape)), ref: "" }, words(Shape.names, Shape.values(shape)), [], [])))
 	}
 
+	DropZoneProps(msg) := {
+		label : Str ?? "",
+		on_drop : GivenInternal.Received -> msg,
+
+		## Whether folders come too, with everything that is inside.
+		folders : [Refuse, Take] ?? Refuse,
+
+		## Which files come, by the endings of their names. None is any file.
+		filters : List(FileInternal.FileFilter) ?? [],
+		style : Style.Style ?? {},
+		ref : Str ?? "",
+		key : NodeKey ?? NoKey,
+	}
+
+	## A box that takes the files that a person drops on it from another
+	## program. It has a dashed line around it, and lights up while files are held
+	## over it. Its children are laid out from top to bottom.
+	##
+	## `on_drop` hears once for each drop. What no filter takes, folders where
+	## they are refused and what can't be read are counted in `refused`. The
+	## application gets the files as it does from `Files.pick_files`, without their
+	## paths. A drop needs a pointer, so offer a button for it too. It needs
+	## `Grants.files`, and an application without it stops when it shows this.
+	drop_zone : DropZoneProps(msg), List(View(msg)) -> View(msg)
+	drop_zone = |props, kids| {
+		hear = props.on_drop
+		make("gui-drop-zone", props, styled(props.style, words(["label", "filters", "folders"], [Words.some(props.label), Words.some(FileInternal.filter_words(props.filters)), Words.on(props.folders == Take)])), [files_event("drop", hear)], kids)
+	}
+
+	PasteFilesProps(msg) := {
+		on_files : GivenInternal.Received -> msg,
+
+		## Whether folders come too, with everything that is inside.
+		folders : [Refuse, Take] ?? Refuse,
+
+		## Which files come, by the endings of their names. None is any file.
+		filters : List(FileInternal.FileFilter) ?? [],
+	}
+
+	## Take the files that a person copied elsewhere and pastes in the window
+	## with the primary shortcut key and V. It draws nothing, and like a shortcut
+	## it is heard whatever has the focus. Only files come here: a text goes to the
+	## field that has the focus. The last one in the window counts. What is
+	## refused, and the grant that it needs, are as for `drop_zone`.
+	paste_files : PasteFilesProps(msg) -> View(msg)
+	paste_files = |props| {
+		hear = props.on_files
+		make("gui-paste-files", { key: NoKey, ref: "" }, words(["filters", "folders"], [Words.some(FileInternal.filter_words(props.filters)), Words.on(props.folders == Take)]), [files_event("paste", hear)], [])
+	}
+
 	## Run a message for a key chord anywhere in the window.
 	shortcut : List(Input.Chord), msg -> View(msg)
 	shortcut = |chords, msg|
@@ -517,6 +569,9 @@ read_event = |event, on, read| match on {
 	Ignored => []
 	Handled(f) => [text_event(event, |word| f(read(word)))]
 }
+
+files_event : Str, (GivenInternal.Received -> msg) -> TeaRuntime.Listener(msg)
+files_event = |event, f| { event, kind: FileInternal.event_kind, policies: 0, handler: Files(f) }
 
 size_event : TeaUi.On(Layout.Size, msg) -> List(TeaRuntime.Listener(msg))
 size_event = |on| match on {

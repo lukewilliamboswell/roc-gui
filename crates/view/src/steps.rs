@@ -80,6 +80,10 @@ pub enum Step {
     Scroll(Locator, i32, i32),
     /// Take hold of an element and let it go this far across and down.
     Drag(Locator, i32, i32),
+    /// Hold files of this run over the middle of an element and let them go.
+    DropFiles(Locator, Vec<String>),
+    /// Copy files of this run elsewhere, and press the keys that paste.
+    PasteFiles(Vec<String>),
     /// Be dark, or light.
     Appearance(bool),
     /// Do something with the world outside of the application.
@@ -172,6 +176,8 @@ impl Step {
             Self::Type(_) => "type",
             Self::Scroll(..) => "scroll",
             Self::Drag(..) => "drag",
+            Self::DropFiles(..) => "drop-files",
+            Self::PasteFiles(_) => "paste-files",
             Self::Appearance(_) => "appearance",
             Self::Repeat(_, step) => step.name(),
             Self::Find(_) => "find",
@@ -355,6 +361,23 @@ fn step(fields: &[&str]) -> Result<Step, String> {
         }
         ["drag", across, down, ref at @ ..] if !at.is_empty() => {
             Ok(Step::Drag(locator(at)?, pixels(across)?, pixels(down)?))
+        }
+        ["drop-files", count, ref rest @ ..] => {
+            let count = count
+                .parse()
+                .ok()
+                .filter(|&count| (1..rest.len()).contains(&count));
+            let count = count.ok_or("no place says where the files are dropped")?;
+            let (paths, at) = rest.split_at(count);
+            let paths = paths.iter().map(|path| inside(path));
+            Ok(Step::DropFiles(
+                locator(at)?,
+                paths.collect::<Result<_, _>>()?,
+            ))
+        }
+        ["paste-files", ref paths @ ..] if !paths.is_empty() => {
+            let paths = paths.iter().map(|path| inside(path));
+            Ok(Step::PasteFiles(paths.collect::<Result<_, _>>()?))
         }
         ["appearance", "dark"] => Ok(Step::Appearance(true)),
         ["appearance", "light"] => Ok(Step::Appearance(false)),
@@ -761,7 +784,22 @@ mod tests {
             step("stub-http\thttp://a.test/\t200\ttext\tA\tb"),
             Ok(Step::World(World::Reply { url, reply }))
         );
+        let paths = vec!["a b".to_owned(), "c".to_owned()];
+        assert_eq!(
+            step("drop-files\t2\ta b\tc\tgroup\tZone"),
+            Ok(Step::DropFiles(
+                Locator::named("group", "Zone"),
+                paths.clone()
+            ))
+        );
+        assert_eq!(step("paste-files\ta b\tc"), Ok(Step::PasteFiles(paths)));
         for bad in [
+            "drop-files\t0\tgroup\tZone",
+            "drop-files\t9\ta\tgroup\tZone",
+            "drop-files\t1\t../a\tgroup\tZone",
+            "drop-files\t1\ta",
+            "paste-files",
+            "paste-files\t/etc",
             "files",
             "files\t../a",
             "folder\t/etc",

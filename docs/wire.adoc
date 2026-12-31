@@ -299,6 +299,8 @@ equals its default is left out.
 | `image` | `source`, `label`, `fit`, `grayscale`, `tooltip` |
 | `canvas` | `label` | `pointer`, `hover`, `wheel`, `size`
 | `shortcut` | `keymap-down` | `keydown`
+| `drop_zone` | `label`, `filters`, `folders` | `drop`
+| `paste_files` | `filters`, `folders` | `paste`
 |===
 
 Some elements exist only inside one container:
@@ -354,6 +356,18 @@ when it goes. A `shortcut` works wherever the focus is, and has a key before a
 scroll or a list does, so an application can move its selection with the arrows. One that would type a
 character, such as a letter alone, is left to the text field that has the
 focus.
+
+=== Dropped and pasted files
+
+A `drop_zone` takes the files that a person lets go over it, and shows meanwhile that
+it would. A `paste_files` takes files that were copied in another program, wherever the
+focus is. The last one on the page has them, and an open dialog has only its own. Copied
+text still goes to the field that has the focus.
+
+Both need `Grants.files`, and the page may not show them without it. The host opens what
+was given as it opens what a person picks in a dialog. The program gets handles and never
+a path. `filters` names the kinds of files that are taken, one to a line, and `folders`
+says that folders are too. What is not taken is counted in the event.
 
 === Long lists
 

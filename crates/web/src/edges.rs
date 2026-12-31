@@ -23,6 +23,8 @@ extern "C" {
     pub fn open(this: &Edges, url: &str);
     #[wasm_bindgen(method)]
     pub fn pick(this: &Edges, multiple: bool, accept: &str) -> Promise;
+    #[wasm_bindgen(method, js_name = hearFiles)]
+    pub fn hear_files(this: &Edges, told: &Object);
     #[wasm_bindgen(method)]
     pub fn restrict(this: &Edges, origins: Vec<String>);
     #[wasm_bindgen(method)]

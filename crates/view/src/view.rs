@@ -1,5 +1,6 @@
 //! The one view of an application.
 
+use crate::files::{Files, Given, copied_files};
 use crate::look::{Fonts, Theme};
 use crate::observe::{Made, Observed};
 use crate::part::{Draw, Held, Shared};
@@ -9,7 +10,7 @@ use crate::steps::{Found, Locator};
 use crate::vocabulary;
 use gpui::{
     App, Bounds, Context, InteractiveElement, IntoElement, KeyDownEvent, Pixels, Render, Styled,
-    Window, div, px,
+    Task, Window, div, px,
 };
 use roc_gui_wire::Result;
 use roc_gui_wire::batch::{Edge, Effect, RefOp};
@@ -19,6 +20,7 @@ use roc_gui_wire::session::Session;
 use roc_gui_wire::tree::{Changes, Key, Kind, ROOT, Tree};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// What the view leaves to the process that runs it.
@@ -29,6 +31,18 @@ pub trait Host {
     fn settled(&self) {}
     /// The application can't go on. `reason` is a sentence for a developer.
     fn fault(&self, reason: &str, cx: &mut App);
+    /// Whether the application may have files of the person at all.
+    fn may_take_files(&self) -> bool {
+        false
+    }
+    /// Open what the person gave.
+    fn receive(&self, _: Files, _: &mut App) -> Task<Result<Given>> {
+        Task::ready(Err("this host takes no files".into()))
+    }
+    /// The files that the person copied last, if that was files.
+    fn copied_files(&self, cx: &mut App) -> Vec<PathBuf> {
+        copied_files(cx)
+    }
     /// Whether the person's primary shortcut key is Command, and not Control.
     /// A browser learns this only when it runs.
     fn primary_is_command(&self) -> bool;
@@ -475,6 +489,13 @@ impl AppView {
         for &key in &changes.changed {
             vocabulary::check(tree, key)?;
             vocabulary::check_page(tree, key)?;
+            let tag = vocabulary::tag(tree.node(key));
+            if matches!(tag, "gui-drop-zone" | "gui-paste-files") && !shared.host.may_take_files() {
+                let builder = tag["gui-".len()..].replace('-', "_");
+                return Err(format!(
+                    "the application shows a `Ui.{builder}`, which needs `Grants.files`"
+                ));
+            }
         }
         for &key in changes.structure.iter().chain(&changes.changed) {
             if tree.contains(key) {
@@ -722,6 +743,26 @@ impl AppView {
         }
     }
 
+    /// Take a press of the key that pastes, when files were copied. A text is
+    /// for the field that has the focus.
+    fn paste_key(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = press.keystroke.modifiers;
+        let (primary, other) = if self.shared.host.primary_is_command() {
+            (held.platform, held.control)
+        } else {
+            (held.control, held.platform)
+        };
+        // A browser gives a page the clipboard only with its own event.
+        let is_paste = press.keystroke.key == "v" && primary && !(other || held.alt || held.shift);
+        if !is_paste || press.is_held || cfg!(target_family = "wasm") {
+            return;
+        }
+        let copied = self.shared.host.copied_files(cx);
+        if self.paste(copied, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
     /// Offer a key press to an input method and to the shortcuts. Answers
     /// whether one took it.
     pub(crate) fn offer(
@@ -742,7 +783,7 @@ impl AppView {
 
     /// The element that has the window to itself: the topmost dialog, if there
     /// is one.
-    fn scope(&self) -> Key {
+    pub(crate) fn scope(&self) -> Key {
         self.shared
             .dialogs
             .borrow()
@@ -923,6 +964,9 @@ impl Render for AppView {
             .font_family(self.shared.fonts.text.clone())
             .on_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| {
                 this.key_down(press, window, cx)
+            }))
+            .capture_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| {
+                this.paste_key(press, window, cx)
             }));
         let children = tree.node(ROOT).children.to_vec();
         let root = Draw::new(&self.shared, tree, window).root(root, &children, cx);

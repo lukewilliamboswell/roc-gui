@@ -7,6 +7,7 @@ use roc_gui_services::desk::{Asked, Choice, Hands};
 use roc_gui_services::http::stand_in::{self, StandIn};
 use roc_gui_view::AppView;
 use roc_gui_view::steps::{Dialog, Reply, Seen, World, escape};
+use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +15,8 @@ use std::sync::Arc;
 pub struct Outer {
     pub hands: Arc<Hands>,
     pub servers: Arc<StandIn>,
+    /// The files that the person copied last.
+    pub copied: RefCell<Vec<PathBuf>>,
     /// The person's files.
     files: tempfile::TempDir,
 }
@@ -23,6 +26,7 @@ impl Outer {
         Ok(Self {
             hands: Hands::new(),
             servers: Arc::default(),
+            copied: RefCell::default(),
             files: tempfile::Builder::new()
                 .prefix("roc-gui-world-")
                 .tempdir()?,
@@ -35,6 +39,16 @@ impl Outer {
 
     fn path(&self, path: &str) -> PathBuf {
         self.files.path().join(path)
+    }
+
+    /// The whole path of a file or folder that the steps wrote.
+    pub fn there(&self, path: &str) -> Result<PathBuf, String> {
+        let full = self.path(path);
+        if full.exists() {
+            Ok(full)
+        } else {
+            Err(format!("the run has no file {path:?}; write it first"))
+        }
     }
 
     /// Write files with the same bytes. Each `#` in the path is the number of
@@ -54,14 +68,7 @@ impl Outer {
     /// Carry out a step that needs neither the window nor the clock. The error
     /// is a sentence for the author of the steps.
     pub fn act(&self, world: &World) -> Result<(), String> {
-        let there = |path: &String| {
-            let full = self.path(path);
-            if full.exists() {
-                Ok(full)
-            } else {
-                Err(format!("the run has no file {path:?}; write it first"))
-            }
-        };
+        let there = |path: &String| self.there(path);
         match world {
             World::WriteFile(path, text, times) => self.write(path, text.as_bytes(), *times),
             World::CopyFile(from, path, times) => {

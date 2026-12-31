@@ -17,6 +17,7 @@ mod web;
 
 use crate::app::sentence;
 use crate::edges::{Edges, Jobs};
+pub use given::received;
 pub use leaving::Leaving;
 use roc_gui_services::access::Access;
 use roc_gui_services::http;
@@ -62,14 +63,13 @@ impl Keep for InTheBrowser {
 /// declares.
 pub fn open(
     declared: &Rc<Declarations>,
-    access: Access,
+    access: Rc<Access>,
     leaving: Rc<Leaving>,
     edges: Edges,
     jobs: Jobs,
     services: &mut Services,
     outbox: &Arc<Outbox>,
 ) -> Result<Rc<Surroundings>, String> {
-    let access = Rc::new(access);
     edges.restrict(access.origins().iter().map(ToString::to_string).collect());
     let id = match &declared.id {
         Some(id) => id,

@@ -13,13 +13,15 @@ use gpui::{
 use roc_gui_services::access::Access;
 use roc_gui_services::desk::{self as services_desk, Desk};
 use roc_gui_services::environment::Surroundings;
+use roc_gui_services::given;
 use roc_gui_services::http::dial::{Dial, Network};
 use roc_gui_services::media::Look;
 use roc_gui_services::outside::{Edges, ForJobs, Outside};
+use roc_gui_services::page_files::Filter;
 use roc_gui_services::place::Place;
 use roc_gui_services::timers::Time;
 use roc_gui_view::steps::{self, Script};
-use roc_gui_view::{AppView, Host, WindowRequest, prompt};
+use roc_gui_view::{AppView, Files, Given, Host, WindowRequest, copied_files, prompt};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations};
 use roc_gui_wire::session::Session;
@@ -218,6 +220,39 @@ impl Host for Native {
         self.services.borrow_mut().close();
         end_jobs();
         observing::stop("faulted");
+    }
+
+    fn may_take_files(&self) -> bool {
+        self.outside.access.declares_files()
+    }
+
+    fn receive(&self, files: Files, cx: &mut App) -> Task<Result<Given, String>> {
+        let filter = match Filter::parse(&files.filters) {
+            Ok(filter) => filter,
+            Err(reason) => return Task::ready(Err(reason)),
+        };
+        let access = self.outside.access.clone();
+        let (opened, waits) = async_channel::bounded(1);
+        // A disk can be slow to answer.
+        blocking::submit(move || {
+            let received = given::receive(&files.paths, &filter, files.folders, &access);
+            let _ = opened.try_send(received);
+        });
+        cx.spawn(async move |_| {
+            let received = waits.recv().await;
+            let received = received.map_err(|_| "the files of a drop were not opened")?;
+            Ok(Given {
+                record: received.record,
+                handles: Box::new(move || received.handles.give()),
+            })
+        })
+    }
+
+    fn copied_files(&self, cx: &mut App) -> Vec<PathBuf> {
+        match &self.outer {
+            Some(outer) => outer.copied.borrow().clone(),
+            None => copied_files(cx),
+        }
     }
 
     fn primary_is_command(&self) -> bool {

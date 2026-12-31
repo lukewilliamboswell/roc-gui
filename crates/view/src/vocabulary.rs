@@ -453,6 +453,28 @@ pub const ELEMENTS: &[Element] = &[
         ..PLAIN
     },
     Element {
+        tag: "gui-drop-zone",
+        attrs: &[
+            ("label", Word::Text),
+            ("filters", Word::Text),
+            ("folders", ON),
+        ],
+        events: &["drop"],
+        role: Some(Role::Group),
+        role_name: "group",
+        ..PLAIN
+    },
+    Element {
+        tag: "gui-paste-files",
+        attrs: &[("filters", Word::Text), ("folders", ON)],
+        styled: false,
+        events: &["paste"],
+        inside: Inside::Nothing,
+        role: None,
+        role_name: "paste-files",
+        ..PLAIN
+    },
+    Element {
         tag: "gui-shortcut",
         attrs: &[("keymap-down", Word::Text)],
         styled: false,

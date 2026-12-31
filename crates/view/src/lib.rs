@@ -7,6 +7,7 @@ pub mod assist;
 mod canvas;
 mod controls;
 mod editor;
+mod files;
 mod frame;
 mod list;
 mod look;
@@ -20,5 +21,6 @@ pub mod steps;
 mod view;
 pub mod vocabulary;
 
+pub use files::{Files, Given, copied_files};
 pub use part::Held;
 pub use view::{AppView, Host, Typing, WindowRequest};

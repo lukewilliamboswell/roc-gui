@@ -369,6 +369,11 @@ impl Node {
         self.listeners.keys().map(String::as_str)
     }
 
+    /// The number of the handler that hears an event.
+    pub fn handler(&self, name: &str) -> Option<u32> {
+        self.listeners.get(name).map(|listener| listener.handler)
+    }
+
     pub fn listens(&self, name: &str) -> bool {
         self.listeners.contains_key(name)
     }

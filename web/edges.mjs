@@ -47,6 +47,43 @@ export class Edges {
     });
   }
 
+  /**
+   * Tell of files that come to the page by themselves. A folder comes as null.
+   * @param told hears `over(x, y, isFirst)`, `out()`, `dropped(x, y, files)`
+   *   and `pasted(files)`, which answers whether the application took them
+   */
+  hearFiles(told) {
+    const given = ({ items }) =>
+      [...items].filter((item) => item.kind === "file").map((item) => (item.webkitGetAsEntry()?.isDirectory ? null : item.getAsFile()));
+    const hear = (name, act) => addEventListener(name, act, { capture: true });
+    const holds = (event) => event.dataTransfer?.types.includes("Files");
+    let isOver = false;
+    hear("dragover", (event) => {
+      if (!holds(event)) return;
+      event.preventDefault();
+      told.over(event.clientX, event.clientY, !isOver);
+      isOver = true;
+    });
+    hear("dragleave", (event) => {
+      // It also comes for each element that the pointer leaves.
+      if (!isOver || event.relatedTarget) return;
+      isOver = false;
+      told.out();
+    });
+    hear("drop", (event) => {
+      if (!holds(event)) return;
+      event.preventDefault();
+      isOver = false;
+      told.dropped(event.clientX, event.clientY, given(event.dataTransfer));
+    });
+    hear("paste", (event) => {
+      const files = given(event.clipboardData);
+      if (files.length === 0 || !told.pasted(files)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    });
+  }
+
   // -- Requests --
 
   /**

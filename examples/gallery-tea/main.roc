@@ -1,5 +1,6 @@
 app [grants, main] { pf: platform "../../platform/main.roc" }
 
+import pf.Files
 import pf.Grants
 import pf.Input
 import pf.Layout
@@ -13,6 +14,7 @@ import Samples
 Model : {
 	page : Str,
 	news : Str,
+	given : Str,
 	bold : Bool,
 	agreed : Bool,
 	wireless : Bool,
@@ -36,6 +38,7 @@ Model : {
 Msg : [
 	Page(Str),
 	News(Str),
+	Given(Files.Received),
 	Bold,
 	Agreed(Bool),
 	Wireless(Bool),
@@ -56,7 +59,7 @@ Msg : [
 ]
 
 grants : Grants.Config
-grants = Grants.none
+grants = Grants.use([Grants.files])
 
 main : Tea.Program(Model, Msg)
 main = Tea.program({ init, update, view })
@@ -66,6 +69,7 @@ init = || (
 	{
 		page: "controls",
 		news: "Nothing has happened yet.",
+		given: Samples.nothing_given,
 		bold: Bool.True,
 		agreed: Bool.False,
 		wireless: Bool.True,
@@ -93,6 +97,7 @@ update = |model, msg| {
 	next = match msg {
 		Page(page) => { ..model, page }
 		News(news) => { ..model, news }
+		Given(received) => { ..model, given: Samples.given_words(received) }
 		Bold => { ..model, bold: !model.bold }
 		Agreed(agreed) => { ..model, agreed }
 		Wireless(wireless) => { ..model, wireless }
@@ -275,9 +280,19 @@ containers_page = |model|
 				],
 			),
 			Ui.row(
-				{ label: "Wrapped", style: { wrap: Bool.True, width: Px(320) } },
-				Samples.words.map(|word| Ui.text(word, { style: { ..Samples.card, padding: 6 } })),
+				{ style: { gap: 16, align: Start } },
+				[
+					Ui.row(
+						{ label: "Wrapped", style: { wrap: Bool.True, width: Px(320) } },
+						Samples.words.map(|word| Ui.text(word, { style: { ..Samples.card, padding: 6 } })),
+					),
+					Ui.drop_zone(
+						{ label: "Drop zone", folders: Take, filters: [Image], on_drop: |received| Given(received), style: { grow: Bool.True } },
+						[Ui.text(model.given, {})],
+					),
+				],
 			),
+			Ui.paste_files({ folders: Take, filters: [Image], on_files: |received| Given(received) }),
 		],
 	)
 
