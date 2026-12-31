@@ -11,7 +11,7 @@ gives rows, and each value of a row in full. It never writes.
   stops it, and the arrows move through the rows.
 
 ```sh
-gui run examples/database-browser
+gui dev examples/database-browser
 gui test examples/database-browser
 ```
 

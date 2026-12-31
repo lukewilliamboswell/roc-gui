@@ -14,7 +14,7 @@ and the value of one of them. It sends only commands that read.
 It has no password to give, and shows the first 1,000 items or 64 KB of a value.
 
 ```sh
-gui run examples/redis-explorer
+gui dev examples/redis-explorer
 gui test examples/redis-explorer
 ```
 

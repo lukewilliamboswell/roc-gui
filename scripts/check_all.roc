@@ -12,6 +12,7 @@ import cli.Stdout
 import src/Apps
 import src/Checks
 import src/MachineCode
+import src/Samples
 
 ## Everything `blueprint run check` checks. It needs no built host.
 ##
@@ -29,10 +30,11 @@ main! = |args| {
 	machine_code!(Tracked)?
 
 	scripts = roc_files!("scripts")?
-	modules = ["MachineCode", "Parity", "ReleaseVersion"]
+	modules = ["MachineCode", "Parity", "ReleaseVersion", "Samples"]
 	# `roc check` fails on a warning too, and `roc test` runs the expectations
 	# of every module that a root reaches, the platform's among them.
 	roots = Apps.all!()?.map(|folder| "${folder}/main.roc").append("cli/main.roc")
+	samples = samples!()?
 	checks : List(Checks.Check)
 	checks = [
 		{ name: "Pins", program: "roc-policy", args: ["check-pins", "--root", "."] },
@@ -40,8 +42,8 @@ main! = |args| {
 		{ name: "Host bindings", program: "roc-stable", args: ["scripts/regenerate_glue.roc", "--check"] },
 		{ name: "Release and dependency tests", program: "python3", args: ["-m", "unittest", "discover", "-s", "scripts"] },
 		{ name: "Format of scripts", program: "roc-stable", args: ["fmt", "--check", "scripts"] },
-		{ name: "Format", program: "roc", args: ["fmt", "--check", "platform", "cli", "examples", "benchmarks", "glue"] },
-	].concat(modules.map(|name| { name: "Test ${name}", program: "roc-stable", args: ["test", "scripts/src/${name}.roc"] })).concat(scripts.map(|script| { name: "Check ${script}", program: "roc-stable", args: ["check", script] })).concat(roots.map(|root| { name: "Check ${root}", program: "roc", args: ["check", "--no-cache", root] })).concat(roots.map(|root| { name: "Test ${root}", program: "roc", args: ["test", "--no-cache", root] }))
+		{ name: "Format", program: "roc", args: ["fmt", "--check", "platform", "cli", "examples", "benchmarks", "glue", ".docs-out/samples"] },
+	].concat(modules.map(|name| { name: "Test ${name}", program: "roc-stable", args: ["test", "scripts/src/${name}.roc"] })).concat(scripts.map(|script| { name: "Check ${script}", program: "roc-stable", args: ["check", script] })).concat(samples.map(|root| { name: "Samples ${root}", program: "roc", args: ["check", "--no-cache", root] })).concat(roots.map(|root| { name: "Check ${root}", program: "roc", args: ["check", "--no-cache", root] })).concat(roots.map(|root| { name: "Test ${root}", program: "roc", args: ["test", "--no-cache", root] }))
 
 	failed = Checks.run!(checks, 700)?
 	if failed.is_empty() {
@@ -49,6 +51,28 @@ main! = |args| {
 	} else {
 		fail!("${failed.len().to_str()} of ${checks.len().to_str()} checks failed:\n  ${Str.join_with(failed, "\n  ")}")
 	}
+}
+
+# Write the manual's samples, and answer the applications that they make.
+samples! : () => Try(List(Str), _)
+samples! = || {
+	output = Path.utf8(".docs-out/samples")
+	if Path.exists!(output)? {
+		Path.delete_all!(output)?
+	}
+	var $apps = []
+	for chapter in Path.list!(Path.utf8("docs"))?.keep_if(|path| Path.display(path).ends_with(".adoc")) {
+		name = Path.display(chapter).drop_prefix("docs/").drop_suffix(".adoc")
+		for file in Samples.files(name, Path.read_utf8!(chapter)?) {
+			folder = ".docs-out/samples/${file.folder}"
+			Path.create_all!(Path.utf8(folder))?
+			Path.write_utf8!(Path.utf8("${folder}/${file.name}"), file.text)?
+			if file.name == "main.roc" {
+				$apps = $apps.append("${folder}/main.roc")
+			}
+		}
+	}
+	Ok($apps)
 }
 
 # The development environment and the linker inputs build from one nixpkgs

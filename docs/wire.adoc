@@ -10,27 +10,7 @@ The host can't tell how an application is written. `Tea` and `Signals` are
 peers: both end in the same `Program`, and equal user interfaces produce equal
 trees.
 
-[cols="1,3",options="header"]
-|===
-| Part | Responsibility
-
-| `platform/`
-| The frontends, the vocabulary modules `TeaUi` and `SignalsUi`, and services.
-
-| `crates/wire`
-| Decodes commands into the one `Tree` and encodes events. It depends on no
-user interface library.
-
-| `crates/view`
-| Draws the tree with GPUI, and turns input into events.
-
-| `crates/host`
-| Links with the application, calls its entry points and runs the event loop.
-
-| `crates/web`
-| Does the same in a browser, where the application is a second module. See
-<<web>>.
-|===
+<<how-roc-gui-works>> describes the parts on each side.
 
 == A turn
 

@@ -17,8 +17,8 @@ repository root:
 
 | `blueprint run check`
 | Checks the compiler pins, the repository policy, tracked machine code, the
-host bindings, the scripts and their tests, and formats, checks and tests every
-application and the command line tool. Independent checks run side by side.
+host bindings, the scripts and their tests, the samples of the manual, and the format,
+types and tests of every application and the command line tool. Independent checks run side by side.
 
 | `blueprint run build`
 | Builds the native host and every application. After `--`, `--debug` builds
@@ -35,7 +35,7 @@ the host without optimization and `--host-only` leaves the applications out.
 | Runs rustfmt and Clippy over every crate, with warnings as errors.
 
 | `blueprint run web`
-| Builds the counters as web pages and drives them in the Chromium that the
+| Builds some examples as web pages and drives them in the Chromium that the
 `CHROME` environment variable names. `-- build` stops after the build.
 
 | `blueprint run observe -- <command>`
@@ -114,8 +114,8 @@ from an absent public function or an opaque Roc type.
 
 A new element, property, event, or state mechanism is complete when it has:
 
-. a Roc API and hosted ABI representation;
-. behaviour in the single host graph and GPUI path;
+. a Roc API in both frontends, with one form on the wire;
+. behaviour in the one tree and the one view;
 . semantic locators, operations, and assertions where users need to observe it;
 . deterministic counters and timing spans recorded by the work owner;
 . behaviour, ambiguity, and failure specifications;
@@ -128,9 +128,9 @@ scope, derivation and lifetime rules, revocation semantics, privacy review, and
 platform-boundary tests. The Resource access chapter
 describes them.
 
-Exercise recorder-disabled, enabled, saturated, output-limited, interrupted,
-and writer-failure paths when changing capture infrastructure. Timing is not a
-correctness assertion.
+After a change to recording, try a run that records nothing, one that records, one
+whose writer falls behind, one that is stopped by force and one that can't write.
+Timing is not a correctness assertion.
 
 [#generated-bindings]
 == Generated bindings
@@ -167,6 +167,11 @@ python3 scripts/check_docs.py
 The site is in `.docs-out/site/` and the manual at `.docs-out/roc-gui.pdf`.
 The second command checks links, listings, the API reference and the PDF.
 Pass options for the renderer after `--`.
+
+`blueprint run check` compiles every listing that is marked `[source,roc]`. One that
+starts with `app` is a whole application. The others are top-level definitions that leave
+out their imports: `Ui` is `SignalsUi` where the listing uses `Signals`, and `TeaUi`
+elsewhere. Write another kind of fragment without the mark.
 
 Mermaid source stays beside the prose, and the renderer draws it. Headings
 receive IDs automatically. Use those IDs in cross-references and reserve
