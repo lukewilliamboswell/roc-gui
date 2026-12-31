@@ -20,19 +20,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The latest nightly is resolved once, here; every job installs that one.
-  resolve:
-    name: Resolve the latest Roc nightly
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      nightly-tag: ${{ steps.nightly.outputs.tag }}
-    steps:
-      - id: nightly
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: echo "tag=$(gh api repos/roc-lang/nightlies/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
-
   linux:
     name: Build Linux inputs twice
     permissions:
@@ -47,7 +34,7 @@ jobs:
         with:
           extra-conf: |
             sandbox = true
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - name: Produce, compare and admit every Linux component
         run: blueprint run link-inputs -- linux "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/rebuild"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -60,35 +47,32 @@ jobs:
     name: Final-link exact Linux inputs and run outside Nix
     permissions:
       contents: read
-    needs: [resolve, linux]
+    needs: linux
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa
       - uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: link-input-components-linux
           path: ${{ runner.temp }}/candidate
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
-      - name: Build the production host against the candidate ALSA interface
-        run: blueprint run build -- --skip-inputs --candidate-inputs "$RUNNER_TEMP/candidate"
-      - name: Install native desktop runtime for portability validation
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
+      - name: Build the production host
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libfreetype6 libxkbcommon0 libxkbcommon-x11-0 libasound2t64 fontconfig sway libvulkan1 mesa-vulkan-drivers
-      # Linux windows present through a private headless Wayland compositor.
-      - name: Final-link and exercise the exact candidate outside Nix
-        run: python3 scripts/headless_wayland.py -- python3 scripts/test_linux_link_inputs.py "$RUNNER_TEMP/candidate" --output "$RUNNER_TEMP/counter"
+          python3 scripts/run_cargo.py build --locked --release --package roc-gui-host
+          python3 scripts/native_build.py --target x64glibc --skip-inputs
+      # The candidate brings its own libxkbcommon, so none is installed here.
+      - name: Install a compositor and a software Vulkan device
+        run: sudo apt-get install -y sway libvulkan1 mesa-vulkan-drivers
+      - name: Final-link the exact candidate and open a window outside Nix
+        run: python3 scripts/headless_wayland.py -- python3 scripts/test_linux_link_inputs.py "$RUNNER_TEMP/candidate"
 
   macos:
     name: Build and validate macOS interfaces
-    needs: resolve
     permissions:
       contents: read
     runs-on: macos-15
@@ -97,21 +81,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - name: Generate and compare the reviewed interfaces
         run: blueprint run link-inputs -- macos "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/rebuild"
       - uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
-        with:
-          install-nix: 'true'
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
       - name: Final-link and run the production platform
         run: |
-          blueprint run build -- --source-inputs
-          blueprint run test
-          roc build --no-cache --target=arm64mac --opt=dev --output="$RUNNER_TEMP/counter" examples/counter/main.roc
-          python3 scripts/run_gpui_smoke.py "$RUNNER_TEMP/counter"
+          python3 scripts/run_cargo.py build --locked --release --package roc-gui-host
+          python3 scripts/native_build.py --target arm64mac --generate-inputs
+          roc cli/main.roc test examples/counter-tea --window
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: link-input-components-macos
@@ -138,14 +117,8 @@ jobs:
         with:
           version: 0.16.0
           use-cache: false
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
-      # The runtime probe is part of its recipe and has its own compiler.
-      - id: probe
-        shell: bash
-        run: blueprint run link-inputs -- probe-tag
-      - uses: ./.github/actions/setup-roc
-        with:
-          nightly-tag: ${{ steps.probe.outputs.tag }}
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: link-input-components-windows
@@ -180,7 +153,7 @@ jobs:
         with:
           extra-conf: |
             sandbox = true
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - name: Produce and compare Windows cross inputs
         run: >-
           blueprint run link-inputs -- windows-cross
@@ -216,10 +189,10 @@ jobs:
           pattern: link-input-components-*
           merge-multiple: true
           path: ${{ runner.temp }}/components
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - name: Compose the independently releasable set
         run: python3 scripts/prepare_link_input_release.py --components "$RUNNER_TEMP/components" --resource "$RUNNER_TEMP/components/roc-gui.res" --output "$RUNNER_TEMP/release"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         if: inputs.release_candidate
         with:
           subject-path: ${{ runner.temp }}/release/*

@@ -59,14 +59,15 @@ Growth := [].{
 
 	## The problems of one action, from its counters at each size. A counter
 	## that some run did not measure says nothing. An action without a
-	## turn or an element drawn did nothing.
+	## turn or an element drawn did nothing. The allocations that jobs hold
+	## say how far the workers have come, not what the action cost.
 	step : { declared : Declared, sizes : Three, small : List((Str, U64)), medium : List((Str, U64)), large : List((Str, U64)) } -> List(Str)
 	step = |{ declared, sizes, small, medium, large }| {
 		count = |counts, name| counts.find_first(|(known, _)| known == name).map_ok(|(_, n)| n)
 		if [small, medium, large].any(|counts| (count(counts, "turns") ?? 0) == 0 and (count(counts, "frame-elements") ?? 0) == 0) {
 			return ["the action before did nothing at one of the sizes, so its cost can't be fitted"]
 		}
-		small.keep_oks(
+		small.keep_if(|(counter, _)| counter != "job-allocations-open").keep_oks(
 			|(counter, first)| {
 				counts = { small: first, medium: count(medium, counter)?, large: count(large, counter)? }
 				match Growth.fit({ counter, declared, sizes, counts }) {
@@ -188,6 +189,13 @@ two_places = |x| {
 # ------------------------------------------------------------------- tests
 
 sizes = { small: 10, medium: 100, large: 1000 }
+
+# What jobs hold is not the cost of an action, and the threads they use are.
+expect {
+	of = |counter, count| [("turns", 1), (counter, count)]
+	grows = |counter| !Growth.step({ declared: Constant, sizes, small: of(counter, 10), medium: of(counter, 100), large: of(counter, 1000) }).is_empty()
+	grows("job-threads") and !grows("job-allocations-open")
+}
 
 fits = |declared, small, medium, large| Growth.fit({ counter: "commands", declared, sizes, counts: { small, medium, large } })
 

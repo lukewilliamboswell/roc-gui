@@ -134,12 +134,13 @@ def reviewed_source_files(archive, record, checksum, vcs):
 
 
 def is_own_package(package, root=None):
-    """The host crate itself, which has no third-party notices."""
+    """One of this workspace's crates, which has no third-party notices."""
     root = Path(root or ROOT).resolve()
     declared = package.get("manifest_path", "").replace("\\", "/")
-    return (package.get("source") is None and package.get("name") == "roc-gui-host"
+    crate = "crates/" + package.get("name", "").removeprefix("roc-gui-") + "/Cargo.toml"
+    return (package.get("source") is None and package.get("name", "").startswith("roc-gui-")
             and package.get("version") == HOST_VERSION and package.get("license") == "UPL-1.0"
-            and declared in ("$WORKSPACE/crates/host/Cargo.toml", (root / "crates/host/Cargo.toml").as_posix()))
+            and declared in ("$WORKSPACE/" + crate, (root / crate).as_posix()))
 
 
 def collect(about, lock, cache, destination, supplements=None, include_sources=False, review=None, include_embedded=False, source_root=None, git_sources=None):
@@ -179,7 +180,7 @@ def collect(about, lock, cache, destination, supplements=None, include_sources=F
                 raise ValueError("selected crate is absent from Cargo.lock")
             if package["source"] is None:
                 if not is_own_package(package, source_root):
-                    raise ValueError("selected path package is not the host")
+                    raise ValueError("selected path package is not one of the host's crates")
                 own_packages.append({"name": package["name"], "version": package["version"]})
                 continue
             git_record = None

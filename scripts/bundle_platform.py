@@ -11,9 +11,7 @@ import tempfile
 from dependency_artifacts import fetch, sha256, unpack_verified, verify_archive
 from gui_host_artifacts import validate_host, validate_publication_notices
 from host_build_identity import HOST_FILES, source_fingerprint
-from link_input_artifacts import TARGETS as LINK_TARGETS, _entry as link_entry, install as install_link_inputs, read_lock as read_link_lock
-
-from toolchain import compiler_version
+from link_input_artifacts import TARGETS as LINK_TARGETS, _entry as link_entry, install as install_link_inputs, require_current
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST_TARGETS = ("x64glibc", "arm64mac", "x64mingw")
@@ -35,10 +33,8 @@ def assemble(output: Path, roc: str, link_lock: Path, host_directory: Path, cach
     # paths before that working-directory change so relative CLI paths retain
     # their original meaning.
     output, link_lock, host_directory, cache = (path.resolve() for path in (output, link_lock, host_directory, cache))
-    compiler = compiler_version(roc)
-    external_lock = read_link_lock(link_lock)
-    if external_lock["repository"] != "lukewilliamboswell/roc-gui":
-        raise ValueError("platform releases require roc-gui-owned external inputs")
+    compiler = subprocess.check_output([roc, "version"], text=True).strip()
+    external_lock = require_current(link_lock)
     fingerprint = source_fingerprint(ROOT)
     hosts_record = host_archives(host_directory)
     output.mkdir(parents=True, exist_ok=False)
@@ -124,7 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/roc-gui/dependencies")
     parser.add_argument("--roc", default="roc")
     parser.add_argument("--stage-native", action="store_true",
-                        help="Stage the validated native release host for fixture and suite generation")
+                        help="Stage the validated native release host, to record the examples with it")
     args = parser.parse_args()
     print(assemble(args.output, args.roc, args.link_inputs, args.hosts, args.cache,
                    stage_native=args.stage_native))

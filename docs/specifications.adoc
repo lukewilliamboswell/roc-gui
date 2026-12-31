@@ -239,5 +239,6 @@ step, whatever the action did.
 |===
 
 `(expect-growth constant)` and `(expect-growth linear)` say how all of these may
-grow over the sizes of the run. No step judges time, because time depends on the
+grow over the sizes of the run, except `job-allocations-open`, which depends on how far
+the jobs have come. No step judges time, because time depends on the
 machine.

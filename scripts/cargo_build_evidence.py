@@ -10,8 +10,7 @@ import sys
 import tempfile
 import tomllib
 
-from host_build_identity import source_fingerprint
-from prepare_dependencies import cargo_environment
+from host_build_identity import RUST, source_fingerprint
 
 EVIDENCE_SCHEMA = 3
 
@@ -80,7 +79,7 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
     freetype = {identity for identity in reachable if packages[identity]["name"] == "freetype-sys"}
     if target == "x64glibc" and any(packages[identity]["version"] != "0.20.1"
                                     or packages[identity].get("links") != "freetype" for identity in freetype):
-        raise ValueError("review the FreeType native link override for this dependency")
+        raise ValueError("review the FreeType override for this dependency")
     compiled = set()
     scripts = []
     finished = False
@@ -102,7 +101,7 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
                 raise ValueError("compiled package is outside the host metadata graph")
             if target == "x64glibc" and identity in freetype and (
                     reason == "build-script-executed" or "custom-build" in message["target"]["kind"]):
-                raise ValueError("FreeType build script ran instead of the independent library override")
+                raise ValueError("FreeType was built despite the override that leaves it out")
             compiled.add(identity)
             if reason == "build-script-executed":
                 scripts.append({k: message[k] for k in ("package_id", "linked_libs", "linked_paths")})
@@ -128,6 +127,7 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
         original_host = host_record
     locked = {(p["name"], p["version"], p.get("source")): p.get("checksum")
               for p in tomllib.loads(lock_bytes.decode())["package"]}
+    members = set(json.loads(metadata_bytes)["workspace_members"])
     selected = []
     report = []
     for identity in sorted(compiled):
@@ -144,8 +144,8 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
                     raise ValueError("compiled Git package has no pinned Cargo.lock revision")
             elif not source.startswith("registry+") or not re.fullmatch(r"[0-9a-f]{64}", locked[key] or ""):
                 raise ValueError("compiled registry package has no Cargo.lock checksum")
-        if package["source"] is None and identity != root:
-            raise ValueError("compiled path package is not the host")
+        if package["source"] is None and identity not in members:
+            raise ValueError("compiled path package is not one of the host's crates")
         record = {"id": identity, "name": package["name"], "version": package["version"],
                   "source": package["source"], "crate_sha256": locked[key],
                   "declared_license": package["license"]}
@@ -226,8 +226,8 @@ def reject_private_paths(data, root, user_home=None):
 
 def macos_shaders(metadata, messages, target_directory, toolchain, host_digest):
     """Bind fresh GPUI shader outputs to their Cargo package and resulting host."""
-    packages = [p for p in metadata["packages"] if p["name"] == "gpui_apple"]
-    if len(packages) != 1 or packages[0]["version"] != "0.1.0":
+    packages = [p for p in metadata["packages"] if p["name"] == "gpui_renderer_metal"]
+    if len(packages) != 1 or packages[0]["version"] != "0.3.0":
         raise ValueError("review Mac shader inputs for the selected GPUI version")
     package = packages[0]
     records = [json.loads(line) for line in messages.splitlines() if line.startswith(b"{")]
@@ -253,15 +253,15 @@ def capture(root, target, output, jobs, environment, expected_fingerprint=None):
     if target == "x64glibc":
         configuration = tomllib.loads((root / ".cargo/config.toml").read_text())
         if configuration.get("target", {}).get(TARGETS[target], {}).get("freetype") != {"rustc-link-lib": ["dylib=freetype"]}:
-            raise ValueError("Linux host requires the independent FreeType Cargo override")
+            raise ValueError("the Linux host leaves FreeType out with a Cargo override")
     fingerprint = source_fingerprint(root)
     if expected_fingerprint is not None and fingerprint != expected_fingerprint:
         raise ValueError("host source changed before Cargo build")
     # The Windows recipe pins the toolchain itself; ask it the same question.
-    probe = dict(environment, RUSTUP_TOOLCHAIN="1.98.1") if target == "x64mingw" else environment
+    probe = dict(environment, RUSTUP_TOOLCHAIN=RUST) if target == "x64mingw" else environment
     version = subprocess.check_output(["rustc", "--version", "--verbose"], env=probe, text=True)
-    if not version.startswith("rustc 1.98.1 ") or "host: " + compiler_host(target) not in version.splitlines():
-        raise ValueError("host notice evidence requires native Rust 1.98.1")
+    if not version.startswith(f"rustc {RUST} ") or "host: " + compiler_host(target) not in version.splitlines():
+        raise ValueError(f"host notice evidence requires native Rust {RUST}")
     lock = (root / "Cargo.lock").read_bytes()
     output.parent.mkdir(parents=True, exist_ok=True)
     # Windows compiles C sources through Zig, which records their paths in the
@@ -328,7 +328,7 @@ def capture(root, target, output, jobs, environment, expected_fingerprint=None):
             raw_messages = (windows_build / "cargo.jsonl").read_bytes()
             raw_messages_path.write_bytes(raw_messages)
         else:
-            with raw_messages_path.open("wb") as messages, cargo_environment(environment, target):
+            with raw_messages_path.open("wb") as messages:
                 completed = subprocess.run(["cargo", "build", "--locked", "-p", "roc-gui-host", "--lib", "--release",
                                            "-j", str(jobs), "--message-format=json-render-diagnostics"],
                                           cwd=root, env=environment, stdout=messages)

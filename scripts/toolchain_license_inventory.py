@@ -128,7 +128,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recipe", type=Path, default=Path(__file__).resolve().parents[1] /
                         "dependencies/gui-host-notices/toolchains.json")
-    parser.add_argument("--target", choices=("x64glibc", "arm64mac", "x64win", "x64mingw"), required=True)
+    parser.add_argument("--target", choices=("x64glibc", "arm64mac", "x64mingw"), required=True)
     parser.add_argument("--rust-archive", type=Path, required=True)
     parser.add_argument("--rust-target-archive", type=Path)
     parser.add_argument("--zig-source-archive", type=Path, required=True)

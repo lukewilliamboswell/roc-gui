@@ -1,11 +1,18 @@
-// Release-tool input: keep note registrations available to the release helpers.
 = Release notes
 
 Read the https://github.com/lukewilliamboswell/roc-gui/releases[published releases]
 for version-specific changes and upgrade instructions.
 
-ifdef::release-records[]
-include::releases/0.2.0.adoc[leveloffset=+1]
-include::releases/0.1.0.adoc[leveloffset=+1]
-include::releases/0.1.0-rc1.adoc[leveloffset=+1]
-endif::[]
+== Verify a download
+
+Every file of a release carries a build-provenance attestation. Check a file
+that you downloaded with the GitHub command line tool:
+
+[source,sh]
+----
+gh attestation verify <file> --repo lukewilliamboswell/roc-gui
+----
+
+The bundle's file name is the hash of its contents, and Roc checks it when it
+downloads the platform. `<file>.spdx.json` and `<file>.cdx.json` list what the
+file holds.

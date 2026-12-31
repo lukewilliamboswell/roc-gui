@@ -1,31 +1,13 @@
+# Build outputs
 /target/
-/platform/targets/*/*.a
-/platform/targets/*/*.o
-/platform/targets/*/*.obj
-/platform/targets/*/*.so
-/platform/targets/*/*.lib
-/platform/targets/*/*.res
-/platform/targets/*/*.tbd
-/platform/targets/*/*.json
-/platform/targets/*/*.def
-/platform/targets/*/macos-sysroot/
-/counter
-/main
-/.test-out
-/*.rgstats
-/*.rgstats-shm
-/*.rgstats-wal
+/platform/targets/
 /.gui/
-/.docs-out
-__pycache__
-/generated-docs
-/.artifact-cache/
+/.docs-out/
 /.release-out/
+/dist/
+/.blueprint/
+__pycache__/
 .DS_Store
 
 # Agent worktrees
 .claude/worktrees/
-
-.blueprint/
-
-/dist/

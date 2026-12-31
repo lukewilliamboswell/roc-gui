@@ -108,7 +108,7 @@ id or bound name. The host reads and checks a whole row before it adds any of it
 | Depth of the tree, with its rows | 256
 | Bytes of templates that all rows repeat | 256 MiB
 | Deferred tasks that wait | 4,096
-| Request ids and tickets | 1 to 2^53^ - 1
+| Request ids and tickets | 1 to 9,007,199,254,740,991
 |===
 
 A count in a batch is checked against the bytes that are left before the host

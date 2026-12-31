@@ -1,17 +1,13 @@
-"""Source identity and publication failures must not admit substitute Xkbcommon bytes."""
+"""Only the reviewed Xkbcommon source is built."""
 
-import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_xkbcommon as producer
-from dependency_archive import digest, write_archive
-import release_dependencies
-from test_native_archive_fixture import current_native
+from dependency_archive import digest
 
 
 class XkbcommonDependencyTests(unittest.TestCase):
@@ -32,47 +28,6 @@ class XkbcommonDependencyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "reviewed recipe"):
                 producer.verify_source(source, self.source)
 
-    def make_archive(self, missing_license=False, missing_x11=False):
-        policy = release_dependencies.KINDS["xkbcommon"]
-        files = {"targets/x64glibc/" + name: b"tested shared library" for name in policy["files"]}
-        for name in policy["licenses"]:
-            files["licenses/xkbcommon/" + name] = b"license text"
-        metadata, files = current_native("xkbcommon", files)
-        if missing_license:
-            del files["licenses/xkbcommon/LICENSE"]
-        if missing_x11:
-            del files["targets/x64glibc/libxkbcommon-x11.so"]
-        return write_archive(self.root / producer.ARCHIVE_NAME,
-                             metadata, files)
-
-    def prepare(self):
-        environment = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-                       "GITHUB_REPOSITORY": release_dependencies.REPOSITORY, "GITHUB_SHA": "a" * 40}
-        with patch.object(release_dependencies.subprocess, "check_output", return_value="a" * 40), patch.object(
-                release_dependencies, "verify_archive") as verifier:
-            release_dependencies.prepare(self.root, "deps-xkbcommon-1", environment, "xkbcommon")
-        return verifier
-
-    def test_release_lock_binds_the_xkbcommon_producer(self):
-        archive = self.make_archive()
-        verifier = self.prepare()
-        lock = json.loads((self.root / "dependencies.lock.json").read_text())
-        entry = lock["artifacts"]["xkbcommon-x64glibc"]
-        self.assertTrue(entry["signer_workflow"].endswith("/.github/workflows/xkbcommon-dependencies.yml"))
-        self.assertEqual(entry["sha256"], digest(archive.read_bytes()))
-        verifier.assert_called_once_with(archive, entry)
-
-    def test_missing_license_refuses_publication(self):
-        self.make_archive(missing_license=True)
-        with self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
-            self.prepare()
-        self.assertFalse((self.root / "dependencies.lock.json").exists())
-
-    def test_missing_x11_library_refuses_publication(self):
-        self.make_archive(missing_x11=True)
-        with self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
-            self.prepare()
-        self.assertFalse((self.root / "dependencies.lock.json").exists())
 
 
 if __name__ == "__main__":

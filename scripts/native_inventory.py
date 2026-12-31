@@ -130,7 +130,7 @@ def linker_component(target, archive_sha256, name, original, fingerprint):
     source_url = source.get("url", "NOASSERTION")
     identity = f"urn:roc-gui:link-input:{target}:{archive_sha256}:{name}"
     result = component(target + "-native-" + name, name, version, identity, source_url,
-                       source.get("sha256", ""), "UPL-1.0" if name in ("alsa", "macos-interfaces") else "NOASSERTION",
+                       source.get("sha256", ""), "UPL-1.0" if name == "macos-interfaces" else "NOASSERTION",
                        SYSTEMS[target], modified=modified)
     if source_url != "NOASSERTION":
         result["source_refs"] = [{"type": "source-distribution", "url": source_url}]

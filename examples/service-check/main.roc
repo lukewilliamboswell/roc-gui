@@ -521,7 +521,8 @@ view = |model|
 			group("Leaving", [("Unsaved", Desk(Unsaved)), ("Quit", Desk(Quit)), ("Quit now", Desk(QuitNow))]),
 			group("Files", [("Choose files", Disk(Choose)), ("Choose a folder", Disk(ChooseFolder)), ("Save a copy", Disk(Save)), ("Read", Disk(Read)), ("Digest", Disk(Digest)), ("Watch", Disk(Watch))]),
 			group("Kept files", [("Store", Disk(Store)), ("Stored", Disk(Stored)), ("Remove", Disk(Remove)), ("Remember", Disk(Remember)), ("Remembered", Disk(Remembered)), ("Forget the file", Disk(ForgetFile)), ("Asset", Disk(Asset))]),
-			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("List", Job(List)), ("Step inside", Job(Inside)), ("Escape", Job(Escape)), ("Database", Job(Database)), ("Open as database", Job(OpenDatabase)), ("Store in a job", Job(StoreInJob))]),
+			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("Database", Job(Database)), ("Store in a job", Job(StoreInJob))]),
+			group("Jobs with files", [("List", Job(List)), ("Step inside", Job(Inside)), ("Escape", Job(Escape)), ("Open as database", Job(OpenDatabase))]),
 		],
 	)
 

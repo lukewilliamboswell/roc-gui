@@ -1,0 +1,33 @@
+= roc-gui VERSION
+
+One or two sentences: what a reader gains, or has to do differently.
+
+== Use this release
+
+[source,roc]
+----
+app [grants, main] { pf: platform "{platform-url}" }
+----
+
+Download the examples ZIP for complete applications with this platform URL
+already in their headers. From an example's directory, build and run it:
+
+[source,sh]
+----
+roc build --opt=dev --output=my-app main.roc
+./my-app
+----
+
+The bundle supports Linux x86-64 with glibc, Apple silicon macOS, and
+Windows x86-64. On Linux, install Fontconfig and libxkbcommon from your
+distribution, and a Vulkan driver for your graphics.
+
+== Upgrade
+
+What to change in an application that uses the previous release. Remove this
+section if there is nothing to do.
+
+== What changed
+
+One section for each change that a reader would look for, named after what they
+can do now or the symptom that is gone.
