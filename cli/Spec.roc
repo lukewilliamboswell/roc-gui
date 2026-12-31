@@ -97,6 +97,9 @@ Spec := [].{
 
 		## What the run may reach outside of itself.
 		live : List(Str),
+
+		## Programs of the application's directory that stand in for servers.
+		servers : List({ address : Str, file : Str, args : List([Word(Str), Size]) }),
 		sizes : Sizes,
 		steps : List(Step),
 	}
@@ -114,7 +117,7 @@ Spec := [].{
 			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
 			other => return Err({ pos: Sexp.pos_of(other), message: usage })
 		}
-		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], sizes: Once, steps: [] }
+		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], servers: [], sizes: Once, steps: [] }
 		parsed = match sections {
 			[Form([Sym("setup", _), .. as facts], _), Form([Sym("steps", _), .. as steps], _)] => {
 				setup = facts.fold_try(none, fact)?
@@ -130,6 +133,9 @@ Spec := [].{
 		sized = parsed.sizes != Once
 		if !sized and parsed.storage.any(|{ often, .. }| often == Repeated(EachSize)) {
 			return Err({ pos, message: "(storage … :times size) needs (sizes SMALL MEDIUM LARGE)" })
+		}
+		if !sized and parsed.servers.any(|{ args, .. }| args.contains(Size)) {
+			return Err({ pos, message: "(server … size) needs (sizes SMALL MEDIUM LARGE)" })
 		}
 		for { pos: at, op, .. } in parsed.steps {
 			match op {
@@ -182,7 +188,20 @@ Spec := [].{
 			Size(n) => (n.to_str(), n)
 			Whole => ("-", 1)
 		}
-		head = [fields(["spec", file, parsed.digest, suffix])].concat(parsed.storage.map(|kept| (kept.key, stored_value(kept, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
+		head = [fields(["spec", file, parsed.digest, suffix])].concat(parsed.storage.map(|kept| (kept.key, stored_value(kept, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect]))).concat(
+			parsed.servers.map(
+				|server| fields(
+					["server", server.address, "${home}/${server.file}"].concat(
+						server.args.map(
+							|arg| match arg {
+								Word(word) => word
+								Size => times.to_str()
+							},
+						),
+					),
+				),
+			),
+		)
 		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
 		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, { shots, home }))}")
 		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
@@ -255,9 +274,19 @@ fact = |parsed, sexp|
 			)?
 			if (parsed.live.is_empty() and !effects.is_empty()) Ok({ ..parsed, live: effects }) else Err({ pos, message: "(live-effects EFFECT …) comes once and names tcp, cmd, http or several of them" })
 		}
+		Form([Sym("server", _), Text(address, _), Text(file, _), .. as rest], _) => {
+			args = rest.map_try(
+				|item| match item {
+					Text(arg, _) => Ok(Word(arg))
+					Sym("size", _) => Ok(Size)
+					other => Err({ pos: Sexp.pos_of(other), message: "what a server is started with is text, such as \"slow\", or size" })
+				},
+			)?
+			Ok({ ..parsed, servers: parsed.servers.append({ address, file, args }) })
+		}
 		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
 		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
-		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) or (storage KEY VALUE :times N), (env NAME VALUE), (live-effects EFFECT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) or (storage KEY VALUE :times N), (env NAME VALUE), (live-effects EFFECT …), (server \"HOST:PORT\" \"FILE\" ARGUMENT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
 	}
 
 sizes = |parsed, pos, key, small, medium, large|
@@ -656,6 +685,8 @@ expect in_steps("(expect-request \"POST http://a.test/\" :headers ((\"A\" \"b\")
 expect in_steps("(expect-file \"a\" \"b\")") == "read-file\ta"
 expect in_steps("(leave 1)").contains("write this step as (leave)")
 expect lines_of("(test \"t\" (setup (env \"NAME\" \"x\") (live-effects http)) (steps (stay)))") == ["env\tNAME\tx", "live-effects\thttp", "1:63\tstay"]
+expect lines_of("(test \"t\" (setup (server \"a.test:80\" \"fixture/s.py\" \"slow\")) (steps (stay)))") == ["server\ta.test:80\t/app/fixture/s.py\tslow", "1:69\tstay"]
+expect lines_of("(test \"t\" (setup (server \"a.test:80\" \"s.py\" size)) (steps (stay)))").first().map_ok(|line| line.contains("needs (sizes")) == Ok(Bool.True)
 
 ## A mistake is named where it is, with what to write.
 expect in_steps("(clik (button \"a\"))").contains("there is no step \"clik\"; the steps are click, hover")

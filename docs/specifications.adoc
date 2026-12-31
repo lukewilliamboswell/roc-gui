@@ -25,6 +25,12 @@ sees no variable of the machine.
 or let requests go to real servers. Name those that the run needs. Without them
 `Tcp` and `Cmd` answer `Unavailable(NoFixture)`, and HTTP requests get the answers
 that the steps give.
+`(server "HOST:PORT" "FILE" ARGUMENT …)`:: Let a Python program of the application's
+directory answer in place of that server, also without `live-effects`. An argument is
+text, or `size` for the size of the run. The grant is
+checked for the address that the application asks for. The program listens on
+`127.0.0.1` at a port that the system chooses, prints the number as its first line, and
+runs until the specification ends. Its input ends then too.
 `(sizes SMALL MEDIUM LARGE)`:: Run three times, to see how costs grow. See
 <<measuring-scaling>>.
 `(sizes "KEY" SMALL MEDIUM LARGE)`:: The same, with the size in local storage

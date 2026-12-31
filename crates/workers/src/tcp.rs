@@ -23,7 +23,7 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{CertificateError, ClientConnection};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::fd::AsFd;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -351,15 +351,24 @@ impl Call<'_> {
         {
             return Ok(Ok(vec![253]));
         }
-        if matches!(self.attempt.central.facts, Facts::Fixed { tcp: false, .. }) {
-            return Ok(Ok(coded(69, 0, 0)));
+        let mut at = None;
+        if let Facts::Fixed { tcp, servers, .. } = &self.attempt.central.facts {
+            at = servers
+                .iter()
+                .find(|server| {
+                    server.port == request.port && server.host.eq_ignore_ascii_case(request.host)
+                })
+                .map(|server| server.at);
+            if at.is_none() && !tcp {
+                return Ok(Ok(coded(69, 0, 0)));
+            }
         }
         let shared = Shared::default();
         let handle = Handle(shared.clone());
         let Some(token) = self.attempt.instance.mint(&CONNECTIONS, handle) else {
             return Ok(Ok(numbered(68, MOST.into())));
         };
-        let refused = connect(&shared, &request)?;
+        let refused = connect(&shared, &request, at)?;
         Ok(Ok(match refused {
             None => done(&token.0.to_le_bytes()),
             Some(answer) => {
@@ -528,8 +537,13 @@ fn more(shared: &Shared) -> Result<Option<Vec<u8>>, Stopped> {
     })
 }
 
-/// Connect, and answer why that failed.
-fn connect(shared: &Shared, request: &Request<'_>) -> Result<Option<Vec<u8>>, Stopped> {
+/// Connect, and answer why that failed. `at` is the port of a server on this
+/// machine that stands in for the one that the job asks for.
+fn connect(
+    shared: &Shared,
+    request: &Request<'_>,
+    at: Option<u16>,
+) -> Result<Option<Vec<u8>>, Stopped> {
     let deadline = clock::after(request.connect);
     let secure = !matches!(request.security, Security::Plain);
     let roots = match request.security {
@@ -541,7 +555,11 @@ fn connect(shared: &Shared, request: &Request<'_>) -> Result<Option<Vec<u8>>, St
     };
     let (host, port) = (request.host.to_owned(), request.port);
     let found = blocking::run_until(Some(deadline), move || {
-        (resolve(&host, port), secure.then(|| trust(roots)))
+        let found = match at {
+            Some(at) => Ok(vec![(Ipv4Addr::LOCALHOST, at).into()]),
+            None => resolve(&host, port),
+        };
+        (found, secure.then(|| trust(roots)))
     })?;
     let Some((addresses, trusted)) = found else {
         return Ok(Some(vec![67]));

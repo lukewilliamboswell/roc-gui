@@ -5,7 +5,7 @@
 use crate::abi::{self, Engine};
 use crate::desk::{self, Desktop};
 use crate::world::Outer;
-use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, access_panel, drive, jobs, observing};
+use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, access_panel, drive, jobs, observing, servers};
 use gpui::{
     App, AppContext, Bounds, Context, Task, TitlebarOptions, Window, WindowAppearance,
     WindowBounds, WindowHandle, WindowOptions, px, size,
@@ -230,6 +230,7 @@ pub fn end_jobs() -> bool {
     if let Some(workers) = &workers {
         workers.close();
     }
+    servers::stop_all();
     remove_run_folders();
     workers.is_some()
 }
@@ -426,6 +427,12 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
                 now_ms: STEPPED_TIME as u64,
                 seed: facts.seed,
                 tcp: is_live("tcp"),
+                servers: script
+                    .servers
+                    .iter()
+                    .map(servers::start)
+                    .collect::<Result<_, _>>()
+                    .map_err(Refused::Unusable)?,
                 programs: is_live("cmd"),
             };
             (STEPPED_THREADS, facts)

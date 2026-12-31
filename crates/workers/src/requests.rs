@@ -75,8 +75,16 @@ pub trait Entries: Send + Sync {
     ) -> (*mut c_void, Vec<u8>);
 }
 
+/// A server at `at` on this machine that answers for `host` and `port`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandIn {
+    pub host: String,
+    pub port: u16,
+    pub at: u16,
+}
+
 /// Where a job's time and chance come from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Facts {
     System,
     /// A run that can be repeated: it starts at this time, and its random
@@ -86,6 +94,8 @@ pub enum Facts {
         seed: [u8; 16],
         /// Jobs may connect to others.
         tcp: bool,
+        /// The ports of this machine whose servers stand in for others.
+        servers: Vec<StandIn>,
         /// Jobs may start programs.
         programs: bool,
     },

@@ -182,10 +182,7 @@ fn the_program_goes_with_its_window() {
     let mut bench = Bench::new(&page(0, 40), rows());
     seen(&mut bench);
     let Bench {
-        cx,
-        window,
-        heard,
-        ..
+        cx, window, heard, ..
     } = bench;
     assert_eq!(std::rc::Rc::strong_count(&heard), 2);
     cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
