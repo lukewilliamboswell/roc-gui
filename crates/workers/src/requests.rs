@@ -7,7 +7,7 @@
 
 use crate::files::{self, FILES, Held, Part};
 use crate::grants::Grants;
-use crate::handles::{Ledger, OwnerLedger, exclusive, heap, new_owner, register};
+use crate::handles::{Ledger, exclusive, heap, new_owner, register};
 use crate::heap::Heap;
 use crate::job::{self, Ended, Failure, Spent, Stopped, Work};
 use crate::lock;

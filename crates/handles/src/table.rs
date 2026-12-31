@@ -4,16 +4,15 @@
 //! The lock guards minting, use, transfer and freeing. It is never taken by
 //! a drop: `roc_dealloc` changes only a cell's word ([`crate::heap::Heap`]).
 
-use crate::cell::{self, CARRIED, Cell, Cells, FREE, LIVE, MOVED, PAGE, RELEASED, RETIRED, pack};
+use crate::cell::{self, Cell, Cells, FREE, LIVE, MOVED, PAGE, RELEASED, RETIRED, pack};
 use crate::memory::{SlotMemory, commit_slots_for};
 use crate::slot::{Destroy, KindSpec, Owner, Sharing};
 use crate::sync::{Mutex, MutexGuard, Ordering};
-use crate::token::{Kind, SlotRef, Token};
+use crate::token::Token;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Why an open, a send or an answer got no slot. Answers job effect code
-/// 49 (`AtCap`) or worker job failure 24 (`HandleUnavailable`).
+/// Why an open got no slot.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused<T> {
     /// The kind's global cap or the owner's cap is reached (live plus
@@ -44,7 +43,7 @@ pub enum Unusable {
     /// match.
     Stale,
     /// The resource moved to another slot when it was sent, or was
-    /// retired. Answers job effect code 48 (`Closed`).
+    /// retired.
     Closed,
     /// The resource belongs to another owner than the caller.
     NotYours,
@@ -124,8 +123,7 @@ impl<T: Destroy + Send + 'static> KindTable<T> {
     }
 
     /// Whether retirements on their way to the reaper free room for
-    /// `owner` to take `adding` more under every cap it is at
-    /// (the `host_handles` model, `pendingFor`). Holds the lock, so the
+    /// `owner` to take `adding` more under every cap it is at. Holds the lock, so the
     /// owners of retired slots are stable.
     fn pending_for(&self, meta: &Meta<T>, owner: Owner, adding: u32) -> bool {
         let global = meta.count.saturating_add(adding) > self.spec.global_cap;
@@ -162,8 +160,7 @@ impl<T: Destroy + Send + 'static> KindTable<T> {
     fn flags_for(owner: Owner) -> u8 {
         match owner {
             Owner::Page => PAGE,
-            Owner::Request(_) => CARRIED,
-            Owner::Attempt(_) => 0,
+            Owner::Job(_) => 0,
         }
     }
 
@@ -283,15 +280,6 @@ impl<T: Destroy + Send + 'static> KindTable<T> {
         Ok(f(resource))
     }
 
-    /// Who owns the slot of `token`, if it is in use at that generation.
-    pub fn owner(&self, slot: SlotRef) -> Option<Owner> {
-        let meta = self.lock();
-        let cell = self.cells.get(slot.index)?;
-        let word = cell.word.load(Ordering::Acquire);
-        (cell::generation(word) == slot.generation && cell::state(word) != FREE)
-            .then(|| meta.held[slot.index as usize].owner)
-    }
-
     /// Send: give `to` its own slot on the resource behind `token`. A
     /// shared kind copies access (`share` clones it) and leaves the
     /// sender's slot alone; an exclusive kind moves the resource and kills
@@ -335,7 +323,7 @@ impl<T: Destroy + Send + 'static> KindTable<T> {
                         meta.free.push(fresh);
                         return Err(SendRefused::Unusable(Unusable::Closed));
                     }
-                    let next = pack(cell::generation(word), cell::flags(word) & !CARRIED, MOVED);
+                    let next = pack(cell::generation(word), cell::flags(word), MOVED);
                     match cell.word.compare_exchange_weak(
                         word,
                         next,
@@ -494,16 +482,11 @@ impl<T: Destroy + Send + 'static> KindOps for KindTable<T> {
     }
 }
 
-/// The kind a table serves.
-pub fn kind_of(ops: &dyn KindOps) -> Kind {
-    ops.spec().kind
-}
-
 #[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
     use crate::memory::NoMemory;
-    use crate::slot::{AttemptKey, RequestKey};
+    use crate::token::Kind;
 
     #[derive(Debug)]
     struct Dummy;
@@ -523,28 +506,18 @@ mod tests {
             Arc::new(NoMemory),
         );
         let mut token = table.mint(Owner::Page, Dummy).expect("mint on page");
-        for i in 1..=100u32 {
-            let req = Owner::Request(RequestKey(i));
+        for i in 1..=100 {
+            let job = Owner::Job(i);
             token = table
-                .send(token, &|o| o == Owner::Page, req, |_| unreachable!())
-                .expect("move page -> request");
+                .send(token, &|o| o == Owner::Page, job, |_| unreachable!())
+                .expect("move page -> job");
             assert!(!table.lock().owners.contains_key(&Owner::Page));
             assert_eq!(table.lock().owners.len(), 1);
 
-            let attempt = Owner::Attempt(AttemptKey {
-                request: RequestKey(i),
-                generation: u64::from(i),
-            });
             token = table
-                .send(token, &|o| o == req, attempt, |_| unreachable!())
-                .expect("move request -> attempt");
-            assert!(!table.lock().owners.contains_key(&req));
-            assert_eq!(table.lock().owners.len(), 1);
-
-            token = table
-                .send(token, &|o| o == attempt, Owner::Page, |_| unreachable!())
-                .expect("move attempt -> page");
-            assert!(!table.lock().owners.contains_key(&attempt));
+                .send(token, &|o| o == job, Owner::Page, |_| unreachable!())
+                .expect("move job -> page");
+            assert!(!table.lock().owners.contains_key(&job));
             assert_eq!(table.lock().owners.len(), 1);
         }
     }

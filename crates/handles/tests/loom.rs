@@ -9,10 +9,9 @@
 
 use loom::sync::atomic::{AtomicUsize, Ordering};
 use roc_gui_handles::heap::Heap;
-use roc_gui_handles::ledger::StopRetire;
 use roc_gui_handles::memory::NoMemory;
 use roc_gui_handles::reap::ReaperSignal;
-use roc_gui_handles::slot::{AttemptKey, Destroy, KindSpec, Owner, RequestKey, Sharing, SlotState};
+use roc_gui_handles::slot::{Destroy, KindSpec, Owner, Sharing, SlotState};
 use roc_gui_handles::table::KindTable;
 use roc_gui_handles::token::{Kind, Token};
 use std::sync::Arc;
@@ -47,12 +46,7 @@ fn heap() -> (Arc<Heap>, Arc<KindTable<Probe>>) {
     (heap, table)
 }
 
-fn attempt() -> Owner {
-    Owner::Attempt(AttemptKey {
-        request: RequestKey(1),
-        generation: 0,
-    })
-}
+const JOB: Owner = Owner::Job(1);
 
 fn mint(table: &KindTable<Probe>, owner: Owner, count: &Arc<AtomicUsize>) -> Token {
     table.mint(owner, Probe(count.clone())).ok().expect("room")
@@ -72,7 +66,7 @@ fn live_to_retired_to_free() {
     loom::model(|| {
         let (heap, table) = heap();
         let count = Arc::new(AtomicUsize::new(0));
-        let token = mint(&table, attempt(), &count);
+        let token = mint(&table, JOB, &count);
         let slot = token.slot_ref();
 
         let job = {
@@ -103,13 +97,13 @@ fn the_retire_stack_loses_nothing() {
     loom::model(|| {
         let (heap, table) = heap();
         let count = Arc::new(AtomicUsize::new(0));
-        let a = mint(&table, attempt(), &count).slot_ref();
+        let a = mint(&table, JOB, &count).slot_ref();
         let b = mint(&table, Owner::Page, &count).slot_ref();
 
         let first = {
             let heap = heap.clone();
             loom::thread::spawn(move || {
-                heap.retire_owned(a, attempt());
+                heap.retire_owned(a, JOB);
             })
         };
         let second = {
@@ -153,7 +147,7 @@ fn a_stop_racing_a_drop_retires_once() {
         let published = publisher.join().unwrap();
         let stopped = stopper.join().unwrap();
         assert_eq!(
-            published + usize::from(stopped == StopRetire::Retired),
+            published + usize::from(stopped),
             1,
             "one of them retired it"
         );
@@ -171,14 +165,7 @@ fn a_stop_never_reaches_a_reused_slot() {
     loom::model(|| {
         let (heap, table) = heap();
         let count = Arc::new(AtomicUsize::new(0));
-        let first = Owner::Attempt(AttemptKey {
-            request: RequestKey(1),
-            generation: 0,
-        });
-        let second = Owner::Attempt(AttemptKey {
-            request: RequestKey(2),
-            generation: 0,
-        });
+        let (first, second) = (JOB, Owner::Job(2));
         let old = mint(&table, first, &count).slot_ref();
         heap.drop_box(KIND, old.index).unwrap();
         assert!(heap.publish(old));
@@ -195,7 +182,7 @@ fn a_stop_never_reaches_a_reused_slot() {
             loom::thread::spawn(move || heap.retire_owned(old, first))
         };
         let reused = reaper.join().unwrap();
-        assert_ne!(stopper.join().unwrap(), StopRetire::Retired);
+        assert!(!stopper.join().unwrap());
         if let Some(token) = reused {
             assert_eq!(heap.state(token.slot_ref()), Some(SlotState::Live));
         }

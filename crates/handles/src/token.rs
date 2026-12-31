@@ -42,7 +42,7 @@ pub const GENERATION_SHIFT: u32 = 32;
 /// The number of slots a kind can address.
 pub const SLOTS_PER_KIND: u32 = 1 << (INDEX_LOW_BITS + INDEX_HIGH_BITS);
 
-/// One slot, as the per-attempt list and the retire path name it: enough
+/// One slot, as a list of what a job holds names it: enough
 /// to tell whether the slot still holds the same resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SlotRef {

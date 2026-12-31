@@ -27,9 +27,6 @@ pub(crate) const RELEASED: u8 = 4;
 /// Roc freed the box; the slot waits for its owner to publish the drop
 /// (the engine's batch rule on the page, the answer rule in a job).
 pub(crate) const DROPPED: u8 = 1;
-/// The slot belongs to a request: an attempt's drop of its box is not the
-/// end of it, because a re-run is handed the same box.
-pub(crate) const CARRIED: u8 = 2;
 /// The slot belongs to the page, whose drops are published once the
 /// engine's batch has been applied.
 pub(crate) const PAGE: u8 = 4;
