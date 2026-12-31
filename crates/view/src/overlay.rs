@@ -215,7 +215,7 @@ impl Draw<'_> {
                     shared.close(key, window, cx);
                 }
             })
-            .child(Frame::plain(key, &self.shared, panel));
+            .child(Frame::plain(key, self.shared, panel));
         self.float(key, Float::Window, shade.into_any_element())
     }
 

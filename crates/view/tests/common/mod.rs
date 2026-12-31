@@ -16,10 +16,12 @@ use std::rc::Rc;
 /// What the program heard: node, handler and payload.
 pub type Heard = Rc<RefCell<Vec<(u32, u32, Vec<u8>)>>>;
 
+type Answer = Box<dyn FnMut(u32, u32, &[u8]) -> Vec<u8>>;
+
 pub struct Script {
     pub mount: Vec<u8>,
     pub heard: Heard,
-    pub answer: Box<dyn FnMut(u32, u32, &[u8]) -> Vec<u8>>,
+    pub answer: Answer,
 }
 
 impl Program for Script {

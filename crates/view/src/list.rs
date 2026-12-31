@@ -152,7 +152,7 @@ impl List {
         }
     }
 
-    pub fn to_end(&mut self) {
+    pub fn go_to_end(&mut self) {
         self.goal = Some((Goal::End, 0));
         self.state.scroll_to_end();
     }
@@ -169,7 +169,7 @@ impl List {
         let reach = Self::reach(&self.state);
         let ended = reach.most > px(0.) && reach.offset >= reach.most - px(0.5);
         if ended {
-            self.to_end();
+            self.go_to_end();
         }
         ended
     }

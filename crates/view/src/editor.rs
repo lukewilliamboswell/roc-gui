@@ -717,7 +717,7 @@ impl Editor {
         self.text[..at].encode_utf16().count()
     }
 
-    fn from_utf16(&self, at: usize) -> usize {
+    fn at_utf16(&self, at: usize) -> usize {
         let mut units = 0;
         for (index, letter) in self.text.char_indices() {
             if units >= at {
@@ -728,8 +728,8 @@ impl Editor {
         self.text.len()
     }
 
-    fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.from_utf16(range.start)..self.from_utf16(range.end)
+    fn range_at_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        self.at_utf16(range.start)..self.at_utf16(range.end)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -803,7 +803,7 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let range = self.range_from_utf16(&range);
+        let range = self.range_at_utf16(&range);
         adjusted.replace(self.range_to_utf16(&range));
         Some(self.text[range].to_owned())
     }
@@ -840,7 +840,7 @@ impl EntityInputHandler for Editor {
         cx: &mut Context<Self>,
     ) {
         let range = range
-            .map(|range| self.range_from_utf16(&range))
+            .map(|range| self.range_at_utf16(&range))
             .or(self.marked.clone())
             .unwrap_or(self.selection.clone());
         let composed = self.marked.take().is_some();
@@ -862,7 +862,7 @@ impl EntityInputHandler for Editor {
             return;
         }
         let range = range
-            .map(|range| self.range_from_utf16(&range))
+            .map(|range| self.range_at_utf16(&range))
             .or(self.marked.clone())
             .unwrap_or(self.selection.clone());
         let start = range.start;
@@ -872,9 +872,8 @@ impl EntityInputHandler for Editor {
         if let Some(selected) = selected {
             let base = self.to_utf16(start);
             let most = text.encode_utf16().count();
-            self.selection = self.range_from_utf16(
-                &(base + selected.start.min(most)..base + selected.end.min(most)),
-            );
+            self.selection = self
+                .range_at_utf16(&(base + selected.start.min(most)..base + selected.end.min(most)));
         }
         if self.marked.is_none() {
             self.edited(window, cx);
@@ -892,7 +891,7 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let range = self.range_from_utf16(&range);
+        let range = self.range_at_utf16(&range);
         let mut first = *self.boxes(range).first()?;
         first.origin += bounds.origin - self.scroll;
         Some(first)

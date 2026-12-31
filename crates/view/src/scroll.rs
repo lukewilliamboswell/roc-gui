@@ -375,7 +375,7 @@ impl Draw<'_> {
                     let now = List::reach(&list.state);
                     match press.keystroke.key.as_str() {
                         "home" => list.reveal_row(0),
-                        "end" => list.to_end(),
+                        "end" => list.go_to_end(),
                         _ => match scrolled(press, Some(false), |_| now) {
                             Some((_, to)) => list.scroll_by(to - now.offset),
                             None => return,

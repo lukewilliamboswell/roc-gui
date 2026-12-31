@@ -517,11 +517,13 @@ pub struct Reach {
     pub view: Pixels,
 }
 
+type Write = Rc<dyn Fn(Pixels, &mut Window, &mut App)>;
+
 /// What a scrollbar reads and moves.
 #[derive(Clone)]
 pub struct Track {
     pub read: Rc<dyn Fn(&App) -> Reach>,
-    pub write: Rc<dyn Fn(Pixels, &mut Window, &mut App)>,
+    pub write: Write,
 }
 
 /// A bar along the right or bottom edge of what it is laid over. It paints

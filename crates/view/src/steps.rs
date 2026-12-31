@@ -297,6 +297,15 @@ pub struct Found {
 const CANDIDATES: usize = 50;
 
 impl Locator {
+    /// The element with this role and name.
+    pub fn named(role: &str, name: &str) -> Self {
+        Self(vec![Part {
+            role: role.into(),
+            name: Some(name.into()),
+            nth: None,
+        }])
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

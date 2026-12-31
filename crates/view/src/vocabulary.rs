@@ -552,10 +552,9 @@ pub fn check_inside(tree: &Tree, key: Key) -> Result<()> {
         return Ok(());
     };
     let has_text = || {
-        tree.node(key)
-            .children
-            .iter()
-            .any(|&child| !tree.node(child).text.is_empty() && self::tag(tree.node(child)) == "")
+        tree.node(key).children.iter().any(|&child| {
+            !tree.node(child).text.is_empty() && self::tag(tree.node(child)).is_empty()
+        })
     };
     let stranger = |tags: &[&str]| {
         elements(tree, key)

@@ -528,7 +528,7 @@ impl AppView {
         if let Some(list) = self.shared.lists.borrow_mut().get_mut(&key) {
             let reach = crate::list::List::reach(&list.state);
             match top {
-                Edge::End => list.to_end(),
+                Edge::End => list.go_to_end(),
                 Edge::Start => list.reveal_row(0),
                 _ => {
                     if let Some(to) = to(top, reach.most) {
