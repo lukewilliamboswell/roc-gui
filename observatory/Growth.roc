@@ -1,3 +1,5 @@
+import Pack
+
 ## Whether the cost of an action grows as its specification declares, judged
 ## from its counts at three sizes. Counts repeat exactly, so the answer does
 ## not depend on the machine. Times are never judged.
@@ -11,6 +13,44 @@ Growth := [].{
 	Declared : [Constant, Linear]
 
 	Fit : [Holds, Exceeds(Str)]
+
+	## Judge captures from their answers to the `growth` query. The error is a
+	## sentence that says which captures it needs.
+	read : List(List(List(Str))) -> Try({ table : Pack.Table, problems : List(Str) }, Str)
+	read = |captures| {
+		runs = captures.map(|rows| rows.keep_oks(counted))
+		first = match runs.first() {
+			Ok([row, ..]) => row
+			_ => return Err(three_needed)
+		}
+		is_kin = |rows| match rows {
+			[row, ..] => row.spec == first.spec and row.digest == first.digest
+			[] => Bool.False
+		}
+		sized = runs.map(|rows| { rows, size: rows.first().map_ok(|row| row.size) ?? 0 }).sort_with(|a, b| if (a.size < b.size) Before else if (a.size > b.size) After else Same)
+		(small, medium, large) = match sized {
+			[a, b, c] if runs.all(is_kin) and a.size < b.size and b.size < c.size => (a, b, c)
+			_ => return Err(three_needed)
+		}
+		sizes = { small: small.size, medium: medium.size, large: large.size }
+		places = small.rows.fold([], |seen, row| if (seen.any(|(place, _)| place == row.place)) seen else seen.append((row.place, row.declared)))
+		problems = places.map(
+			|(place, declared)| {
+				of = |run| run.rows.keep_if(|row| row.place == place).map(|row| (row.counter, row.count))
+				Growth.step({ declared, sizes, small: of(small), medium: of(medium), large: of(large) }).map(|message| "${place}: ${message}")
+			},
+		).join()
+		at = |run, row| run.rows.find_first(|other| other.place == row.place and other.counter == row.counter).map_ok(|other| other.count.to_str()) ?? Pack.unknown
+		Ok({
+			problems,
+			table: {
+				title: "Counts at three sizes",
+				note: "Each action is known by the line and the column of the step that asks for its growth.",
+				columns: ["step", "declared", "counter", "at ${sizes.small.to_str()}", "at ${sizes.medium.to_str()}", "at ${sizes.large.to_str()}"],
+				rows: small.rows.map(|row| [row.place, if (row.declared == Linear) "linear" else "constant", row.counter, row.count.to_str(), at(medium, row), at(large, row)]),
+			},
+		})
+	}
 
 	## The problems of one action, from its counters at each size. A counter
 	## that some run did not measure says nothing. An action without a
@@ -73,6 +113,25 @@ Growth := [].{
 		)
 	}
 }
+
+three_needed : Str
+three_needed = "Growth needs three captures of one specification that has (sizes …) and (expect-growth …), one of each size."
+
+## A row of the `growth` query.
+counted : List(Str) -> Try({ spec : Str, digest : Str, size : U64, place : Str, declared : Growth.Declared, counter : Str, count : U64 }, [Other])
+counted = |row|
+	match row {
+		[spec, digest, size, line, column, declared, counter, count] => Ok({
+			spec,
+			digest,
+			size: U64.from_str(size) ? |_| Other,
+			place: "${line}:${column}",
+			declared: if (declared == "linear") Linear else Constant,
+			counter,
+			count: U64.from_str(count) ? |_| Other,
+		})
+		_ => Err(Other)
+	}
 
 ## The least change that says how a count grows. The slope between counts such
 ## as 1 and 2 means nothing, and allocations come in steps of whole buffers.
@@ -165,3 +224,15 @@ expect Growth.step({ declared: Linear, sizes, small: drew(20), medium: drew(200)
 expect Growth.step({ declared: Constant, sizes, small: drew(20), medium: drew(200), large: drew(2000) }).len() == 1
 
 expect Growth.step({ declared: Constant, sizes, small: drew(20), medium: drew(0), large: drew(20) }).len() == 1
+
+run_at = |size, turns, commands| [["s", "d", size, "4", "5", "constant", "turns", turns], ["s", "d", size, "4", "5", "constant", "commands", commands]]
+
+# Captures come in any order.
+expect {
+	read = Growth.read([run_at("1000", "1", "900"), run_at("10", "1", "9"), run_at("100", "1", "90")])
+	read.map_ok(|{ table, problems }| (table.rows.last(), problems.len())) == Ok((Ok(["4:5", "constant", "commands", "9", "90", "900"]), 1))
+}
+
+expect Growth.read([run_at("10", "1", "9"), run_at("10", "1", "9"), run_at("100", "1", "90")]).is_err()
+
+expect Growth.read([]).is_err()

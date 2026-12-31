@@ -5,7 +5,7 @@ import cli.Path
 import cli.Stdout
 import App
 import Command
-import Growth
+import observatory.Growth
 import Judge
 import Pool
 import Spec

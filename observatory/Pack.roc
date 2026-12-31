@@ -1,0 +1,134 @@
+import "queries/health.sql" as health_sql : Str
+import "queries/summary.sql" as summary_sql : Str
+import "queries/ticks.sql" as ticks_sql : Str
+import "queries/turns.sql" as turns_sql : Str
+import "queries/commands.sql" as commands_sql : Str
+import "queries/syncs.sql" as syncs_sql : Str
+import "queries/frames.sql" as frames_sql : Str
+import "queries/input_latency.sql" as input_latency_sql : Str
+import "queries/effects.sql" as effects_sql : Str
+import "queries/jobs.sql" as jobs_sql : Str
+import "queries/allocations.sql" as allocations_sql : Str
+import "queries/resources.sql" as resources_sql : Str
+import "queries/spec_steps.sql" as spec_steps_sql : Str
+import "queries/logs.sql" as logs_sql : Str
+import "queries/moments.sql" as moments_sql : Str
+import "queries/timeline.sql" as timeline_sql : Str
+import "queries/counts.sql" as counts_sql : Str
+import "queries/growth.sql" as growth_sql : Str
+import "queries/tick.sql" as tick_sql : Str
+import "queries/frame.sql" as frame_sql : Str
+
+## The queries, read from their files. A file asks one question, and each
+## of its statements has a title and a note in the comment above it.
+Pack := [].{
+
+	## `SCHEMA_VERSION` of `crates/observe/src/tables.rs`.
+	schema_version : Str
+	schema_version = "3"
+
+	## Asks a file for its schema version. Another database has no such table.
+	version_sql : Str
+	version_sql = "SELECT value FROM metadata WHERE key = 'schema_version'"
+
+	## `holes` is how many values the statement takes, as ?1, ?2 and on.
+	Statement : { title : Str, note : Str, sql : Str, holes : U64 }
+
+	Query : { name : Str, question : Str, statements : List(Statement) }
+
+	## An answer. A cell that is `unknown` was not measured or does not apply.
+	Table : { title : Str, note : Str, columns : List(Str), rows : List(List(Str)) }
+
+	unknown : Str
+	unknown = "-"
+
+	all : List(Query)
+	all = files.map(|(name, text)| read(name, text))
+
+	names : List(Str)
+	names = files.map(|(name, _)| name)
+
+	## Whether the query is about one tick or one frame, and needs its number.
+	needs_id : Str -> Bool
+	needs_id = |name| name == "tick" or name == "frame"
+
+	find : Str -> Query
+	find = |name| match files.find_first(|(known, _)| known == name) {
+		Ok((_, text)) => read(name, text)
+		Err(_) => crash "the pack has no query ${name}"
+	}
+
+	## Whether a column holds numbers, which line up at their end.
+	is_number : List(List(Str)), U64 -> Bool
+	is_number = |rows, column| {
+		cells = rows.keep_oks(|row| row.get(column)).keep_if(|cell| cell != Pack.unknown)
+		!cells.is_empty() and cells.all(|cell| F64.from_str(cell).is_ok())
+	}
+}
+
+files : List((Str, Str))
+files = [
+	("health", health_sql),
+	("summary", summary_sql),
+	("ticks", ticks_sql),
+	("turns", turns_sql),
+	("commands", commands_sql),
+	("syncs", syncs_sql),
+	("frames", frames_sql),
+	("input_latency", input_latency_sql),
+	("effects", effects_sql),
+	("jobs", jobs_sql),
+	("allocations", allocations_sql),
+	("resources", resources_sql),
+	("spec_steps", spec_steps_sql),
+	("logs", logs_sql),
+	("moments", moments_sql),
+	("timeline", timeline_sql),
+	("counts", counts_sql),
+	("growth", growth_sql),
+	("tick", tick_sql),
+	("frame", frame_sql),
+]
+
+read : Str, Str -> Pack.Query
+read = |name, text| {
+	question = (text.split_on("\n").first() ?? "").drop_prefix("-- ${name}.sql: ")
+	{ name, question, statements: text.split_on(";\n").keep_oks(statement) }
+}
+
+statement : Str -> Try(Pack.Statement, [NoTitle])
+statement = |text| {
+	lines = text.split_on("\n")
+	(said, sql) = lines.fold(
+		([], []),
+		|(before, code), line|
+			if is_title(line) {
+				([line.drop_prefix("-- ").split_first(". ").map_ok(|parts| parts.after) ?? ""], [])
+			} else if line.starts_with("--") {
+				(if (before.is_empty()) [] else before.append(line.drop_prefix("--").trim()), code)
+			} else {
+				(before, code.append(line))
+			},
+	)
+	if said.is_empty() {
+		return Err(NoTitle)
+	}
+	words = Str.join_with(said, " ").trim().replace_each("`", "")
+	body = Str.join_with(sql, "\n").trim()
+	{ title, note } = match words.split_first(". ") {
+		Ok({ before, after }) => { title: before, note: after }
+		Err(_) => { title: words.drop_suffix("."), note: "" }
+	}
+	holes = [5.U64, 4, 3, 2, 1].find_first(|n| body.contains("?${n.to_str()}")) ?? 0
+	Ok({ title, note, sql: body, holes })
+}
+
+is_title : Str -> Bool
+is_title = |line| ["1", "2", "3", "4", "5", "6", "7", "8", "9"].any(|n| line.starts_with("-- ${n}. "))
+
+expect Pack.all.all(|{ question, statements, .. }| question.ends_with("?") and !statements.is_empty())
+expect Pack.all.all(|{ statements, .. }| statements.all(|{ title, sql, .. }| !title.is_empty() and (sql.starts_with("SELECT") or sql.starts_with("WITH"))))
+expect Pack.find("moments").statements.map(|{ holes, .. }| holes) == [5]
+expect Pack.find("summary").statements.map(|{ title, .. }| title) == ["Durations", "Amounts"]
+expect Pack.find("frame").statements.first().map_ok(|{ title, note, .. }| (title, note)) == Ok(("The frame", "other_ms is what its stages do not hold, such as solving the layout."))
+expect Pack.is_number([["1.5", "a"], ["-", "2"]], 0) and !Pack.is_number([["1.5", "a"]], 1)

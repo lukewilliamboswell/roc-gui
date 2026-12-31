@@ -1,8 +1,9 @@
--- input_latency.sql: how long from an event reaching the application's
--- handler until its result is painted?
--- The time before the view hears of an event, and the time until the display
--- shows the frame, are not measured.
-SELECT t.id AS tick, u.element, ROUND(t.start_ns / 1e6, 2) AS at_ms,
+-- input_latency.sql: how long from an event to its painted result?
+
+-- 1. The slowest results. Times start when the application's handler hears of
+--    the event. The time before that, and the time until the display shows the
+--    frame, are not measured. An event that changed nothing has no frame.
+SELECT t.id AS tick, u.element, u.event, ROUND(t.start_ns / 1e6, 2) AS at_ms,
        ROUND((t.end_ns - t.start_ns) / 1e6, 3) AS handled_ms,
        ROUND((MIN(f.start_ns) - t.start_ns) / 1e6, 3) AS frame_began_ms,
        ROUND((MIN(f.end_ns) - t.start_ns) / 1e6, 3) AS painted_ms

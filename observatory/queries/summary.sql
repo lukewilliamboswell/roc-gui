@@ -32,7 +32,7 @@ FROM ranked GROUP BY at, work ORDER BY at;
 SELECT
     (SELECT SUM(commands) FROM turns) AS commands,
     (SELECT SUM(command_bytes) FROM turns) AS command_bytes,
-    (SELECT SUM(count) FROM sync_work WHERE op = 'node-update') AS node_updates,
+    (SELECT COALESCE(SUM(count), 0) FROM sync_work WHERE op = 'node-update') AS node_updates,
     (SELECT SUM(alloc_calls) FROM turns) AS allocations,
     (SELECT SUM(alloc_bytes) FROM turns) AS allocated_bytes,
     (SELECT MAX(made) FROM (SELECT SUM(count) AS made FROM frame_elements GROUP BY frame_id)) AS most_frame_elements,

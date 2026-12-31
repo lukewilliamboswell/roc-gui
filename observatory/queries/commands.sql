@@ -1,4 +1,6 @@
 -- commands.sql: which commands does the application send?
+
+-- 1. Commands by name.
 SELECT c.name AS command, SUM(c.count) AS total,
        SUM(CASE WHEN t.kind = 'mount' THEN c.count ELSE 0 END) AS while_mounting,
        SUM(CASE WHEN t.kind <> 'mount' THEN c.count ELSE 0 END) AS afterwards,
