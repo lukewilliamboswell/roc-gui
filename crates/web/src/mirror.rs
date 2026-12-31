@@ -137,14 +137,6 @@ fn shape(spoken: &Spoken) -> (Form, &'static str, Option<&'static str>) {
     }
 }
 
-/// Do something once the browser is done with what it does now.
-fn later(act: impl FnOnce() + 'static) -> Result<(), JsValue> {
-    let window = web_sys::window().ok_or("this module runs only in a page")?;
-    let act = Closure::once_into_js(act);
-    window.set_timeout_with_callback(act.unchecked_ref())?;
-    Ok(())
-}
-
 fn hear(
     on: &web_sys::EventTarget,
     name: &str,
@@ -661,7 +653,7 @@ impl Mirror {
             if !this.moving.get() {
                 // GPUI is still busy with the press.
                 let this = this.clone();
-                let _ = later(move || {
+                crate::later::soon(move || {
                     this.with_view(|view, window, _| this.follow_focus(view, window));
                 });
             }
@@ -724,7 +716,7 @@ impl Mirror {
         if !same && !composing {
             let (this, area) = (self.clone(), area.clone());
             // GPUI is still busy with the frame.
-            later(move || {
+            crate::later::soon(move || {
                 let mut composing = false;
                 this.with_view(|view, window, cx| {
                     composing = view
@@ -735,7 +727,7 @@ impl Mirror {
                 if !composing && let Ok(end) = CompositionEvent::new("compositionend") {
                     let _ = area.dispatch_event(&end);
                 }
-            })?;
+            });
         }
         Ok(())
     }

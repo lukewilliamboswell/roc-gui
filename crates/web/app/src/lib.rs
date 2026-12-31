@@ -1,6 +1,10 @@
-//! The part of an application's own wasm module that is not Roc. It imports
-//! nothing: bytes go in through `reserve`, come out through `output`, and a
-//! sentence about a defect waits in `fault` when a call traps.
+//! The part of an application's own wasm module that is not Roc. Bytes go in
+//! through `reserve`, come out through `output`, and a sentence about a defect
+//! waits in `fault` when a call traps.
+//!
+//! The page has one instance of the module. Each worker job has another one,
+//! which only runs [`jobs`]. The module imports what a job needs of its web
+//! worker, and nothing else.
 //!
 //! JavaScript calls one export at a time, so one slot holds each of these.
 
@@ -50,6 +54,35 @@ fn stop(reason: &str) -> ! {
         }
     });
     std::process::abort()
+}
+
+/// The grant table, which the host decodes and enforces.
+#[unsafe(no_mangle)]
+extern "C" fn app_grant_table() {
+    answer(|_, _| abi::grants().unwrap_or_default());
+}
+
+/// The tokens of eight bytes each of handles that the program let go of.
+#[unsafe(no_mangle)]
+extern "C" fn app_freed() {
+    let freed = jobs::freed();
+    let bytes = freed.iter().flat_map(|token| token.to_le_bytes()).collect();
+    PAGE.with_borrow_mut(|page| page.output = bytes);
+}
+
+/// Run the one job of this instance, which the input describes.
+#[unsafe(no_mangle)]
+extern "C" fn app_work() {
+    // The job may wait, and nothing may be borrowed then.
+    let order = PAGE.with_borrow_mut(|page| std::mem::take(&mut page.input));
+    let output = jobs::run(&order);
+    PAGE.with_borrow_mut(|page| page.output = output);
+}
+
+/// Why a job trapped, as the page's code numbers it, or 0.
+#[unsafe(no_mangle)]
+extern "C" fn app_failure() -> u32 {
+    jobs::failure()
 }
 
 fn answer(turn: impl FnOnce(&mut Page, &[u8]) -> Vec<u8>) {

@@ -190,6 +190,14 @@ async function gallery(browser, shoot) {
   await shoot("composing");
   await browser.send("Input.insertText", { text: "日本" });
   await hears(browser, 'textbox "Name" value=Ada!日本 focused=true', "after a composition");
+  const control = (key, commands) => browser.press(key, { code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), modifiers: 2, commands });
+  await browser.send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await control("a");
+  await control("c");
+  await browser.until("navigator.clipboard.readText().then((text) => text === 'Ada!日本')", "the copy", 10);
+  await browser.press("End", { keyCode: 35 });
+  await control("v", ["paste"]);
+  await hears(browser, 'textbox "Name" value=Ada!日本Ada!日本 focused=true', "after a paste");
   await browser.press("Tab", { keyCode: 9 });
   await hears(browser, 'textbox "Fixed" value=Read only read-only=true focused=true', "after Tab");
   await both("text");

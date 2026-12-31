@@ -11,15 +11,17 @@ as a native window does.
 
 | `app.wasm`
 | the application, `platform/` and `crates/web/app`
-| The Roc program. It imports nothing.
+| The Roc program. It imports only what a worker job asks for.
 
 | `host_bg.wasm`
 | `crates/web`
-| GPUI, `crates/view` and `crates/wire`.
+| GPUI, `crates/view`, `crates/wire` and the services of the page.
 |===
 
 `web/page.mjs` loads both and the fonts, and starts the host with the
 application. `web/app.mjs` copies bytes between the two memories.
+`web/edges.mjs` does what the services ask of the browser, and `web/jobs.mjs`
+runs worker jobs.
 
 == Build one
 
@@ -35,7 +37,8 @@ and the `wasm-bindgen` command of the version that `Cargo.lock` names. The
 
 `--release` optimizes both modules for size, and also needs `wasm-opt`. The
 output is a directory of plain files. Any server can offer it that sends
-`.wasm` files as `application/wasm`. The page needs no special headers.
+`.wasm` files as `application/wasm`. Serve it over HTTPS, because browsers lend
+the clipboard to no other page. <<web-jobs>> says when a page also needs headers.
 
 == A turn
 
@@ -49,6 +52,72 @@ output is a directory of plain files. Any server can offer it that sends
 `crates/web/app/src/lib.rs` defines the exports, and the `wasm32` target in
 `platform/main.roc` lists them. The Roc side of that module is the native
 host's own `abi.rs`.
+
+[#web-services]
+== Services
+
+`crates/web/src/services` answers the requests of the page through the seam that
+the native host uses. The declarations, the grants and the answers are the same,
+and so is the code that reads them. <<resource-access>> describes the grants.
+
+[cols="1,3",options="header"]
+|===
+| Service | In a browser
+
+| Time and surroundings
+| Timers, the clock, the time zone, languages, the region's forms and media queries
+are the browser's.
+
+| Storage
+| Local values are in `localStorage`, apart for each address that an application is
+served at. Session values last until the page goes.
+
+| Web requests
+| `fetch` sends them without cookies. A server on another origin allows the page
+with CORS headers. The browser does not say why a server gave no answer, so that is
+`Unavailable` in the domain `browser`. The grants are also the page's
+`connect-src` policy, which holds redirects to them.
+
+| Clipboard and links
+| Text and PNG pictures are copied, and a link opens in a new tab. Browsers allow
+both in answer to a click or a key.
+
+| Files
+| The person picks them in the browser's dialog, and answers and jobs bring others.
+The browser holds the bytes until something reads them.
+
+| Leaving
+| While a leave guard is on, the browser asks before the page goes. A page can close
+only a window that a page opened.
+|===
+
+Folders, saving, files that stay between launches, assets and changes to a file
+answer `Unavailable`. `Workspace.open_file` and `show_in_folder` answer `NotSaved`,
+because a browser does not tell where a file is. In a job, SQLite, TCP, commands,
+folders and stored files end the job with `Lost(Unavailable)`, and the console names
+the function.
+
+[#web-jobs]
+== Worker jobs
+
+Each job runs in a web worker with a fresh instance of `app.wasm`, so it never
+holds up the page and shares nothing with it. Stopping a job ends its web worker.
+At most 32 jobs run at once, a job that waits among them, and 1,024 more wait for
+their turn. A prepared state is made again for each question.
+
+A job that sleeps, or that sends updates faster than the page reads them, waits in
+the middle of a call. WebAssembly's promise integration sets its stack aside. In a
+browser without that, the web worker sleeps, which browsers allow only to a page
+that is isolated from other sites. Send these headers to support such browsers:
+
+[source,http]
+----
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+----
+
+`node web/serve.mjs --isolated DIR` sends them. Where neither is possible, a job
+that has to wait ends with `Lost(Unavailable)`, and every other job runs.
 
 == Defects
 
@@ -112,3 +181,12 @@ CHROME=path/to/chrome-headless-shell \
 
 `--webgl` checks WebGL 2 instead of WebGPU, and `--shots DIR` keeps the
 screenshots. Both use software graphics, so no GPU is needed.
+
+`web/check-services.mjs` asks a built `examples/service-check` for each service, and
+answers its requests from a server on port 8123. It runs the jobs with promise
+integration, with web workers that sleep, and with neither.
+
+[source,sh]
+----
+CHROME=path/to/chrome-headless-shell node web/check-services.mjs out/service-check
+----

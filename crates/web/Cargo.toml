@@ -16,10 +16,18 @@ gpui_platform.workspace = true
 gpui_platform_web = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false }
 js-sys = "0.3"
 log = "0.4"
+roc-gui-services.workspace = true
 roc-gui-view.workspace = true
 roc-gui-wire.workspace = true
+roc-gui-workers.workspace = true
+sha2 = "0.10"
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
+    "AbortController",
+    "AbortSignal",
+    "Blob",
+    "BlobPropertyBag",
     "CompositionEvent",
     "Crypto",
     "CssStyleDeclaration",
@@ -27,6 +35,7 @@ web-sys = { version = "0.3", features = [
     "Element",
     "Event",
     "EventTarget",
+    "File",
     "FocusOptions",
     "HtmlElement",
     "KeyboardEvent",
@@ -34,6 +43,8 @@ web-sys = { version = "0.3", features = [
     "Location",
     "MediaQueryList",
     "Navigator",
+    "Performance",
+    "Url",
     "VisibilityState",
     "Window",
     "console",
