@@ -9,9 +9,9 @@ use roc_gui_handles::slot::{Destroy, KindSpec, Sharing};
 use roc_gui_handles::table::KindTable;
 use roc_gui_handles::token::Kind;
 use std::any::Any;
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
@@ -146,7 +146,7 @@ impl FileData {
         let path = whereabouts(file).or_else(|| self.place.clone())?;
         let own = file.metadata().ok()?;
         // Another file may have that name since.
-        let is_same = identity(&std::fs::metadata(&path).ok()?) == identity(&own);
+        let is_same = identity_at(&path).ok()? == identity(file).ok()?;
         let is_unchanged = own.len() == self.size && own.modified().ok()? == *changed;
         (is_same && is_unchanged).then_some(path)
     }
@@ -160,7 +160,7 @@ impl FileData {
     /// What tells this file from others on the disk.
     pub fn identity(&self) -> Option<[u64; 3]> {
         match &self.body {
-            Body::Disk { file, .. } => Some(identity(&file.metadata().ok()?)),
+            Body::Disk { file, .. } => identity(file).ok(),
             Body::Memory(_) | Body::Elsewhere(_) => None,
         }
     }
@@ -212,10 +212,26 @@ fn whereabouts(_: &File) -> Option<PathBuf> {
     None
 }
 
-/// What tells one file from another that has its name later.
-pub fn identity(facts: &Metadata) -> [u64; 3] {
-    // The number of a deleted file is used again, so its age counts too. Zero
-    // is for a disk that keeps none.
+/// What tells an open file or folder from another that has its name later.
+pub fn identity(file: &File) -> io::Result<[u64; 3]> {
+    #[cfg(windows)]
+    return windows::identity(file);
+    #[cfg(not(windows))]
+    Ok(of_facts(&file.metadata()?))
+}
+
+/// The same for what has this name now.
+pub fn identity_at(path: &Path) -> io::Result<[u64; 3]> {
+    #[cfg(windows)]
+    return windows::identity(&windows::look_at(path)?);
+    #[cfg(not(windows))]
+    Ok(of_facts(&std::fs::metadata(path)?))
+}
+
+/// The number of a deleted file is used again, so its age counts too. Zero is
+/// for a disk that keeps none.
+#[cfg(not(windows))]
+fn of_facts(facts: &std::fs::Metadata) -> [u64; 3] {
     let created = facts.created().ok();
     let since = created.and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
     let created = since.map_or(0, |since| since.as_nanos() as u64);
@@ -227,6 +243,46 @@ pub fn identity(facts: &Metadata) -> [u64; 3] {
     #[cfg(not(unix))]
     let numbers = [0, 0, created];
     numbers
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::fs::File;
+    use std::io;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+    };
+
+    /// The serial number of the volume, the number of the file there, and its
+    /// age. A new file with the name of a deleted one gets the age of that for a
+    /// while, so the age alone tells nothing.
+    pub(super) fn identity(file: &File) -> io::Result<[u64; 3]> {
+        let mut facts = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is open for this call, and the facts are ours.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut facts) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let whole = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
+        let created = facts.ftCreationTime;
+        Ok([
+            facts.dwVolumeSerialNumber.into(),
+            whole(facts.nFileIndexHigh, facts.nFileIndexLow),
+            whole(created.dwHighDateTime, created.dwLowDateTime),
+        ])
+    }
+
+    /// Open a file or a folder without a right to its contents.
+    pub(super) fn look_at(path: &Path) -> io::Result<File> {
+        let mut options = File::options();
+        // Without the flag, a folder does not open.
+        options
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
 }
 
 #[cfg(unix)]

@@ -131,7 +131,7 @@ mod linux {
     use crate::given::{self};
     use crate::lock;
     use crate::page_files::file_answer;
-    use roc_gui_workers::files::identity;
+    use roc_gui_workers::files::identity_at;
     use roc_gui_workers::service::{Answer, Outbox};
     use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
     use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
@@ -194,7 +194,10 @@ mod linux {
 
     fn facts(path: &Path) -> Option<([u64; 3], (u64, SystemTime))> {
         let facts = std::fs::metadata(path).ok()?;
-        Some((identity(&facts), (facts.len(), facts.modified().ok()?)))
+        Some((
+            identity_at(path).ok()?,
+            (facts.len(), facts.modified().ok()?),
+        ))
     }
 
     impl Watcher {
