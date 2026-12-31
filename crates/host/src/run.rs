@@ -32,7 +32,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "options:
   --headless    run without a display
@@ -262,6 +262,9 @@ struct Mounted {
 /// Threads for jobs in a run with steps, so that its counts are the same on
 /// every machine.
 const STEPPED_THREADS: usize = 2;
+
+/// A turn for answers that takes longer is followed by as long a rest.
+const SHORT_TURN: Duration = Duration::from_millis(2);
 
 /// When a run with steps takes place.
 const STEPPED_TIME: i64 = 0;
@@ -652,11 +655,18 @@ fn start(
         let answering = native.clone();
         cx.spawn(async move |cx| {
             while answered.recv().await.is_ok() {
+                let started = Instant::now();
                 let delivered = window.update(cx, |view, window, cx| {
                     deliver(&answering, view, window, cx);
                 });
                 if delivered.is_err() {
                     break;
+                }
+                // Answers that come faster than the page can take them leave
+                // it time to draw and to hear the person.
+                let spent = started.elapsed();
+                if spent > SHORT_TURN {
+                    cx.background_executor().timer(spent).await;
                 }
             }
         })
