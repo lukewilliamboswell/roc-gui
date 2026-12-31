@@ -1548,8 +1548,8 @@ tx_mount_elem_head = |bytes, { counters, next_node_id: id, next_handler_id, next
 
 tx_mount_island_head : List(U8), DiffTx, U32, U32 -> (U32, U32, List(U8), DiffTx)
 tx_mount_island_head = |bytes, { counters, next_node_id: id, next_handler_id, next_island_slot: slot, focus_map, island_bytes, has_emitted, media, worker_names }, parent_id, before_id| {
-	b1 = emit_elem_bytes(bytes, id, parent_id, before_id, "ui-vstack")
-		|> emit_attr_set_bytes(id, "align", "fill")
+	b1 = emit_elem_bytes(bytes, id, parent_id, before_id, "gui-column")
+		|> emit_attr_set_bytes(id, "align", "stretch")
 		|> emit_attr_set_bytes(id, "width", "fill")
 		|> emit_attr_set_bytes(id, "height", "fill")
 	(id, slot, b1, { counters: { ..counters, elems: counters.elems + 1, attrs: counters.attrs + 3 }, next_node_id: id + 1, next_handler_id, next_island_slot: slot + 1, focus_map, island_bytes, has_emitted, media, worker_names })
@@ -1673,7 +1673,7 @@ mount_node = |bytes, tx, mctx, parent_id, before_id, vnode| match vnode {
 			(node, b1, tx1, mctx)
 		}
 		[single] => mount_node(bytes, tx, mctx, parent_id, before_id, single)
-		many => mount_node(bytes, tx, mctx, parent_id, before_id, TeaRuntime.VNode.Elem({ tag: "ui-vstack", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many }))
+		many => mount_node(bytes, tx, mctx, parent_id, before_id, TeaRuntime.VNode.Elem({ tag: "gui-column", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many }))
 	}
 	TeaRuntime.VNode.Lazy(key, thunk) => {
 		(inner, b1, tx1, mctx1) = mount_node(bytes, tx, mctx, parent_id, before_id, thunk())
@@ -3345,7 +3345,7 @@ expect {
 		},
 		view: |n|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3404,7 +3404,7 @@ expect {
 		update: |_, Set(xs)| (xs, TeaRuntime.none()),
 		view: |xs|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3453,7 +3453,7 @@ expect {
 		update: |_, Set(xs)| (xs, TeaRuntime.none()),
 		view: |xs|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3487,7 +3487,7 @@ expect {
 		},
 		view: |m|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3541,7 +3541,7 @@ expect {
 		update: |on, _| (!on, TeaRuntime.none()),
 		view: |on|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3588,7 +3588,7 @@ expect {
 		},
 		view: |show_input|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3812,7 +3812,7 @@ expect {
 				),
 			]),
 			view: Engine.element(
-				"ui-vstack",
+				"gui-column",
 				[],
 				[
 					Engine.element(
@@ -3848,7 +3848,7 @@ expect {
 		},
 		view: |m|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3895,7 +3895,7 @@ expect {
 		update: |_, next| (next, TeaRuntime.none()),
 		view: |label|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -3925,7 +3925,7 @@ expect {
 		update: |flag, _| (!flag, TeaRuntime.none()),
 		view: |flag|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
@@ -4056,7 +4056,7 @@ expect {
 			),
 		]),
 		view: || Engine.element(
-			"ui-vstack",
+			"gui-column",
 			[],
 			[
 				Engine.element(
@@ -4085,7 +4085,7 @@ expect {
 		},
 		view: |m|
 			t_elem(
-				"ui-vstack",
+				"gui-column",
 				NoKey,
 				[],
 				[],
