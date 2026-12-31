@@ -33,7 +33,7 @@ deterministic counters, specifications, a scaling case, and its documentation.
 Half a feature is not merged. Prefer fewer complete features to many partial
 ones.
 
-## Documentation states the ideal; the backlog states the gap
+## Documentation states the ideal; the issues state the gap
 
 `docs/` is authored guidance in AsciiDoc and describes the intended, enduring
 state. It does not carry caveats, TODOs, or "currently". Gaps, defects, and

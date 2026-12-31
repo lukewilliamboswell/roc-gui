@@ -24,7 +24,7 @@ def pack_host(target, source, output, root=ROOT, notices=None):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"missing or invalid GUI host output: {path}")
         files[f"targets/{target}/{name}"] = path.read_bytes()
-    files["licenses/gui-host/LICENSE-GPUI"] = (root / "LICENSE-GPUI").read_bytes()
+    files["licenses/gui-host/LICENSE-GPUI"] = (root / "third_party/licenses/LICENSE-GPUI").read_bytes()
     files["licenses/gui-host/LICENSE"] = (root / "LICENSE").read_bytes()
     fingerprint = source_fingerprint(root)
     if notices is not None:
