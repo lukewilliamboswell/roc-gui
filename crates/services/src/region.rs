@@ -73,6 +73,15 @@ pub fn region() -> Region {
     Region::default()
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+use libc::nl_langinfo_l;
+
+// The libc crate has no declaration of it for macOS.
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn nl_langinfo_l(item: libc::nl_item, locale: libc::locale_t) -> *mut std::ffi::c_char;
+}
+
 #[cfg(unix)]
 fn from_the_system() -> Option<Region> {
     use std::ffi::{CStr, CString};
@@ -87,7 +96,7 @@ fn from_the_system() -> Option<Region> {
     }
     let item = |item| {
         // SAFETY: the locale is open, and the text is copied at once.
-        let text = unsafe { CStr::from_ptr(libc::nl_langinfo_l(item, locale)) };
+        let text = unsafe { CStr::from_ptr(nl_langinfo_l(item, locale)) };
         text.to_str().ok().map(str::to_owned)
     };
     let months = [

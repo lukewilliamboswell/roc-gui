@@ -1,14 +1,11 @@
 //! Jobs of ordinary Rust code on the real pool. What a job allocates, it
 //! allocates through the same functions as Roc's code.
 
+use roc_gui_workers::blocking;
 use roc_gui_workers::counters::COUNTERS;
 use roc_gui_workers::heap::Heap;
-use roc_gui_workers::job::{self, Ended, Failure, Spent, Stopped, Waker, Work};
+use roc_gui_workers::job::{self, Ended, Failure, Spent, Waker, Work};
 use roc_gui_workers::pool::{Pool, Terms};
-use roc_gui_workers::reactor::{Ready, wait_for};
-use roc_gui_workers::{blocking, clock};
-use std::io::{Read, Write};
-use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
@@ -320,8 +317,15 @@ fn a_cancel_lets_some_jobs_finish() {
     pool.close();
 }
 
+/// Windows has no way to wait for a pipe beside other things.
+#[cfg(unix)]
 #[test]
 fn a_job_waits_for_a_pipe_and_for_a_blocking_call() {
+    use roc_gui_workers::clock;
+    use roc_gui_workers::job::Stopped;
+    use roc_gui_workers::reactor::{Ready, wait_for};
+    use std::io::{Read, Write};
+    use std::os::fd::AsFd;
     let _turn = turn();
     let pool = Pool::start(1).unwrap();
     let (reader, mut writer) = std::io::pipe().unwrap();

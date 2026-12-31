@@ -104,6 +104,8 @@ pub struct Workers {
 pub(crate) struct Central {
     pub(crate) pool: Arc<Pool>,
     entries: Box<dyn Entries>,
+    /// Connections and commands ask here, and others are asked by the services.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "this system has neither"))]
     pub(crate) grants: Grants,
     pub(crate) facts: Facts,
     pub(crate) started: Instant,

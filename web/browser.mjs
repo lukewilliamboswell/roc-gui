@@ -50,6 +50,8 @@ export class Browser {
     const browser = new Browser(child, profile, new WebSocket(page.webSocketDebuggerUrl));
     await once(browser.socket, "open");
     for (const domain of ["Page", "Runtime", "Log", "DOM"]) await browser.send(`${domain}.enable`);
+    // A page in a window that nobody has pressed hears of no focus.
+    await browser.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     return browser;
   }
 

@@ -184,8 +184,6 @@ mod tests {
     use crate::elsewhere::{COPIED, NOT_COPIED, NOT_OPENED, OPENED};
     use crate::given::tests::{give, given};
     use crate::tests::{Page, call, text, with_handles};
-    use roc_gui_workers::files::{FILES, Held};
-    use roc_gui_workers::handles::PageHandles;
     use std::rc::Rc;
 
     fn desktop(grants: &[(u8, Vec<u8>)]) -> (Page, Arc<Hands>) {
@@ -255,6 +253,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_opens_only_where_the_person_has_it() {
+        use roc_gui_workers::files::{FILES, Held};
+        use roc_gui_workers::handles::PageHandles;
         let (page, hands) = desktop(&[(11, Vec::new())]);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");

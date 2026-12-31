@@ -520,6 +520,10 @@ mod tests {
 
     struct Kept {
         page: Page,
+        #[cfg_attr(
+            not(target_os = "linux"),
+            expect(dead_code, reason = "a test of Linux reads it")
+        )]
         keeper: Arc<Keeper>,
         place: Arc<Place>,
     }

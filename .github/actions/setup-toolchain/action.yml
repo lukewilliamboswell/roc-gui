@@ -7,12 +7,13 @@ runs:
       with:
         version: 0.16.0
         use-cache: false
+    # Tests of the view draw, with software graphics on a runner.
     - name: Install Linux build dependencies
       if: runner.os == 'Linux'
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y libfontconfig1-dev libwayland-dev libxkbcommon-dev
+        sudo apt-get install -y libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers
     - name: Install the Windows GNU host target
       if: runner.os == 'Windows'
       shell: bash
