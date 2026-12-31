@@ -134,9 +134,9 @@ TeaRuntime := [].{
 		next_handler_id : U32,
 		next_req_id : U64,
 		next_island_slot : U32,
-		handlers : Dict(U64, Handler(msg)),
-		focus_map : Dict(Str, U32),
-		islands : Dict(U32, LiveIsland(msg)),
+		handlers : IdIndex(Handler(msg)),
+		focus_map : FocusNames,
+		islands : IdIndex(LiveIsland(msg)),
 		pending_island_bytes : List(U8),
 		active_subs : List(ActiveSub(msg)),
 		pending_fx : Requests(msg),
@@ -554,7 +554,7 @@ DiffTx : {
 	next_node_id : U32,
 	next_handler_id : U32,
 	next_island_slot : U32,
-	focus_map : Dict(Str, U32),
+	focus_map : FocusNames,
 	island_bytes : List(U8),
 	has_emitted : Bool,
 	media : List(Str),
@@ -562,8 +562,8 @@ DiffTx : {
 }
 
 MsgCtx(msg) : {
-	handlers : Dict(U64, TeaRuntime.Handler(msg)),
-	islands : Dict(U32, LiveIsland(msg)),
+	handlers : IdIndex(TeaRuntime.Handler(msg)),
+	islands : IdIndex(LiveIsland(msg)),
 	emitted_msgs : List(msg),
 
 	## An island that guarded the window was removed.
@@ -889,7 +889,7 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 		next_node_id: 1,
 		next_handler_id: 1,
 		next_island_slot: 1,
-		focus_map: Dict.empty(),
+		focus_map: IdIndex.empty(),
 		island_bytes: [],
 		has_emitted: Bool.False,
 		media: checked.media,
@@ -897,8 +897,8 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 	}
 	start_mctx : MsgCtx(msg)
 	start_mctx = {
-		handlers: Dict.empty(),
-		islands: Dict.empty(),
+		handlers: IdIndex.empty(),
+		islands: IdIndex.empty(),
 		emitted_msgs: [],
 		guard_lost: Bool.False,
 	}
@@ -937,7 +937,7 @@ run_event = |spec, checked, worker_names, state, buf, wbuf, node_id, handler_id,
 	}
 	key = pack_handler_key(node_id, handler_id)
 	match state.handlers.get(key) {
-		Err(KeyNotFound) => {
+		Err(Missing) => {
 			next_state = { ..state, counters: counters_with_turn }
 			(next_state, buf.take_first(0), write_work_record(wbuf, counters_with_turn))
 		}
@@ -959,7 +959,7 @@ run_handles = |spec, checked, worker_names, state, buf, wbuf, node_id, handler_i
 	}
 	key = pack_handler_key(node_id, handler_id)
 	match state.handlers.get(key) {
-		Err(KeyNotFound) => {
+		Err(Missing) => {
 			next_state = { ..state, counters: counters_with_turn }
 			(next_state, buf.take_first(0), write_work_record(wbuf, counters_with_turn))
 		}
@@ -979,7 +979,7 @@ route_island_event = |spec, checked, worker_names, state, buf, wbuf, host_node, 
 		Err(OutsideIsland) => (state, buf.take_first(0), write_work_record(wbuf, state.counters))
 		Ok({ slot, isl, node, body }) => {
 			step = (isl.runner.event)(node, handler_id, body)
-			next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
+			next_islands = state.islands.insert({ key: slot.to_u64(), value: { ..isl, runner: step.next } })
 			emitted = step.emitted.map(isl.on_emit)
 			if emitted.is_empty() {
 				({ ..state, islands: next_islands }, seal_batch(step.bytes), write_work_record(wbuf, state.counters))
@@ -992,7 +992,7 @@ route_island_event = |spec, checked, worker_names, state, buf, wbuf, host_node, 
 ## The island that an event is for, with the event as the island knows it. A
 ## deferred task that the host runs comes to a node that all islands share, and
 ## its generation tells whose it is. The island may be gone by then.
-find_island : Dict(U32, LiveIsland(msg)), U32, List(U8) -> Try({ slot : U32, isl : LiveIsland(msg), node : U32, body : List(U8) }, [OutsideIsland])
+find_island : IdIndex(LiveIsland(msg)), U32, List(U8) -> Try({ slot : U32, isl : LiveIsland(msg), node : U32, body : List(U8) }, [OutsideIsland])
 find_island = |islands, host_node, payload| {
 	deferred = host_node == StreamRemap.private_node
 	slot = if deferred {
@@ -1000,7 +1000,7 @@ find_island = |islands, host_node, payload| {
 	} else {
 		host_node // island_node_stride
 	}
-	isl = islands.get(slot) ? |_| OutsideIsland
+	isl = islands.get(slot.to_u64()) ? |_| OutsideIsland
 	if deferred {
 		body = StreamRemap.route_opportunity(isl.offsets, payload) ? |_| OutsideIsland
 		Ok({ slot, isl, node: host_node, body })
@@ -1013,15 +1013,15 @@ find_island = |islands, host_node, payload| {
 route_island_handles : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8), U32, U32, List(U8), List(Box(U64)) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
 route_island_handles = |spec, checked, worker_names, state, buf, wbuf, host_node, handler_id, record, blobs| {
 	slot = host_node // island_node_stride
-	match state.islands.get(slot) {
-		Err(KeyNotFound) => (state, buf.take_first(0), write_work_record(wbuf, state.counters))
+	match state.islands.get(slot.to_u64()) {
+		Err(Missing) => (state, buf.take_first(0), write_work_record(wbuf, state.counters))
 		Ok(isl) => {
 			child_node = match StreamRemap.route_event_node(isl.offsets, host_node) {
 				Ok(n) => n
 				Err(OutsideIsland) => return (state, buf.take_first(0), write_work_record(wbuf, state.counters))
 			}
 			step = (isl.runner.handles)(child_node, handler_id, record, blobs)
-			next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
+			next_islands = state.islands.insert({ key: slot.to_u64(), value: { ..isl, runner: step.next } })
 			emitted = step.emitted.map(isl.on_emit)
 			if emitted.is_empty() {
 				({ ..state, islands: next_islands }, seal_batch(step.bytes), write_work_record(wbuf, state.counters))
@@ -1098,8 +1098,8 @@ run_collect : TeaRuntime.ProgramSpec(model, msg), CheckedProps, TeaRuntime.State
 run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 	if req_id >= island_req_stride {
 		slot = (req_id // island_req_stride).to_u32_wrap()
-		match state.islands.get(slot) {
-			Err(KeyNotFound) => return state
+		match state.islands.get(slot.to_u64()) {
+			Err(Missing) => return state
 			Ok(isl) => {
 				child_req = match StreamRemap.route_answer_id(isl.offsets, req_id) {
 					Ok(r) => r
@@ -1107,7 +1107,7 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 				}
 				step = (isl.runner.answer)(child_req, raw_record, boxes)
 				{ model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, counters } = state
-				next_islands = islands.insert(slot, { ..isl, runner: step.next })
+				next_islands = islands.insert({ key: slot.to_u64(), value: { ..isl, runner: step.next } })
 				emitted = step.emitted.map(isl.on_emit)
 				(next_model, new_cmds) = match (st_model, spare_box) {
 					(first, _) => apply_msgs(spec, Box.unbox(first), emitted)
@@ -1304,7 +1304,7 @@ complete_turn = |spec, checked, worker_names, model, mounted, bytes, tx, mctx, a
 			return (model, mounted, enc.bytes, tx1, mctx, asks1)
 		}
 		# The window has one guard. The program or another island may still want it.
-		wanted = guard1 or mctx.islands.values().any(|isl| isl.runner.guards)
+		wanted = guard1 or mctx.islands.keys().any(|slot| mctx.islands.get(slot).map_ok(|isl| isl.runner.guards) ?? Bool.False)
 		guarded = emit_guard(enc, wanted)
 		return (model, mounted, guarded.bytes, { ..tx1, counters: guarded.counters }, mctx, asks1)
 	}
@@ -1463,21 +1463,30 @@ insert_mounted_handlers = |mctx, id, mounted_listeners, listeners| {
 	while $i < mounted_listeners.len() {
 		ml = mounted_listeners.get($i) ?? crash "internal: insert_mounted_handlers ml"
 		l = listeners.get($i) ?? crash "internal: insert_mounted_handlers l"
-		$h = $h.insert(pack_handler_key(id, ml.handler_id), l.handler)
+		$h = $h.insert({ key: pack_handler_key(id, ml.handler_id), value: l.handler })
 		$i = $i + 1
 	}
 	{ handlers: $h, islands, emitted_msgs, guard_lost }
 }
 
 # TODO(dict-remove-retains-values)
-drop_handler_key : Dict(U64, TeaRuntime.Handler(msg)), U64 -> Dict(U64, TeaRuntime.Handler(msg))
-drop_handler_key = |handlers, key| handlers.update(key, |_| Err(Missing))
+## The node that has each focus name, by a hash of the name. Names that share a
+## hash share a list.
+FocusNames : IdIndex(List({ name : Str, node_id : U32 }))
 
-drop_island_slot : Dict(U32, LiveIsland(msg)), U32 -> Dict(U32, LiveIsland(msg))
-drop_island_slot = |islands, slot| islands.update(slot, |_| Err(Missing))
+named_node : FocusNames, Str -> Try(U32, [Missing])
+named_node = |focus_map, name|
+	(focus_map.get(hash_key(name)) ?? []).find_first(|one| one.name == name).map_ok(|one| one.node_id).map_err(|_| Missing)
 
-drop_focus_key : Dict(Str, U32), Str -> Dict(Str, U32)
-drop_focus_key = |focus_map, name| focus_map.update(name, |_| Err(Missing))
+name_node : FocusNames, Str, [Is(U32), Gone] -> FocusNames
+name_node = |focus_map, name, node| {
+	key = hash_key(name)
+	others = (focus_map.get(key) ?? []).keep_if(|one| one.name != name)
+	match node {
+		Is(node_id) => focus_map.insert({ key, value: others.append({ name, node_id }) })
+		Gone => if (others.is_empty()) focus_map.remove(key) else focus_map.insert({ key, value: others })
+	}
+}
 
 remove_mounted_handlers : MsgCtx(msg), U32, List(MountedListener) -> MsgCtx(msg)
 remove_mounted_handlers = |mctx, id, listeners| {
@@ -1486,7 +1495,7 @@ remove_mounted_handlers = |mctx, id, listeners| {
 	var $i = 0.U64
 	while $i < listeners.len() {
 		l = listeners.get($i) ?? crash "internal: remove_mounted_handlers l"
-		$h = drop_handler_key($h, pack_handler_key(id, l.handler_id))
+		$h = $h.remove(pack_handler_key(id, l.handler_id))
 		$i = $i + 1
 	}
 	{ handlers: $h, islands, emitted_msgs, guard_lost }
@@ -1499,14 +1508,14 @@ replace_mounted_handlers = |mctx, id, old_listeners, new_mounted, new_listeners|
 	var $oi = 0.U64
 	while $oi < old_listeners.len() {
 		old_l = old_listeners.get($oi) ?? crash "internal: replace_mounted_handlers old"
-		$h = if (!has_listener_exact(new_listeners, old_l.event, old_l.kind, old_l.policies)) drop_handler_key($h, pack_handler_key(id, old_l.handler_id)) else $h
+		$h = if (!has_listener_exact(new_listeners, old_l.event, old_l.kind, old_l.policies)) $h.remove(pack_handler_key(id, old_l.handler_id)) else $h
 		$oi = $oi + 1
 	}
 	var $i = 0.U64
 	while $i < new_mounted.len() {
 		ml = new_mounted.get($i) ?? crash "internal: replace_mounted_handlers ml"
 		nl = new_listeners.get($i) ?? crash "internal: replace_mounted_handlers nl"
-		$h = $h.insert(pack_handler_key(id, ml.handler_id), nl.handler)
+		$h = $h.insert({ key: pack_handler_key(id, ml.handler_id), value: nl.handler })
 		$i = $i + 1
 	}
 	{ handlers: $h, islands, emitted_msgs, guard_lost }
@@ -1746,7 +1755,7 @@ mount_island = |bytes, tx, mctx, parent_id, before_id, { key, props, mount, on_e
 	{ handlers, islands, emitted_msgs, guard_lost } = mctx
 	next_mctx = {
 		handlers,
-		islands: islands.insert(slot, live),
+		islands: islands.insert({ key: slot.to_u64(), value: live }),
 		emitted_msgs: if (new_msgs.is_empty()) emitted_msgs else emitted_msgs.concat(new_msgs),
 		guard_lost,
 	}
@@ -1760,7 +1769,9 @@ mount_island = |bytes, tx, mctx, parent_id, before_id, { key, props, mount, on_e
 
 remove_mounted : List(U8), DiffTx, MsgCtx(msg), Mounted -> (List(U8), DiffTx, MsgCtx(msg))
 remove_mounted = |bytes, tx, mctx, node| {
-	(b1, tx1, mctx1) = drop_mounted_state(bytes, tx, mctx, node)
+	# The batch itself stays out of the walk, where a dev build would copy it.
+	(ends, tx1, mctx1) = drop_mounted_state([], tx, mctx, node)
+	b1 = if (ends.is_empty()) bytes else bytes.concat(ends)
 	(b2, tx2) = tx_emit_remove(b1, tx1, mounted_id(node))
 	(b2, tx2, mctx1)
 }
@@ -1773,12 +1784,12 @@ drop_mounted_state = |bytes, tx, mctx, node| match node {
 	MLazy({ inner, .. }) => drop_mounted_state(bytes, tx, mctx, inner)
 	MIsland({ slot, .. }) => {
 		{ handlers, islands, emitted_msgs, guard_lost } = mctx
-		match islands.get(slot) {
-			Err(KeyNotFound) => (bytes, tx, { handlers, islands, emitted_msgs, guard_lost })
+		match islands.get(slot.to_u64()) {
+			Err(Missing) => (bytes, tx, { handlers, islands, emitted_msgs, guard_lost })
 			Ok(isl) => (
 				bytes.concat((isl.runner.close)()),
 				tx,
-				{ handlers, islands: drop_island_slot(islands, slot), emitted_msgs, guard_lost: guard_lost or isl.runner.guards },
+				{ handlers, islands: islands.remove(slot.to_u64()), emitted_msgs, guard_lost: guard_lost or isl.runner.guards },
 			)
 		}
 	}
@@ -1800,7 +1811,7 @@ drop_mounted_state = |bytes, tx, mctx, node| match node {
 	}
 }
 
-set_focus_name : Dict(Str, U32), U32, TeaRuntime.FocusName, TeaRuntime.FocusName -> Dict(Str, U32)
+set_focus_name : FocusNames, U32, TeaRuntime.FocusName, TeaRuntime.FocusName -> FocusNames
 set_focus_name = |focus_map, node_id, old_name, new_name| {
 	if old_name == new_name {
 		return focus_map
@@ -1808,15 +1819,15 @@ set_focus_name = |focus_map, node_id, old_name, new_name| {
 	removed = match old_name {
 		Unnamed => focus_map
 		Named(name) =>
-			if focus_map.get(name) == Ok(node_id) {
-				drop_focus_key(focus_map, name)
+			if named_node(focus_map, name) == Ok(node_id) {
+				name_node(focus_map, name, Gone)
 			} else {
 				focus_map
 			}
 	}
 	match new_name {
 		Unnamed | Named("") => removed
-		Named(name) => removed.insert(name, node_id)
+		Named(name) => name_node(removed, name, Is(node_id))
 	}
 }
 
@@ -1840,14 +1851,14 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 		}
 	(MIsland(old), TeaRuntime.VNode.Island(new)) if old.key == new.key => {
 		{ handlers, islands, emitted_msgs, guard_lost } = mctx
-		match islands.get(old.slot) {
-			Err(KeyNotFound) => {
+		match islands.get(old.slot.to_u64()) {
+			Err(Missing) => {
 				(b1, tx1, mctx1) = remove_mounted(bytes, tx, { handlers, islands, emitted_msgs, guard_lost }, old_node)
 				mount_node(b1, tx1, mctx1, parent_id, next_sibling_id, new_node)
 			}
 			Ok(isl) => {
 				if old.props == new.props {
-					(old_node, bytes, tx, { handlers, islands: islands.insert(old.slot, { ..isl, on_emit: new.on_emit }), emitted_msgs, guard_lost })
+					(old_node, bytes, tx, { handlers, islands: islands.insert({ key: old.slot.to_u64(), value: { ..isl, on_emit: new.on_emit } }), emitted_msgs, guard_lost })
 				} else {
 					step = (isl.runner.push_props)(new.props)
 					new_msgs = step.emitted.map(new.on_emit)
@@ -1857,7 +1868,7 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 						tx_merge_island_bytes(tx, step.bytes, !new_msgs.is_empty()),
 						{
 							handlers,
-							islands: islands.insert(old.slot, { ..isl, runner: step.next, on_emit: new.on_emit }),
+							islands: islands.insert({ key: old.slot.to_u64(), value: { ..isl, runner: step.next, on_emit: new.on_emit } }),
 							emitted_msgs: if (new_msgs.is_empty()) emitted_msgs else emitted_msgs.concat(new_msgs),
 							guard_lost,
 						},
@@ -2560,7 +2571,7 @@ has_any_key_vnode = |items| {
 
 # --- Commands, Subscriptions & Ref resolution ---
 
-run_cmds : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Encoder, Dict(Str, U32), U64, Requests(msg), List(TeaRuntime.Cmd(msg)) -> (model, Encoder, U64, Requests(msg), Bool)
+run_cmds : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Encoder, FocusNames, U64, Requests(msg), List(TeaRuntime.Cmd(msg)) -> (model, Encoder, U64, Requests(msg), Bool)
 run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, start_req, start_pending, cmds| {
 	var $model = start_model
 	var $enc = start_enc
@@ -2709,7 +2720,7 @@ drop_request = |{ open, keyed }, req_id, latest_key| {
 hash_key : Str -> U64
 hash_key = |key| key.to_utf8().fold(0xcbf29ce484222325, |hash, byte| hash.bitwise_xor(byte.to_u64()).times_wrap(0x100000001b3))
 
-emit_effect_command : Encoder, List(Str), List(Str), Dict(Str, U32), Effect.Command -> Encoder
+emit_effect_command : Encoder, List(Str), List(Str), FocusNames, Effect.Command -> Encoder
 emit_effect_command = |enc, media, worker_names, focus_map, cmd| match cmd {
 	ServiceCommand(sc) => {
 		data = Effect.service_command_data(sc)
@@ -2722,20 +2733,20 @@ emit_effect_command = |enc, media, worker_names, focus_map, cmd| match cmd {
 	SelectText(name) => emit_named_ref(enc, focus_map, 3, name)
 	ApplyValue(name) => emit_named_ref(enc, focus_map, 4, name)
 	FocusInPlace(name) => emit_named_ref(enc, focus_map, 5, name)
-	ScrollIntoView(name, props) => match focus_map.get(name) {
+	ScrollIntoView(name, props) => match named_node(focus_map, name) {
 		Ok(node_id) => emit_scroll_into_view(enc, node_id, props)
-		Err(KeyNotFound) => enc
+		Err(Missing) => enc
 	}
-	ScrollTo(name, props) => match focus_map.get(name) {
+	ScrollTo(name, props) => match named_node(focus_map, name) {
 		Ok(node_id) => emit_scroll_to(enc, node_id, props)
-		Err(KeyNotFound) => enc
+		Err(Missing) => enc
 	}
 }
 
-emit_named_ref : Encoder, Dict(Str, U32), U8, Str -> Encoder
-emit_named_ref = |enc, focus_map, op, name| match focus_map.get(name) {
+emit_named_ref : Encoder, FocusNames, U8, Str -> Encoder
+emit_named_ref = |enc, focus_map, op, name| match named_node(focus_map, name) {
 	Ok(node_id) => emit_ref(enc, op, node_id)
-	Err(KeyNotFound) => enc
+	Err(Missing) => enc
 }
 
 flatten_subs : TeaRuntime.Sub(msg) -> (List(SubReq(msg)), Bool)
@@ -3961,7 +3972,7 @@ expect {
 		and Str.from_utf8_lossy(b1).contains("world")
 		and Box.unbox(s2.model).heard == "from:world"
 		and Str.from_utf8_lossy(b2).contains("from:world")
-		and s3.islands.is_empty()
+		and s3.islands.len() == 0
 }
 
 ## A host's answer opens with 32, says whether it is the last, and has no byte
@@ -4104,7 +4115,7 @@ expect {
 	Str.from_utf8_lossy(b0).contains("first")
 		and Str.from_utf8_lossy(b1).contains("last")
 		and b1.take_last(5) == removal
-		and s1.islands.is_empty()
+		and s1.islands.len() == 0
 }
 
 ## A deferred task of an island comes back to it, and one of an island that is
@@ -4215,7 +4226,7 @@ expect {
 	d = Program.driver(prog)
 	(s0, b0, w0) = (d.init)([])
 	(s1, _, _) = (d.event)(s0, b0, w0, island_node_stride + 1, 0, [0, 0])
-	Box.unbox(s1.model) == ["close", "bye"] and s1.islands.is_empty()
+	Box.unbox(s1.model) == ["close", "bye"] and s1.islands.len() == 0
 }
 
 ## An island that is removed lets go of the window, unless the program or
