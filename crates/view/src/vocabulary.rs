@@ -155,6 +155,7 @@ pub const ELEMENTS: &[Element] = &[
             ("title", Word::Text),
             ("open-width", Word::Count),
             ("open-height", Word::Count),
+            ("appearance", Word::One(&["light", "dark"])),
         ],
         role: Some(Role::Window),
         role_name: "window",

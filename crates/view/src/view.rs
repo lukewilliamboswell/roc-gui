@@ -111,6 +111,7 @@ impl AppView {
             fonts: Fonts::new(cx),
             still,
             dark: Cell::new(held.dark),
+            chosen: Cell::default(),
             made: Made::default(),
             places: RefCell::new(held.places),
             handles: RefCell::default(),
@@ -245,7 +246,8 @@ impl AppView {
         at.find(tree, &|key| self.closed(tree, key, window))
     }
 
-    /// Be dark or light, or as the system says.
+    /// Take this for what the system says, or `None` for what it does say. An
+    /// application that chose its appearance keeps it.
     pub fn set_dark(&mut self, dark: Option<bool>, window: &mut Window) {
         self.shared.dark.set(dark);
         window.refresh();
@@ -416,6 +418,10 @@ impl AppView {
             if vocabulary::tag(tree.node(key)) == "gui-window" {
                 let title = tree.node(key).attr("title").unwrap_or_default();
                 window.set_window_title(title);
+                let chosen = tree.node(key).attr("appearance").map(|word| word == "dark");
+                if shared.chosen.replace(chosen) != chosen {
+                    window.refresh();
+                }
             }
         }
         let moved = changes.moved.iter().filter_map(|&key| tree.parent(key));

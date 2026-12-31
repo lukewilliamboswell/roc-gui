@@ -264,7 +264,7 @@ equals its default is left out.
 |===
 | Builder | Attributes | Events
 
-| `window` | `title`, `open-width`, `open-height` |
+| `window` | `title`, `open-width`, `open-height`, `appearance` |
 | `column`, `row`, `stack` | `label`, `tooltip` | `pointer`, `inside`, `size`
 | `scroll` | `label`, `axis` |
 | `split`
@@ -390,6 +390,11 @@ size keeps it.
 
 In `Signals`, `style` is fixed and `restyle` follows a signal. Only the
 properties whose words change are sent.
+
+The window is light or dark as the system is. An application that lets a person
+choose sets the window's `appearance`. It decides which color of a pair is
+drawn and how the controls look. The media query
+`(prefers-color-scheme: dark)` still says what the system prefers.
 
 === Drawing
 
