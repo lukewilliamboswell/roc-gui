@@ -5,10 +5,11 @@
 //! key happen in the order in which they were made.
 
 use crate::access::Access;
-use crate::desktop::{NOT_GRANTED, Nowhere, whereabouts};
-use crate::given::{self, FAILED, file_answer, mime, page_file, page_part};
+use crate::desktop::{Nowhere, whereabouts};
+use crate::given::{self};
 use crate::lock;
 use crate::order::Order;
+use crate::page_files::{FAILED, NOT_GRANTED, file_answer, mime, page_file, page_part};
 use crate::place::{Folder, NotWritten, Place, Refusal, file_name};
 use roc_gui_wire::batch::Call as PageCall;
 use roc_gui_wire::reader::Reader;

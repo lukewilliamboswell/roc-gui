@@ -12,6 +12,11 @@ use crate::heap::Heap;
 use crate::job::{Ended, Failure, Spent, Work};
 use crate::lock;
 use crate::pool::{Pool, Terms};
+pub use crate::question::KINDS;
+use crate::question::{
+    FAULT, KEEP, KEPT, NOT_KEPT, Preparation, Question, REFUSED, RESULT, Record, STREAM, TASK,
+    TIMEOUT, UNSENT, class, records,
+};
 use crate::service::{Answer, Outbox, Service};
 use crate::updates::{Report, Updates};
 use roc_gui_handles::slot::{Destroy, Owner, Sharing};
@@ -26,21 +31,6 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
-
-const TASK: u16 = 8;
-const STREAM: u16 = 184;
-const KEEP: u16 = 185;
-
-/// The requests that [`Workers`] answers.
-pub const KINDS: [u16; 3] = [TASK, STREAM, KEEP];
-
-const RESULT: u16 = 10;
-const FAULT: u16 = 11;
-const TIMEOUT: u16 = 7;
-const REFUSED: u16 = 12;
-const KEPT: u16 = 193;
-const NOT_KEPT: u16 = 194;
-const UNSENT: u16 = 195;
 
 /// Prepared states that wait for a question. A new one takes the place of the
 /// one that waited longest.
@@ -383,120 +373,6 @@ fn prepared_files(tokens: &[u64], records: &[Record]) -> Result<Vec<Part>, Failu
         part.ok().flatten().ok_or(Failure::HandleUnavailable)
     };
     tokens.iter().zip(records).map(part).collect()
-}
-
-/// What a request says about one of its handles.
-#[derive(Clone, Copy, Debug)]
-enum Record {
-    Part { start: u64, len: u64 },
-    Whole,
-}
-
-/// `count:u32 record*count`, for the last `count` of `tokens`.
-fn records(reader: &mut Reader<'_>, tokens: &[u64]) -> Result<Vec<Record>, String> {
-    let count = reader.u32()? as usize;
-    let first = tokens
-        .len()
-        .checked_sub(count)
-        .ok_or("a request has more records than handles")?;
-    let record = |&token: &u64| {
-        Ok(if Token(token).kind() == files::KIND {
-            Record::Part {
-                start: reader.u64()?,
-                len: reader.u64()?,
-            }
-        } else {
-            Record::Whole
-        })
-    };
-    tokens[first..].iter().map(record).collect()
-}
-
-/// A request for a job, as it is on the wire.
-struct Question<'a> {
-    task: &'a str,
-    input: &'a [u8],
-    records: Vec<Record>,
-    timeout_ms: u32,
-    memory_mib: u32,
-    finish_on_quit: bool,
-    finish_on_cancel: bool,
-    preparation: Preparation<'a>,
-}
-
-enum Preparation<'a> {
-    None,
-    /// The state is made of the first `input` bytes and `handles` handles.
-    With {
-        name: &'a str,
-        input: usize,
-        handles: usize,
-    },
-    /// The state is made of the kept input that the first handle names.
-    Kept {
-        name: &'a str,
-    },
-    /// The request could not be sent, for this reason.
-    Unsent(u8),
-}
-
-impl<'a> Question<'a> {
-    fn decode(mut reader: Reader<'a>, tokens: &[u64]) -> Result<Self, String> {
-        let finishes = |byte| match byte {
-            1 => Ok(false),
-            2 => Ok(true),
-            byte => Err(format!("unknown rule {byte} for the end of a job")),
-        };
-        let task = reader.string()?;
-        let length = reader.u32()? as usize;
-        let question = Self {
-            task,
-            input: reader.raw(length)?,
-            records: records(&mut reader, tokens)?,
-            timeout_ms: reader.u32()?,
-            memory_mib: reader.u32()?,
-            finish_on_quit: finishes(reader.u8()?)?,
-            finish_on_cancel: finishes(reader.u8()?)?,
-            preparation: match reader.u8()? {
-                0 => Preparation::None,
-                1 => Preparation::With {
-                    name: reader.string()?,
-                    input: reader.u32()? as usize,
-                    handles: reader.u32()? as usize,
-                },
-                2 => Preparation::Kept {
-                    name: reader.string()?,
-                },
-                3 => Preparation::Unsent(reader.u8()?),
-                form => return Err(format!("unknown form {form} of a preparation")),
-            },
-        };
-        let is_kept = matches!(question.preparation, Preparation::Kept { .. });
-        if question.records.len() + usize::from(is_kept) != tokens.len() {
-            return Err("a request has more handles than records".into());
-        }
-        if !reader.done() {
-            return Err("a worker request has bytes after its end".into());
-        }
-        Ok(question)
-    }
-}
-
-/// How the page's code numbers the reasons for having no result.
-fn class(failure: Failure) -> u8 {
-    match failure {
-        Failure::Contract => 1,
-        Failure::ResourceLimit => 2,
-        Failure::OutOfMemory => 3,
-        Failure::Crash => 4,
-        Failure::ExpectFailed => 5,
-        Failure::Unavailable => 6,
-        Failure::Executor => 7,
-        Failure::Internal => 8,
-        Failure::HandleUnavailable => 24,
-        Failure::ExclusiveInPreparation => 25,
-        Failure::TooManyHandles => 26,
-    }
 }
 
 /// An input that the page keeps for many questions.

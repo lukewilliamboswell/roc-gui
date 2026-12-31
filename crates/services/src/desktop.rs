@@ -2,8 +2,8 @@
 
 use crate::access::Access;
 use crate::desk::{Desk, Task};
-use crate::given::page_part;
 use crate::lock;
+use crate::page_files::{NOT_GRANTED, page_part};
 use roc_gui_wire::batch::Call;
 use roc_gui_wire::reader::Reader;
 use roc_gui_workers::blocking;
@@ -19,7 +19,6 @@ const COPIED: u16 = 265;
 const NOT_COPIED: u16 = 266;
 const OPENED: u16 = 260;
 const NOT_OPENED: u16 = 261;
-pub(crate) const NOT_GRANTED: u16 = 253;
 
 const MOST_TEXT: usize = 1 << 20;
 const MOST_PICTURE: u64 = 32 << 20;

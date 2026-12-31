@@ -8,6 +8,7 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     /// `App` of `web/app.mjs`. A method throws a sentence when the
     /// application stops on a defect.
+    #[derive(Clone)]
     pub type App;
 
     #[wasm_bindgen(method, catch)]
@@ -16,6 +17,11 @@ extern "C" {
     pub fn declarations(this: &App) -> Result<Vec<u8>, JsValue>;
     #[wasm_bindgen(method, catch)]
     pub fn grants(this: &App) -> Result<String, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = grantTable)]
+    pub fn grant_table(this: &App) -> Result<Vec<u8>, JsValue>;
+    /// The tokens of eight bytes each of handles that the program let go of.
+    #[wasm_bindgen(method, catch)]
+    pub fn freed(this: &App) -> Result<Vec<u8>, JsValue>;
     #[wasm_bindgen(method, catch)]
     fn mount(this: &App, boot: &[u8]) -> Result<Vec<u8>, JsValue>;
     #[wasm_bindgen(method, catch)]

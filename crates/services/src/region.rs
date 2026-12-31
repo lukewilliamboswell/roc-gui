@@ -37,7 +37,7 @@ pub fn zone(now_ms: i64, days: u16) -> Result<Zone, String> {
     offsets(&zone, now_ms, days)
 }
 
-fn offsets(zone: &TimeZone, now_ms: i64, days: u16) -> Result<Zone, String> {
+pub(crate) fn offsets(zone: &TimeZone, now_ms: i64, days: u16) -> Result<Zone, String> {
     let instant = |ms| Timestamp::from_millisecond(ms).map_err(|error| error.to_string());
     let span = SignedDuration::from_hours(24 * i64::from(days)).as_millis() as i64;
     let (from_ms, until_ms) = (now_ms - span, now_ms + span);

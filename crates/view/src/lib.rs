@@ -3,6 +3,7 @@
 //! There is one view. A window, a headless run and a captured image all
 //! render the same `Session` through `AppView`.
 
+pub mod assist;
 mod canvas;
 mod controls;
 mod editor;
@@ -19,4 +20,4 @@ mod view;
 pub mod vocabulary;
 
 pub use part::Held;
-pub use view::{AppView, Host, WindowRequest};
+pub use view::{AppView, Host, Typing, WindowRequest};

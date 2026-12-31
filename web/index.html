@@ -11,6 +11,34 @@
         height: 100%;
         overflow: hidden;
       }
+      /* What assistive technology reads. The canvas shows it to the others. */
+      #roc-gui-mirror {
+        position: fixed;
+        inset: 0;
+        overflow: clip;
+        contain: strict;
+        opacity: 0;
+        pointer-events: none;
+      }
+      #roc-gui-mirror * {
+        position: fixed;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        overflow: clip;
+        white-space: pre;
+      }
+      /* GPUI's text area. The mirror lays it over the caret. */
+      #roc-gui-typing {
+        padding: 0;
+        border: 0;
+        outline: 0;
+        overflow: hidden;
+        resize: none;
+        white-space: pre;
+        pointer-events: none;
+      }
       [role="alert"] {
         position: fixed;
         inset: 0 0 auto 0;

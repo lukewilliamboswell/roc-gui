@@ -81,16 +81,20 @@ if (release) {
   }
 }
 
-for (const file of ["index.html", "page.mjs", "app.mjs"]) copyFileSync(join(web, file), join(site, file));
+for (const file of ["index.html", "page.mjs", "app.mjs", "edges.mjs", "jobs.mjs", "job.mjs"]) copyFileSync(join(web, file), join(site, file));
 // The fonts are GPUI's own, from the pinned source that Cargo fetched.
 const gpui = metadata.packages.find((candidate) => candidate.name === "gpui");
 const fonts = join(dirname(gpui.manifest_path), "..", "..", "assets", "fonts");
 for (const [folder, file, name = file] of [
   ["ibm-plex-sans", "IBMPlexSans-Regular.ttf"],
+  ["ibm-plex-sans", "IBMPlexSans-Italic.ttf"],
   ["ibm-plex-sans", "IBMPlexSans-SemiBold.ttf"],
+  ["ibm-plex-sans", "IBMPlexSans-SemiBoldItalic.ttf"],
   ["ibm-plex-sans", "license.txt", "IBMPlexSans-license.txt"],
   ["lilex", "Lilex-Regular.ttf"],
+  ["lilex", "Lilex-Italic.ttf"],
   ["lilex", "Lilex-Bold.ttf"],
+  ["lilex", "Lilex-BoldItalic.ttf"],
   ["lilex", "OFL.txt", "Lilex-license.txt"],
 ]) {
   copyFileSync(join(fonts, folder, file), join(site, "fonts", name));

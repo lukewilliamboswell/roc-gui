@@ -13,4 +13,6 @@ test = false
 doctest = false
 
 [dependencies]
+roc-gui-handles.workspace = true
 roc-gui-wire.workspace = true
+sha2 = "0.10"

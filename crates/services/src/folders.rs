@@ -4,8 +4,8 @@
 //! The numbers and bytes of the answers are read by `platform/FolderInternal.roc`.
 
 use crate::access::Access;
-use crate::given::{mime, put_file};
 use crate::lock;
+use crate::page_files::{mime, put_file};
 use crate::place::{Folder, Refusal, is_out_of_handles};
 use cap_std::fs::{DirEntry, ReadDir};
 use roc_gui_wire::reader::put_str;

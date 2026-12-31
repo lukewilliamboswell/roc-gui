@@ -4330,9 +4330,13 @@ dependencies = [
  "gpui_platform_web",
  "js-sys",
  "log",
+ "roc-gui-services",
  "roc-gui-view",
  "roc-gui-wire",
+ "roc-gui-workers",
+ "sha2",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -4340,7 +4344,9 @@ dependencies = [
 name = "roc-gui-web-app"
 version = "0.0.1"
 dependencies = [
+ "roc-gui-handles",
  "roc-gui-wire",
+ "sha2",
 ]
 
 [[package]]

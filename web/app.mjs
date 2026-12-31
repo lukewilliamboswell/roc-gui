@@ -3,16 +3,24 @@
 
 const decoder = new TextDecoder();
 
+/** What only a worker job calls. The module itself refuses that on the page. */
+const outside = (name) => () => {
+  throw new Error(`${name} was called outside a worker job`);
+};
+
 export class App {
   /** Load the module at `url`. */
   static async load(url) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`can't fetch ${url}: ${response.status}`);
-    const { instance } = await WebAssembly.instantiateStreaming(response, {});
-    return new App(instance.exports);
+    const module = await WebAssembly.compileStreaming(response);
+    const job = WebAssembly.Module.imports(module).map(({ name }) => [name, outside(name)]);
+    const { exports } = await WebAssembly.instantiate(module, { job: Object.fromEntries(job) });
+    return new App(module, exports);
   }
 
-  constructor(exports) {
+  constructor(module, exports) {
+    this.module = module;
     this.exports = exports;
   }
 
@@ -63,6 +71,17 @@ export class App {
   /** Why the grants can't be sealed, or an empty string. */
   grants() {
     return decoder.decode(this.turn("app_grants", new Uint8Array()));
+  }
+
+  /** The sealed grants, for the services to keep to. */
+  grantTable() {
+    return this.turn("app_grant_table", new Uint8Array());
+  }
+
+  /** The handles that the program has let go of, eight bytes each. */
+  freed() {
+    this.call("app_freed");
+    return this.take().slice();
   }
 
   mount(boot) {

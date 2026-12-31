@@ -8,6 +8,7 @@
 //! A write goes to a file beside the old one, which it then replaces. So a
 //! crash, or whoever reads meanwhile, finds the old file or the new one, whole.
 
+use crate::storage::LONGEST_KEY;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
@@ -279,10 +280,6 @@ fn random() -> io::Result<u64> {
     getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
     Ok(u64::from_le_bytes(bytes))
 }
-
-/// The longest key. Each of its bytes takes at most three in a file's name,
-/// which has at most 255.
-pub const LONGEST_KEY: usize = 85;
 
 /// The file name for a key, or `None` for one that is too long. Bytes other
 /// than `a-z 0-9 . _ -` are written in hexadecimal, because a disk can ignore

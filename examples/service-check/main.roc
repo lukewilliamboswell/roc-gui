@@ -10,6 +10,7 @@ import pf.Grants
 import pf.Http
 import pf.Sqlite
 import pf.Storage
+import pf.System
 import pf.Tcp
 import pf.Tea
 import pf.TeaUi as Ui
@@ -52,7 +53,7 @@ Desk : [Copy, OpenSite, WriteMail, OpenBadly, OpenFile, ShowFile, Unsaved, Quit,
 
 Disk : [Choose, ChooseFolder, Save, Read, Digest, Watch, Store, Stored, Remove, Remember, Remembered, ForgetFile, Asset]
 
-Job : [Service, System, List, Escape, Database, OpenDatabase, StoreInJob]
+Job : [Count, Service, System, List, Escape, Database, OpenDatabase, StoreInJob]
 
 ## The port of the discard service, which few machines run.
 service_port : U16
@@ -93,6 +94,7 @@ main = Tea.program_boot(
 	database.registration(),
 	open_database.registration(),
 	store.registration(),
+	count.registration(),
 ])
 
 # -------------------------------------------------------------------- jobs
@@ -240,6 +242,19 @@ round_trip! = || {
 	}
 	Ok("${text.split_on("\n").len().to_str()} lines, then ${after}")
 }
+
+## One update each tenth of a second. Between two of them the job waits.
+count : Worker.StreamTask(U64, U64, [WrongContext])
+count = Worker.stream({
+	name: "roc-gui/service-check/count",
+	run!: |until| Ok(
+		Stream.custom(
+			0.U64,
+			Ok(until),
+			|n| if (n >= until) Err(NoMore) else Ok((System.sleep!(100).map_ok(|_| n + 1), n + 1)),
+		),
+	),
+})
 
 in_order : Str, Str -> [Before, Same, After]
 in_order = |a, b| bytes_in_order(a.to_utf8(), b.to_utf8())
@@ -450,6 +465,15 @@ work = |model, act| {
 		NoFolder => Tea.send(Clock.timer(0), |_| Said("Choose a folder first"))
 	}
 	match act {
+		Count => Tea.latest(
+			"job",
+			count.ask(5),
+			|frame| match frame {
+				Ok(Updates(counted)) => Said("Counted to ${(counted.last() ?? 0).to_str()}")
+				Ok(Ended) => Said("Counted to the end")
+				Err(problem) => Said("The count broke: ${Str.inspect(problem)}")
+			},
+		)
 		Service => job(check.ask({}))
 		System => job(ask.ask({}))
 		List => with_folder(|folder| job(list.ask(folder)))
@@ -474,7 +498,7 @@ view = |model|
 			group("Leaving", [("Unsaved", Desk(Unsaved)), ("Quit", Desk(Quit)), ("Quit now", Desk(QuitNow))]),
 			group("Files", [("Choose files", Disk(Choose)), ("Choose a folder", Disk(ChooseFolder)), ("Save a copy", Disk(Save)), ("Read", Disk(Read)), ("Digest", Disk(Digest)), ("Watch", Disk(Watch))]),
 			group("Kept files", [("Store", Disk(Store)), ("Stored", Disk(Stored)), ("Remove", Disk(Remove)), ("Remember", Disk(Remember)), ("Remembered", Disk(Remembered)), ("Forget the file", Disk(ForgetFile)), ("Asset", Disk(Asset))]),
-			group("Jobs", [("Check the service", Job(Service)), ("Ask the system", Job(System)), ("List", Job(List)), ("Escape", Job(Escape)), ("Database", Job(Database)), ("Open as database", Job(OpenDatabase)), ("Store in a job", Job(StoreInJob))]),
+			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("List", Job(List)), ("Escape", Job(Escape)), ("Database", Job(Database)), ("Open as database", Job(OpenDatabase)), ("Store in a job", Job(StoreInJob))]),
 		],
 	)
 
