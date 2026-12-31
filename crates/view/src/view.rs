@@ -116,7 +116,12 @@ impl AppView {
     /// Take in the changes of the turns so far, then perform their effects.
     /// Every caller that ran a turn ends here.
     pub fn settle(&mut self, result: Result<()>, window: &mut Window, cx: &mut Context<Self>) {
-        let result = result.and_then(|()| self.take_in());
+        let result = result.and_then(|()| {
+            // A batch that the view refuses is applied already. Stop the
+            // session, so that nothing reads its tree as a healthy one.
+            self.take_in()
+                .inspect_err(|reason| self.session.borrow_mut().stop(reason))
+        });
         if let Err(reason) = result {
             self.host.clone().fault(&reason, cx);
             return;

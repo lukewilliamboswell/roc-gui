@@ -116,18 +116,31 @@ pub enum Effect {
     },
     /// Whether closing the window asks the application first.
     Guard(bool),
-    /// The target is `None` when the command names a node that is gone.
+    /// Something for one element: the one that the command named when it was
+    /// read, even when a later command used its id again. It may be gone by
+    /// the time that the effect is performed.
     Reference {
         op: RefOp,
         target: Option<Key>,
     },
     Notice(String),
-    StartupAck,
     /// Run one deferred task of this generation, or cancel it.
     Opportunity {
         run: bool,
         generation: u64,
     },
+}
+
+/// Where a batch stands in the start of a program whose first page comes
+/// from a catalogue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stage {
+    #[default]
+    Ordinary,
+    /// The first page, which waits for the host's acknowledgement.
+    Cold,
+    /// The answer to the acknowledgement. The program takes events from now.
+    Complete,
 }
 
 /// What a batch did.
@@ -138,6 +151,7 @@ pub struct Applied {
     /// Commands by opcode.
     pub by_opcode: [u64; OPCODES],
     pub effects: Vec<Effect>,
+    pub stage: Stage,
 }
 
 impl Default for Applied {
@@ -147,7 +161,16 @@ impl Default for Applied {
             commands: 0,
             by_opcode: [0; OPCODES],
             effects: Vec::new(),
+            stage: Stage::Ordinary,
         }
+    }
+}
+
+/// Request ids and tickets are counted from 1 and stay exact in JavaScript.
+fn request_id(reader: &mut Reader<'_>, what: &str) -> Result<u64> {
+    match reader.u64()? {
+        id @ 1..=0x1f_ffff_ffff_ffff => Ok(id),
+        other => Err(format!("{what} {other} is out of range")),
     }
 }
 
@@ -161,7 +184,13 @@ fn handles(reader: &mut Reader<'_>) -> Result<Vec<u64>> {
 
 fn call(reader: &mut Reader<'_>, with_progress: bool) -> Result<Call> {
     let kind = reader.u16()?;
+    if kind == 0 {
+        return Err("a service has no kind 0".into());
+    }
     let progress_ms = if with_progress { reader.u32()? } else { 0 };
+    if (1..16).contains(&progress_ms) {
+        return Err(format!("progress every {progress_ms} ms is too often"));
+    }
     let handles = handles(reader)?;
     let len = reader.u32()? as usize;
     Ok(Call {
@@ -205,8 +234,10 @@ fn edge(reader: &mut Reader<'_>) -> Result<Edge> {
     }
 }
 
-/// Apply every command of `bytes`. An error stops at the failing command:
-/// the caller must treat the application as faulted.
+/// Apply every command of `bytes`. An error stops at the failing command,
+/// which itself changes nothing. The commands before it stay applied, so the
+/// tree is then in no state that the program meant: the caller must stop
+/// using it, as `Session` does.
 pub fn apply(tree: &mut Tree, bytes: &[u8]) -> Result<Applied> {
     let mut out = Applied {
         bytes: bytes.len(),
@@ -219,91 +250,144 @@ pub fn apply(tree: &mut Tree, bytes: &[u8]) -> Result<Applied> {
     let marked = flag(&mut reader, "the batch flag")?;
     let mut transition = false;
     while !reader.done() {
-        if transition {
-            return Err("a command follows the transition mark".into());
-        }
         let opcode = reader.u8()?;
-        let slot = out
-            .by_opcode
-            .get_mut(opcode as usize)
-            .ok_or_else(|| format!("unknown opcode {opcode}"))?;
-        *slot += 1;
-        out.commands += 1;
-        if tree
-            .command(opcode, &mut reader)
-            .map_err(|error| format!("opcode {opcode}: {error}"))?
-        {
-            continue;
-        }
-        let effect = match opcode {
-            14 => Effect::Cancel { id: reader.u64()? },
-            18 => {
-                let op = reader.u8()?;
-                let target = tree.target(reader.u32()?);
-                let op = match op {
-                    1 => RefOp::Focus,
-                    2 => RefOp::Blur,
-                    3 => RefOp::FocusSelect,
-                    4 => RefOp::ApplyValue,
-                    5 => RefOp::FocusWithoutScroll,
-                    6 => RefOp::IntoView {
-                        block: align(&mut reader)?,
-                        inline: align(&mut reader)?,
-                        smooth: smooth(&mut reader)?,
-                    },
-                    7 => RefOp::ScrollTo {
-                        top: edge(&mut reader)?,
-                        left: edge(&mut reader)?,
-                        smooth: smooth(&mut reader)?,
-                    },
-                    other => return Err(format!("unknown reference command {other}")),
-                };
-                Effect::Reference { op, target }
-            }
-            24 => {
-                for _ in 0..reader.u32()? {
-                    reader.string()?;
-                }
-                transition = true;
-                continue;
-            }
-            25 => Effect::Guard(flag(&mut reader, "the guard")?),
-            28 => {
-                flag(&mut reader, "the startup mode")?;
-                reader.u32()?;
-                continue;
-            }
-            29 => Effect::StartupAck,
-            30 => continue,
-            31 => Effect::Opportunity {
-                run: flag(&mut reader, "the opportunity action")?,
-                generation: reader.u64()?,
-            },
-            32 => Effect::Request {
-                id: reader.u64()?,
-                call: call(&mut reader, true)?,
-            },
-            33 => Effect::Command(call(&mut reader, false)?),
-            34 => Effect::Wait {
-                ticket: reader.u64()?,
-                call: call(&mut reader, true)?,
-            },
-            35 => Effect::Send {
-                ticket: reader.u64()?,
-                id: reader.u64()?,
-            },
-            36 => Effect::Drop {
-                ticket: reader.u64()?,
-            },
-            37 => Effect::Notice(reader.str()?),
-            other => return Err(format!("unknown opcode {other}")),
+        let named = NAMES.get(opcode as usize).filter(|name| !name.is_empty());
+        let Some(name) = named else {
+            return Err(format!("unknown opcode {opcode}"));
         };
-        out.effects.push(effect);
+        let effect = command(tree, opcode, &mut reader, &mut out, marked)
+            .map_err(|error| format!("{name}: {error}"))?;
+        out.by_opcode[opcode as usize] += 1;
+        out.commands += 1;
+        out.effects.extend(effect);
+        transition |= opcode == 24;
     }
-    if marked != transition {
-        return Err("the batch flag and the transition mark disagree".into());
+    if marked && !transition {
+        return Err("a marked batch ends without a transition".into());
+    }
+    if out.stage == Stage::Cold && out.by_opcode[29] == 0 {
+        return Err("the first page ends without STARTUP_ACK".into());
     }
     Ok(out)
+}
+
+/// Apply one command, or answer the effect that it asks for.
+fn command(
+    tree: &mut Tree,
+    opcode: u8,
+    reader: &mut Reader<'_>,
+    out: &mut Applied,
+    marked: bool,
+) -> Result<Option<Effect>> {
+    if tree.command(opcode, reader)? {
+        return Ok(None);
+    }
+    let last = |reader: &Reader<'_>| {
+        if reader.done() {
+            Ok(())
+        } else {
+            Err("a command follows it".to_owned())
+        }
+    };
+    let effect = match opcode {
+        14 => Effect::Cancel {
+            id: request_id(reader, "request")?,
+        },
+        18 => {
+            let op = reader.u8()?;
+            let id = reader.u32()?;
+            let target = tree.target(id);
+            if target.is_none() {
+                return Err(format!("unknown node {id}"));
+            }
+            let op = match op {
+                1 => RefOp::Focus,
+                2 => RefOp::Blur,
+                3 => RefOp::FocusSelect,
+                4 => RefOp::ApplyValue,
+                5 => RefOp::FocusWithoutScroll,
+                6 => RefOp::IntoView {
+                    block: align(reader)?,
+                    inline: align(reader)?,
+                    smooth: smooth(reader)?,
+                },
+                7 => RefOp::ScrollTo {
+                    top: edge(reader)?,
+                    left: edge(reader)?,
+                    smooth: smooth(reader)?,
+                },
+                other => return Err(format!("unknown reference command {other}")),
+            };
+            Effect::Reference { op, target }
+        }
+        24 => {
+            if !marked {
+                return Err("the batch is not marked as one".into());
+            }
+            for _ in 0..reader.u32()? {
+                reader.string()?;
+            }
+            last(reader)?;
+            return Ok(None);
+        }
+        25 => Effect::Guard(flag(reader, "the guard")?),
+        28 => {
+            if out.commands != 0 || marked {
+                return Err("it does not begin an unmarked batch".into());
+            }
+            if flag(reader, "the startup mode")? {
+                return Err("the program adopts a page that this host did not give it".into());
+            }
+            reader.u32()?; // Which page of the catalogue.
+            out.stage = Stage::Cold;
+            return Ok(None);
+        }
+        29 => {
+            if out.stage != Stage::Cold {
+                return Err("no STARTUP began the batch".into());
+            }
+            last(reader)?;
+            return Ok(None);
+        }
+        30 => {
+            if out.stage != Stage::Ordinary || marked {
+                return Err("it does not end an unmarked batch of its own".into());
+            }
+            last(reader)?;
+            out.stage = Stage::Complete;
+            return Ok(None);
+        }
+        31 => {
+            if out.stage == Stage::Cold {
+                return Err("the first page is not acknowledged yet".into());
+            }
+            let run = flag(reader, "the opportunity action")?;
+            let generation = reader.u64()?;
+            if generation == 0 {
+                return Err("generation 0 names no task".into());
+            }
+            Effect::Opportunity { run, generation }
+        }
+        32 => Effect::Request {
+            id: request_id(reader, "request")?,
+            call: call(reader, true)?,
+        },
+        33 => Effect::Command(call(reader, false)?),
+        34 => Effect::Wait {
+            ticket: request_id(reader, "ticket")?,
+            call: call(reader, true)?,
+        },
+        35 => Effect::Send {
+            ticket: request_id(reader, "ticket")?,
+            id: request_id(reader, "request")?,
+        },
+        36 => Effect::Drop {
+            ticket: request_id(reader, "ticket")?,
+        },
+        37 => Effect::Notice(reader.str()?),
+        other => return Err(format!("unknown opcode {other}")),
+    };
+    Ok(Some(effect))
 }
 
 #[cfg(test)]

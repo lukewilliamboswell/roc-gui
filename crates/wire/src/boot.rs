@@ -9,6 +9,35 @@ use std::collections::BTreeSet;
 pub const MAX_ENV_VARS: usize = 64;
 /// Longest environment variable name, in UTF-8 bytes.
 pub const MAX_ENV_KEY_BYTES: usize = 256;
+const MAX_MEDIA_QUERIES: usize = 32;
+const MAX_MEDIA_QUERY_BYTES: usize = 256;
+/// Most days that a program may ask the zone's offsets for, each way.
+const MAX_ZONE_DAYS: u16 = 7305;
+const MAX_ZONE_OFFSETS: usize = 128;
+const MAX_ZONE_NAME_BYTES: usize = 64;
+/// How many preferred languages a program takes.
+pub const MAX_LANGUAGES: usize = 16;
+/// The longest language tag it takes.
+pub const MAX_LANGUAGE_BYTES: usize = 64;
+const MAX_ENTRY_PATHS: u32 = 4096;
+const MAX_ENTRY_PATH_BYTES: usize = 2048;
+
+/// How a program's first page comes about.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Startup {
+    /// It is built from the facts of the boot bytes.
+    #[default]
+    Live,
+    /// It is one of a fixed catalogue of pages, chosen by path alone. The
+    /// facts of the surroundings reach the program after it is mounted.
+    Catalogue {
+        /// The name of the element that the page goes into, as declared.
+        root: Vec<u8>,
+        paths: Vec<String>,
+        /// The page for a path outside the catalogue.
+        fallback: Option<u32>,
+    },
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Declarations {
@@ -17,8 +46,7 @@ pub struct Declarations {
     pub zone_days: u16,
     pub session_keys: Vec<String>,
     pub env_vars: Vec<String>,
-    /// The body of section 14, which the boot bytes answer.
-    pub startup: Vec<u8>,
+    pub startup: Startup,
     /// Whether the program registered worker tasks.
     pub has_workers: bool,
 }
@@ -53,6 +81,74 @@ fn env_vars(reader: &mut Reader<'_>) -> Result<Vec<String>> {
     Ok(names)
 }
 
+fn media_queries(reader: &mut Reader<'_>) -> Result<Vec<String>> {
+    let queries = strings(reader)?;
+    if queries.len() > MAX_MEDIA_QUERIES {
+        return Err(format!(
+            "{} media queries are declared and the limit is {MAX_MEDIA_QUERIES}",
+            queries.len()
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for query in &queries {
+        if query.is_empty() || query.len() > MAX_MEDIA_QUERY_BYTES {
+            return Err(format!(
+                "a media query has {} bytes, not 1 to {MAX_MEDIA_QUERY_BYTES}",
+                query.len()
+            ));
+        }
+        if !seen.insert(query) {
+            return Err(format!("media query {query:?} is declared twice"));
+        }
+    }
+    Ok(queries)
+}
+
+fn startup(reader: &mut Reader<'_>) -> Result<Startup> {
+    match reader.u8()? {
+        0 => return Ok(Startup::Live),
+        1 => {}
+        profile => return Err(format!("unknown startup profile {profile}")),
+    }
+    let start = reader.rest();
+    reader.expanded_name()?;
+    let root = start[..start.len() - reader.rest().len()].to_vec();
+    let count = reader.u32()?;
+    if !(1..=MAX_ENTRY_PATHS).contains(&count) {
+        return Err(format!(
+            "{count} startup paths are declared, not 1 to {MAX_ENTRY_PATHS}"
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut paths = Vec::new();
+    for _ in 0..count {
+        let path = reader.string()?;
+        if !is_path(path) || path.len() > MAX_ENTRY_PATH_BYTES {
+            return Err(format!("{path:?} can't be a startup path"));
+        }
+        if !seen.insert(path) {
+            return Err(format!("startup path {path:?} is declared twice"));
+        }
+        paths.push(path.to_owned());
+    }
+    let fallback = match reader.u32()? {
+        u32::MAX => None,
+        index if index < count => Some(index),
+        index => return Err(format!("the startup fallback {index} names no path")),
+    };
+    Ok(Startup::Catalogue {
+        root,
+        paths,
+        fallback,
+    })
+}
+
+fn is_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains(|c| matches!(c, '?' | '#' | '\\' | '\0'..=' '))
+}
+
 impl Declarations {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut out = Self::default();
@@ -66,14 +162,19 @@ impl Declarations {
             seen.push(tag);
             match tag {
                 2 => out.local_keys = strings(&mut body)?,
-                6 => out.media_queries = strings(&mut body)?,
-                10 => out.zone_days = body.u16()?,
+                6 => out.media_queries = media_queries(&mut body)?,
+                10 => {
+                    out.zone_days = body.u16()?;
+                    if out.zone_days > MAX_ZONE_DAYS {
+                        return Err(format!(
+                            "{} days of zone offsets are declared and the limit is {MAX_ZONE_DAYS}",
+                            out.zone_days
+                        ));
+                    }
+                }
                 11 => out.session_keys = strings(&mut body)?,
                 12 => out.env_vars = env_vars(&mut body)?,
-                14 => {
-                    out.startup = section.to_vec();
-                    continue;
-                }
+                14 => out.startup = startup(&mut body)?,
                 15 => out.has_workers = true,
                 other => return Err(format!("unknown declaration section {other}")),
             }
@@ -173,6 +274,7 @@ impl Region {
 /// ones so that a run repeats exactly.
 #[derive(Clone, Debug)]
 pub struct Facts {
+    /// The path, query and fragment of the page, or `/` without one.
     pub url: String,
     pub local: Vec<(String, String)>,
     pub session: Vec<(String, String)>,
@@ -227,31 +329,107 @@ fn pairs(mut out: Vec<u8>, pairs: &[(String, String)]) -> Vec<u8> {
     out
 }
 
+impl Facts {
+    /// Refuse facts that a program would stop on, with the reason.
+    fn check(&self, declared: &Declarations) -> Result<()> {
+        if self.media.len() != declared.media_queries.len() {
+            return Err(format!(
+                "{} media answers for {} declared queries",
+                self.media.len(),
+                declared.media_queries.len()
+            ));
+        }
+        for (what, pairs, keys) in [
+            ("storage key", &self.local, &declared.local_keys),
+            ("session key", &self.session, &declared.session_keys),
+            ("environment variable", &self.env, &declared.env_vars),
+        ] {
+            if let Some((key, _)) = pairs.iter().find(|(key, _)| !keys.contains(key)) {
+                return Err(format!("the {what} {key:?} is not declared"));
+            }
+        }
+        if !(1..=MAX_LANGUAGES).contains(&self.languages.len())
+            || self
+                .languages
+                .iter()
+                .any(|language| language.len() > MAX_LANGUAGE_BYTES)
+        {
+            return Err(format!(
+                "a program takes 1 to {MAX_LANGUAGES} languages of at most {MAX_LANGUAGE_BYTES} bytes"
+            ));
+        }
+        self.zone.check()
+    }
+}
+
+impl Zone {
+    fn check(&self) -> Result<()> {
+        let ascending = self.offsets.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        let first = self.offsets.first().map(|&(at, _)| at);
+        let last = self.offsets.last().map(|&(at, _)| at);
+        if self.name.len() > MAX_ZONE_NAME_BYTES
+            || self.offsets.len() > MAX_ZONE_OFFSETS
+            || first != Some(self.from_ms)
+            || last > Some(self.until_ms)
+            || !ascending
+        {
+            return Err(format!(
+                "the offsets of time zone {:?} are not 1 to {MAX_ZONE_OFFSETS} ascending ones over its span",
+                self.name
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The boot bytes for `roc_engine_init`: sections in ascending tag order.
 pub fn encode(declared: &Declarations, facts: &Facts) -> Result<Vec<u8>> {
-    let mut out = environment(facts);
-    let mut startup = Reader::new(&declared.startup);
-    match startup.u8()? {
-        0 => {
+    match &declared.startup {
+        Startup::Live => {
+            facts.check(declared)?;
+            let mut out = common(facts);
+            section(&mut out, 12, &pairs(vec![1], &facts.env));
             let mut root = vec![0];
             put_str(&mut root, "");
             put_str(&mut root, "div");
             section(&mut out, 13, &root);
             section(&mut out, 14, &[0]);
+            Ok(out)
         }
-        1 => {
-            let start = startup.rest();
-            startup.name()?;
-            section(&mut out, 13, &start[..start.len() - startup.rest().len()]);
-            section(&mut out, 14, &[1, 0, 0xff, 0xff, 0xff, 0xff]);
+        Startup::Catalogue { root, .. } => {
+            // The first page may not depend on the surroundings, so it gets
+            // the same ones everywhere and the path beside them.
+            let neutral = Facts {
+                media: vec![false; declared.media_queries.len()],
+                ..Facts::default()
+            };
+            let end = facts.url.find(['?', '#']).unwrap_or(facts.url.len());
+            let path = &facts.url[..end];
+            if !path.starts_with('/') {
+                return Err(format!("{path:?} is not the path of a page"));
+            }
+            let mut out = common(&neutral);
+            section(&mut out, 12, &pairs(vec![1], &neutral.env));
+            section(&mut out, 13, root);
+            // A page made here rather than adopted, of no known index.
+            let mut fresh = vec![1, 0];
+            fresh.extend_from_slice(&u32::MAX.to_le_bytes());
+            put_str(&mut fresh, path);
+            section(&mut out, 14, &fresh);
+            Ok(out)
         }
-        profile => return Err(format!("unknown startup profile {profile}")),
     }
-    Ok(out)
 }
 
-/// The environment sections, which also answer a later environment request.
-pub fn environment(facts: &Facts) -> Vec<u8> {
+/// The answer to an environment request: the facts as they are now. The
+/// environment variables are left out, since they can't change.
+pub fn snapshot(declared: &Declarations, facts: &Facts) -> Result<Vec<u8>> {
+    facts.check(declared)?;
+    Ok(common(facts))
+}
+
+/// The sections that boot bytes and a later snapshot share.
+fn common(facts: &Facts) -> Vec<u8> {
     let mut out = Vec::new();
     let mut url = Vec::new();
     put_str(&mut url, &facts.url);
@@ -287,7 +465,6 @@ pub fn environment(facts: &Facts) -> Vec<u8> {
     }
     section(&mut out, 10, &zone);
     section(&mut out, 11, &pairs(vec![1], &facts.session));
-    section(&mut out, 12, &pairs(vec![1], &facts.env));
     out
 }
 
@@ -332,11 +509,7 @@ mod tests {
 
     #[test]
     fn boot_sections_ascend_and_frame_their_bodies() {
-        let declared = Declarations {
-            startup: vec![0],
-            ..Default::default()
-        };
-        let bytes = encode(&declared, &Facts::default()).unwrap();
+        let bytes = encode(&Declarations::default(), &Facts::default()).unwrap();
         let mut reader = Reader::new(&bytes);
         let mut tags = Vec::new();
         while !reader.done() {
@@ -350,5 +523,157 @@ mod tests {
             tags.push(tag);
         }
         assert_eq!(tags, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    }
+
+    fn sections(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+        let mut reader = Reader::new(bytes);
+        let mut out = Vec::new();
+        while !reader.done() {
+            let tag = reader.u8().unwrap();
+            let len = reader.u32().unwrap() as usize;
+            out.push((tag, reader.raw(len).unwrap().to_vec()));
+        }
+        out
+    }
+
+    /// A catalogue of `/` and `/tasks` in a plain `div`, by hand.
+    const CATALOGUE: &[u8] = &[
+        1, 0, 0, 0, 0, 0, 3, 0, 0, 0, b'd', b'i', b'v', 2, 0, 0, 0, 1, 0, 0, 0, b'/', 6, 0, 0, 0,
+        b'/', b't', b'a', b's', b'k', b's', 1, 0, 0, 0,
+    ];
+
+    fn declare(media: &[u8], days: &[u8], startup: &[u8]) -> Result<Declarations> {
+        Declarations::decode(&declared(&[
+            (2, NONE),
+            (6, media),
+            (10, days),
+            (11, NONE),
+            (12, NONE),
+            (14, startup),
+        ]))
+    }
+
+    /// `Core.read_startup_boot` is tested with these bytes, and refuses them
+    /// without a path, with a query and with anything after them.
+    #[test]
+    fn a_catalogue_gets_the_path_alone() {
+        let declared = declare(&[1, 0, 0, 0, 1, 0, 0, 0, b'm'], &[0, 0], CATALOGUE).unwrap();
+        let facts = Facts {
+            url: "/tasks?q=live#top".into(),
+            now_ms: 9,
+            online: false,
+            media: vec![true],
+            ..Facts::default()
+        };
+        let sent = sections(&encode(&declared, &facts).unwrap());
+        let of = |tag| &sent.iter().find(|(at, _)| *at == tag).unwrap().1;
+        assert_eq!(
+            of(14)[..],
+            [
+                1, 0, 255, 255, 255, 255, 6, 0, 0, 0, b'/', b't', b'a', b's', b'k', b's'
+            ]
+        );
+        assert_eq!(of(13)[..], CATALOGUE[1..13]);
+        assert_eq!(
+            (&of(1)[..], &of(7)[..]),
+            (&[1, 0, 0, 0, b'/'][..], &[0; 8][..])
+        );
+        assert_eq!((&of(3)[..], &of(6)[..]), (&[1][..], &[0][..]));
+        let outside = Facts {
+            url: "https://x/".into(),
+            ..Facts::default()
+        };
+        assert!(encode(&declared, &outside).is_err());
+    }
+
+    #[test]
+    fn declarations_beyond_their_limits_are_refused() {
+        let media = |queries: &[&str]| {
+            let mut out = (queries.len() as u32).to_le_bytes().to_vec();
+            for query in queries {
+                put_str(&mut out, query);
+            }
+            out
+        };
+        assert!(declare(NONE, &[137, 28], &[0]).is_ok());
+        assert!(declare(NONE, &[138, 28], &[0]).is_err());
+        assert!(declare(&media(&["a", "b"]), &[0, 0], &[0]).is_ok());
+        let long = "q".repeat(257);
+        let many: Vec<_> = (0..33).map(|n| n.to_string()).collect();
+        let many: Vec<_> = many.iter().map(String::as_str).collect();
+        for bad in [&["a", "a"][..], &[""], &[&long], &many] {
+            assert!(declare(&media(bad), &[0, 0], &[0]).is_err());
+        }
+        // More strings than the bytes can hold.
+        assert!(declare(&[255; 4], &[0, 0], &[0]).is_err());
+
+        for (at, value) in [
+            (0, 2),     // An unknown profile.
+            (1, 5),     // An unknown namespace.
+            (13, 0),    // No paths.
+            (13, 3),    // One path more than there is.
+            (21, b'x'), // Not a path.
+            (31, b'?'), // A query.
+            (32, 2),    // A fallback past the paths.
+        ] {
+            let mut bad = CATALOGUE.to_vec();
+            bad[at] = value;
+            assert!(declare(NONE, &[0, 0], &bad).is_err(), "byte {at}");
+        }
+        for end in 0..CATALOGUE.len() {
+            assert!(declare(NONE, &[0, 0], &CATALOGUE[..end]).is_err());
+        }
+        assert!(declare(NONE, &[0, 0], &[CATALOGUE, &[0]].concat()).is_err());
+        assert!(declare(NONE, &[0, 0], &[0, 0]).is_err());
+    }
+
+    /// `Boot.read_snapshot` stops after section 11.
+    #[test]
+    fn a_snapshot_leaves_out_the_environment_variables() {
+        let none = Declarations::default();
+        let sent = sections(&snapshot(&none, &Facts::default()).unwrap());
+        let tags: Vec<_> = sent.iter().map(|(tag, _)| *tag).collect();
+        assert_eq!(tags, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        assert_eq!(sent[0].1, [1, 0, 0, 0, b'/']);
+        assert_eq!(
+            sent[8].1,
+            [1, 0, 0, 0, 5, 0, 0, 0, b'e', b'n', b'-', b'U', b'S']
+        );
+        let mut zone = vec![3, 0, 0, 0, b'U', b'T', b'C'];
+        zone.extend([0, 0, 0, 0, 0, 0, 0, 128]);
+        zone.extend([255, 255, 255, 255, 255, 255, 255, 127]);
+        zone.extend([1, 0, 0, 0]);
+        zone.extend([0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0]);
+        assert_eq!(sent[9].1, zone);
+    }
+
+    #[test]
+    fn facts_that_a_program_would_stop_on_are_refused_first() {
+        let declared = Declarations {
+            local_keys: vec!["theme".into()],
+            ..Default::default()
+        };
+        let good = Facts {
+            local: vec![("theme".into(), "dark".into())],
+            ..Facts::default()
+        };
+        assert!(encode(&declared, &good).is_ok());
+        let spoil: [fn(&mut Facts); 9] = [
+            |facts| facts.local[0].0 = "other".into(),
+            |facts| facts.session = vec![("draft".into(), String::new())],
+            |facts| facts.env = vec![("HOME".into(), String::new())],
+            |facts| facts.media = vec![true],
+            |facts| facts.languages.clear(),
+            |facts| facts.languages = vec!["en".into(); 17],
+            |facts| facts.zone.offsets.clear(),
+            |facts| facts.zone.offsets[0].0 += 1,
+            |facts| facts.zone.offsets.push((i64::MIN, 60)),
+        ];
+        for (index, spoil) in spoil.iter().enumerate() {
+            let mut facts = good.clone();
+            spoil(&mut facts);
+            assert!(encode(&declared, &facts).is_err(), "spoiled fact {index}");
+            assert!(snapshot(&declared, &facts).is_err(), "spoiled fact {index}");
+        }
     }
 }

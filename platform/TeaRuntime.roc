@@ -942,7 +942,7 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 		dirty: Bool.False,
 		counters: final_tx.counters,
 	}
-	(state, out_bytes, write_work_record(init_work_buf(), final_tx.counters))
+	(state, seal_batch(out_bytes), write_work_record(init_work_buf(), final_tx.counters))
 }
 
 run_event : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8), U32, U32, List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
@@ -1003,7 +1003,7 @@ route_island_event = |spec, checked, worker_names, state, buf, wbuf, host_node, 
 			next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
 			emitted = step.emitted.map(isl.on_emit)
 			if emitted.is_empty() {
-				({ ..state, islands: next_islands }, step.bytes, write_work_record(wbuf, state.counters))
+				({ ..state, islands: next_islands }, seal_batch(step.bytes), write_work_record(wbuf, state.counters))
 			} else {
 				apply_turn(spec, checked, worker_names, { ..state, islands: next_islands }, state.counters, buf, wbuf, Many(emitted), step.bytes)
 			}
@@ -1025,7 +1025,7 @@ route_island_handles = |spec, checked, worker_names, state, buf, wbuf, host_node
 			next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
 			emitted = step.emitted.map(isl.on_emit)
 			if emitted.is_empty() {
-				({ ..state, islands: next_islands }, step.bytes, write_work_record(wbuf, state.counters))
+				({ ..state, islands: next_islands }, seal_batch(step.bytes), write_work_record(wbuf, state.counters))
 			} else {
 				apply_turn(spec, checked, worker_names, { ..state, islands: next_islands }, state.counters, buf, wbuf, Many(emitted), step.bytes)
 			}
@@ -1111,7 +1111,7 @@ apply_turn = |spec, checked, worker_names, state, st_counters, buf, wbuf, initia
 		dirty: Bool.False,
 		counters: enc2.counters,
 	}
-	(next_state, out_bytes, write_work_record(wbuf, enc2.counters))
+	(next_state, seal_batch(out_bytes), write_work_record(wbuf, enc2.counters))
 }
 
 ## Collect one service answer without diffing the view yet.
@@ -1231,7 +1231,7 @@ run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 		}
 		flushed_bytes = merge_batches(finish_batch(enc1.bytes), pending_island_bytes)
 		next_state = { model: Box.box(model1), mounted, next_node_id, next_handler_id, next_req_id: next_req1, next_island_slot, handlers, focus_map, islands, pending_island_bytes: [], active_subs, pending_fx: pending1, queued_cmds: [], guard_on, dirty, counters: enc1.counters }
-		return (next_state, flushed_bytes, write_work_record(wbuf, enc1.counters))
+		return (next_state, seal_batch(flushed_bytes), write_work_record(wbuf, enc1.counters))
 	}
 	{ model: st_model_box, mounted: st_mounted, next_node_id: st_nid, next_handler_id: st_hid, next_req_id: st_req_id, next_island_slot: st_slot, handlers: st_handlers, focus_map: st_focus_map, islands: st_islands, pending_island_bytes: st_pending_ib, active_subs: st_active_subs, pending_fx: st_pending_fx, queued_cmds: st_queued_cmds, guard_on: st_guard_on, .. } = state
 	st_model = match (st_model_box, spare_box) {
@@ -1306,7 +1306,7 @@ run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 		dirty: Bool.False,
 		counters: enc2.counters,
 	}
-	(next_state, out_bytes, write_work_record(wbuf, enc2.counters))
+	(next_state, seal_batch(out_bytes), write_work_record(wbuf, enc2.counters))
 }
 
 apply_msgs : TeaRuntime.ProgramSpec(model, msg), model, List(msg) -> (model, List(TeaRuntime.Cmd(msg)))
@@ -3042,6 +3042,8 @@ read_pointer = |bytes| match bytes {
 finish_batch : List(U8) -> List(U8)
 finish_batch = |bytes| if (bytes.len() <= 1) bytes.take_first(0) else bytes
 
+## Join two unfinished batches. One that asked for a page transition holds the
+## `TRANSITION` first, straight after its flags, where the join can find it.
 merge_batches : List(U8), List(U8) -> List(U8)
 merge_batches = |a, b| {
 	if a.is_empty() {
@@ -3050,10 +3052,54 @@ merge_batches = |a, b| {
 	if b.is_empty() {
 		return a
 	}
-	flag_a = a.first() ?? 0
-	flag_b = b.first() ?? 0
-	merged = set_u8(a, 0, flag_a.bitwise_or(flag_b))
-	merged.concat(b.drop_first(1))
+	if b.first() == Ok(1) {
+		(names, at) = asked_transition(b)
+		return ask_transition(a, names).concat(b.drop_first(at))
+	}
+	a.concat(b.drop_first(1))
+}
+
+## The transition types an unfinished batch asked for, and where the rest of its
+## commands start.
+asked_transition : List(U8) -> (List(Str), U64)
+asked_transition = |bytes| {
+	if bytes.first() != Ok(1) {
+		return ([], 1)
+	}
+	count = ServiceWire.get_u32(bytes, 2) ?? crash "internal: marked batch without a transition"
+	var $names = []
+	var $at = 6.U64
+	var $i = 0.U32
+	while $i < count {
+		(name, after) = ServiceWire.get_str(bytes, $at) ?? crash "internal: unreadable transition type"
+		$names = $names.append(name)
+		$at = after
+		$i = $i + 1
+	}
+	($names, $at)
+}
+
+put_transition : List(U8), List(Str) -> List(U8)
+put_transition = |bytes, names|
+	names.fold(ServiceWire.put_u32(bytes.append(24), names.len().to_u32_wrap()), ServiceWire.put_str)
+
+## Ask for a page transition: a batch holds one, with every type once, in the
+## order they were first asked for.
+ask_transition : List(U8), List(Str) -> List(U8)
+ask_transition = |bytes, names| {
+	(asked, at) = asked_transition(bytes)
+	types = names.fold(asked, |held, name| if (held.contains(name)) held else held.append(name))
+	put_transition([1], types).concat(bytes.drop_first(at))
+}
+
+## Finish a batch for the host, which reads the transition as its last command.
+seal_batch : List(U8) -> List(U8)
+seal_batch = |bytes| {
+	if bytes.first() != Ok(1) {
+		return bytes
+	}
+	(names, at) = asked_transition(bytes)
+	put_transition([1].concat(bytes.drop_first(at)), names)
 }
 
 put_u16 : List(U8), U16 -> List(U8)
@@ -3215,10 +3261,7 @@ put_edge = |bytes, edge| match edge {
 }
 
 emit_transition : Encoder, List(Str) -> Encoder
-emit_transition = |{ bytes, counters }, names| {
-	b = names.fold(ServiceWire.put_u32(bytes.append(24), names.len().to_u32_wrap()), ServiceWire.put_str)
-	{ bytes: b, counters }
-}
+emit_transition = |{ bytes, counters }, names| { bytes: ask_transition(bytes, names), counters }
 
 emit_guard : Encoder, Bool -> Encoder
 emit_guard = |{ bytes, counters }, on| {
@@ -3884,6 +3927,43 @@ expect {
 		and Box.unbox(s2.model).heard == "from:world"
 		and Str.from_utf8_lossy(b2).contains("from:world")
 		and s3.islands.is_empty()
+}
+
+## A page transition is one command at the end of a marked batch, however many
+## were asked for: here by two commands of a turn, with a view that
+## changes.
+expect {
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ("a", TeaRuntime.none()),
+		update: |_, next| (
+			next,
+			TeaRuntime.batch([
+				TeaRuntime.exec(ViewTransition(["slide", "fade"])),
+				TeaRuntime.exec(ViewTransition(["fade", "zoom"])),
+			]),
+		),
+		view: |label|
+			t_elem("ui-text", NoKey, [], [], [{ event: "set", kind: 1, policies: 0, handler: Text(|s| s) }], Unnamed, [TeaRuntime.text(label)]),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(_s1, b1, _w1) = (d.event)(s0, b0, w0, 1, 1, "b".to_utf8())
+	ending = put_transition([], ["slide", "fade", "zoom"])
+	b1.first() == Ok(1)
+		and b1.take_last(ending.len()) == ending
+		and b1.get(1) != Ok(24)
+}
+
+## Batches join with their transitions first and are sealed with one at the end.
+expect {
+	island = ask_transition([0, 25, 1], ["fade"])
+	joined = merge_batches(merge_batches([0, 5, 1, 0, 0, 0], island), ask_transition([0, 30], ["zoom", "fade"]))
+	island == [1, 24, 1, 0, 0, 0, 4, 0, 0, 0, 102, 97, 100, 101, 25, 1]
+		and seal_batch(joined) == [1, 5, 1, 0, 0, 0, 25, 1, 30, 24, 2, 0, 0, 0, 4, 0, 0, 0, 102, 97, 100, 101, 4, 0, 0, 0, 122, 111, 111, 109]
+		and seal_batch([0, 30]) == [0, 30]
+		and seal_batch([]) == []
 }
 
 ## Changing a `lazy` memo key diffs its inner node in place without creating elements,
