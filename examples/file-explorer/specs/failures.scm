@@ -20,4 +20,4 @@
     (click (button "picture.svg"))
     (await (button "Show in the file manager"))
     (remove-file "work/picture.svg")
-    (await (text "2 items"))))
+    (await (text "1 item"))))
