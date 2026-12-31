@@ -24,6 +24,10 @@ Spec := [].{
 
 	Tree : { want : Sexp, start : U64, end : U64, column : U64 }
 
+	## A capture of one run of another application's specification, made
+	## before the test. `Stopped` takes the end of the run from it.
+	Recording : { name : Str, from : Str, spec : Str, size : [Whole, Size(U64), EachSize], ending : [Finished, Stopped] }
+
 	Op : [
 		Click(Loc, Times),
 		Hover(Loc),
@@ -48,6 +52,10 @@ Spec := [].{
 		ExpectExpanded(Loc, Bool),
 		ExpectFocused(Loc),
 		ExpectTree(Loc, Tree),
+
+		## `id` is SQL that finds the row of the first capture that the query is
+		## about. `texts` is the answer, once the tool has asked for it.
+		ExpectQuery(Loc, { query : Str, captures : List(Str), id : Str, texts : List(Str), least : [Whole, Part(U64)] }),
 		ExpectWork(List(Rule)),
 		ExpectGrowth(Growth),
 	]
@@ -57,7 +65,11 @@ Spec := [].{
 	## folder of the run, and the URLs.
 	World : [
 		AdvanceTime(U64),
-		WriteFile(Str, Str),
+		WriteFile(Str, Str, Times),
+
+		## A file of the application's directory, and where it goes.
+		CopyFile(Str, Str, Times),
+		CopyRecording(Str, Str),
 		RemoveFile(Str),
 		Files(List(Str)),
 		Folder(Str),
@@ -94,6 +106,7 @@ Spec := [].{
 		## What the run may reach outside of itself.
 		live : List(Str),
 		sizes : Sizes,
+		recordings : List(Recording),
 		steps : List(Step),
 	}
 
@@ -110,7 +123,7 @@ Spec := [].{
 			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
 			other => return Err({ pos: Sexp.pos_of(other), message: usage })
 		}
-		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], sizes: Once, steps: [] }
+		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], sizes: Once, recordings: [], steps: [] }
 		parsed = match sections {
 			[Form([Sym("setup", _), .. as facts], _), Form([Sym("steps", _), .. as steps], _)] => {
 				setup = facts.fold_try(none, fact)?
@@ -124,10 +137,24 @@ Spec := [].{
 			return Err({ pos, message: "(steps …) holds at least one step" })
 		}
 		sized = parsed.sizes != Once
+		if !sized and parsed.recordings.any(|recording| recording.size == EachSize) {
+			return Err({ pos, message: "(recording … :size size) has the size of the run, so the setup needs (sizes SMALL MEDIUM LARGE)" })
+		}
+		for { pos: at, op, .. } in parsed.steps {
+			used = match op {
+				World(CopyRecording(recorded, _)) => [recorded]
+				ExpectQuery(_, { captures, .. }) => captures
+				_ => []
+			}
+			match used.find_first(|wanted| !parsed.recordings.any(|recording| recording.name == wanted)) {
+				Ok(unknown) => return Err({ pos: at, message: "the setup has no (recording ${Sexp.quote(unknown)} …)" })
+				Err(_) => {}
+			}
+		}
 		for { pos: at, op, .. } in parsed.steps {
 			match op {
 				ExpectGrowth(_) if !sized => return Err({ pos: at, message: "(expect-growth …) compares three sizes, so the setup needs (sizes SMALL MEDIUM LARGE)" })
-				Click(_, EachSize) | Press(_, EachSize) if !sized => return Err({ pos: at, message: ":times size repeats a step as often as the run's size, so the setup needs (sizes SMALL MEDIUM LARGE)" })
+				Click(_, EachSize) | Press(_, EachSize) | World(WriteFile(_, _, EachSize)) | World(CopyFile(_, _, EachSize)) if !sized => return Err({ pos: at, message: ":times size repeats a step as often as the run's size, so the setup needs (sizes SMALL MEDIUM LARGE)" })
 				_ => {}
 			}
 		}
@@ -164,9 +191,10 @@ Spec := [].{
 	## The host's step lines. Each step is preceded by its place in the file,
 	## which a recording keeps in place of its text. `lines` says which line
 	## each step went to, because the host answers by line. `shots` is the
-	## directory for screenshots.
-	lower : Parsed, { file : Str, size : [Whole, Size(U64)], shots : Str } -> Lowered
-	lower = |parsed, { file, size, shots }| {
+	## directory for screenshots, `home` the application's own, and `kept` the
+	## files of the recordings by their names.
+	lower : Parsed, { file : Str, size : [Whole, Size(U64)], shots : Str, home : Str, kept : List((Str, Str)) } -> Lowered
+	lower = |parsed, { file, size, shots, home, kept }| {
 		stored = match (parsed.sizes, size) {
 			(Each({ key: Key(key), .. }), Size(n)) => parsed.storage.append((key, n.to_str()))
 			_ => parsed.storage
@@ -177,7 +205,7 @@ Spec := [].{
 		}
 		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
 		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
-		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, shots))}")
+		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, { shots, home, kept }))}")
 		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
 	}
 
@@ -247,8 +275,31 @@ fact = |parsed, sexp|
 		}
 		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
 		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
-		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE), (env NAME VALUE), (live-effects EFFECT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+		Form([Sym("recording", _), Text(name, _), Text(from, _), Text(spec, _), .. as options], _) => {
+			made = recording(sexp, { name, from, spec, options })?
+			if parsed.recordings.any(|other| other.name == name) {
+				return Err({ pos: Sexp.pos_of(sexp), message: "two recordings have one name" })
+			}
+			Ok({ ..parsed, recordings: parsed.recordings.append(made) })
+		}
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE), (env NAME VALUE), (live-effects EFFECT …), (recording NAME APPLICATION SPECIFICATION) and (sizes [KEY] SMALL MEDIUM LARGE)" })
 	}
+
+recording = |sexp, { name, from, spec, options }| {
+	pos = Sexp.pos_of(sexp)
+	if !is_file_stem(name) {
+		return Err({ pos, message: "a recording's name has letters, digits, - and _" })
+	}
+	plain = { name, from, spec, size: Whole, ending: Finished }
+	match options {
+		[] => Ok(plain)
+		[Sym(":stopped", _)] => Ok({ ..plain, ending: Stopped })
+		[Sym(":size", _), Sym("size", _)] => Ok({ ..plain, size: EachSize })
+		[Sym(":size", _), Int(n, _)] if n > 0 => Ok({ ..plain, size: Size(natural(n)) })
+		[Sym(":size", _), Int(n, _), Sym(":stopped", _)] if n > 0 => Ok({ ..plain, size: Size(natural(n)), ending: Stopped })
+		_ => Err({ pos, message: "a recording is (recording \"NAME\" \"APPLICATION\" \"SPECIFICATION\"), with :size N or :size size, and with :stopped" })
+	}
+}
 
 sizes = |parsed, pos, key, small, medium, large|
 	if parsed.sizes != Once {
@@ -283,7 +334,9 @@ step = |sexp| {
 		("appearance", [Sym("light", _)]) => Appearance(Light)
 		("screenshot", [Text(name, at)]) => if (is_file_stem(name)) Screenshot(name) else return Err({ pos: at, message: "a screenshot's name has letters, digits, - and _, and is not \"failure\"" })
 		("advance-time", [Int(ms, _)]) if ms > 0 => World(AdvanceTime(natural(ms)))
-		("write-file", [Text(path, _), Text(text, _)]) => World(WriteFile(path, text))
+		("write-file", [Text(path, _), Text(text, _), .. as rest]) => World(WriteFile(path, text, numbered(path, rest, pos)?))
+		("copy-file", [Text(from, _), Text(to, _), .. as rest]) => World(CopyFile(from, to, numbered(to, rest, pos)?))
+		("copy-recording", [Text(name, _), Text(to, _)]) => World(CopyRecording(name, to))
 		("remove-file", [Text(path, _)]) => World(RemoveFile(path))
 		("files", [_, ..]) => World(
 			Files(
@@ -322,6 +375,7 @@ step = |sexp| {
 		("expect-focused", [at]) => ExpectFocused(locator(at)?)
 		("expect-dump", [want]) => ExpectTree([], tree(want, sexp))
 		("expect-tree", [at, want]) => ExpectTree(locator(at)?, tree(want, sexp))
+		("expect-query", [at, Text(query, _), Text(first, _), .. as rest]) => ExpectQuery(locator(at)?, asked(rest, { query, captures: [first], id: "", texts: [], least: Whole }, pos)?)
 		("expect-work", [_, ..]) => ExpectWork(args.map_try(rule)?)
 		("expect-growth", [Sym("constant", _)]) => ExpectGrowth(Constant)
 		("expect-growth", [Sym("linear", _)]) => ExpectGrowth(Linear)
@@ -344,7 +398,9 @@ forms = [
 	"(appearance dark) or (appearance light)",
 	"(screenshot \"NAME\")",
 	"(advance-time MILLISECONDS)",
-	"(write-file \"PATH\" \"TEXT\")",
+	"(write-file \"PATH\" \"TEXT\") or (write-file \"PATH #\" \"TEXT\" :times N)",
+	"(copy-file \"FILE OF THE APPLICATION\" \"PATH\") or (copy-file \"FILE\" \"PATH #\" :times N)",
+	"(copy-recording \"NAME\" \"PATH\")",
 	"(remove-file \"PATH\")",
 	"(files \"PATH\" …)",
 	"(folder \"PATH\")",
@@ -371,9 +427,20 @@ forms = [
 	"(expect-focused LOCATOR)",
 	"(expect-dump TREE)",
 	"(expect-tree LOCATOR TREE)",
+	"(expect-query LOCATOR \"QUERY\" \"RECORDING\" …), with :id \"SQL\" and :part N",
 	"(expect-work (COUNTER <= N) …), with <=, = or >=",
 	"(expect-growth constant) or (expect-growth linear)",
 ]
+
+## What follows the first capture of an `expect-query`.
+asked = |rest, query, pos|
+	match rest {
+		[] => Ok(query)
+		[Text(name, _), .. as more] if query.id.is_empty() and query.least == Whole => asked(more, { ..query, captures: query.captures.append(name) }, pos)
+		[Sym(":id", _), Text(sql, _), .. as more] => asked(more, { ..query, id: sql }, pos)
+		[Sym(":part", _), Int(n, _), .. as more] if n > 0 => asked(more, { ..query, least: Part(natural(n)) }, pos)
+		_ => Err({ pos, message: "after the recordings come :id \"SQL\" for a query about one row, and :part N when only N texts or more of the answer have to be in sight" })
+	}
 
 ## The rest of an answer: its headers and its body, both optional.
 stub = |rest, answer, pos|
@@ -400,6 +467,14 @@ times = |rest, pos|
 		[Sym(":times", _), Int(n, _)] if n > 0 => Ok(Times(natural(n)))
 		_ => Err({ pos, message: "a step repeats with :times N, or with :times size for the size of the run" })
 	}
+
+## As `times`, for a step that makes files. More than one needs a name for each.
+numbered : Str, List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
+numbered = |path, rest, pos| match (times(rest, pos)?, path.contains("#")) {
+	(Times(1), Bool.False) => Ok(Times(1))
+	(_, Bool.False) => Err({ pos, message: "each of several files needs a name, so put a # in the path, which becomes its number" })
+	(often, Bool.True) => Ok(often)
+}
 
 ## The tree and its bytes in the file, so that `--update` can replace it.
 tree : Sexp, Sexp -> Spec.Tree
@@ -503,13 +578,10 @@ keys = [
 
 # ---------------------------------------------------------------- lowering
 
-lowered : Spec.Op, U64, Str -> List(Str)
-lowered = |op, size, shots| {
+lowered : Spec.Op, U64, { shots : Str, home : Str, kept : List((Str, Str)) } -> List(Str)
+lowered = |op, size, { shots, home, kept }| {
 	repeated = |often, words| {
-		n = match often {
-			Times(count) => count
-			EachSize => size
-		}
+		n = counted(often, size)
 		if (n == 1) words else ["repeat", n.to_str()].concat(words)
 	}
 	match op {
@@ -523,24 +595,32 @@ lowered = |op, size, shots| {
 		Appearance(Dark) => ["appearance", "dark"]
 		Appearance(Light) => ["appearance", "light"]
 		Screenshot(name) => ["capture", "${shots}/${name}.png"]
-		World(world) => lowered_world(world)
+		World(world) => lowered_world(world, size, { home, kept })
 		ExpectFile(path, _) => ["read-file", path]
 		ExpectClipboard(_) => ["clipboard"]
 		ExpectOpened(_) => ["opened"]
 		ExpectEnded => ["ended"]
 		ExpectVisible(at) | ExpectAbsent(at) | ExpectCount(at, _) | ExpectText(at, _) | ExpectValue(at, _) | ExpectExpanded(at, _) | ExpectDisabled(at, _) | ExpectFocused(at) => ["find"].concat(parts(at))
-		ExpectTree(at, _) => ["tree"].concat(parts(at))
+		ExpectTree(at, _) | ExpectQuery(at, _) => ["tree"].concat(parts(at))
 		ExpectWork(_) => ["work"]
 		ExpectGrowth(Constant) => ["work", "constant"]
 		ExpectGrowth(Linear) => ["work", "linear"]
 	}
 }
 
-lowered_world : Spec.World -> List(Str)
-lowered_world = |world|
+counted : Spec.Times, U64 -> U64
+counted = |often, size| match often {
+	Times(count) => count
+	EachSize => size
+}
+
+lowered_world : Spec.World, U64, { home : Str, kept : List((Str, Str)) } -> List(Str)
+lowered_world = |world, size, { home, kept }|
 	match world {
 		AdvanceTime(ms) => ["advance-time", ms.to_str()]
-		WriteFile(path, text) => ["write-file", path, text]
+		WriteFile(path, text, often) => ["write-file", path, text, counted(often, size).to_str()]
+		CopyFile(from, to, often) => ["copy-file", "${home}/${from}", to, counted(often, size).to_str()]
+		CopyRecording(name, to) => ["copy-file", (kept.find_first(|(known, _)| known == name) ?? ("", "")).1, to, "1"]
 		RemoveFile(path) => ["remove-file", path]
 		Files(paths) => ["files"].concat(paths)
 		Folder(path) => ["folder", path]
@@ -581,7 +661,7 @@ fields = |words| Str.join_with(words.map(|word| word.replace_each("\\", "\\\\").
 lines_of : Str -> List(Str)
 lines_of = |source|
 	match Spec.parse(source) {
-		Ok(parsed) => Spec.lower(parsed, { file: "a", size: Spec.runs(parsed).first() ?? Whole, shots: "out" }).input.split_on("\n").drop_first(1).drop_last(1)
+		Ok(parsed) => Spec.lower(parsed, { file: "a", size: Spec.runs(parsed).first() ?? Whole, shots: "out", home: "/app", kept: parsed.recordings.map(|{ name, .. }| (name, "/kept/${name}.db")) }).input.split_on("\n").drop_first(1).drop_last(1)
 		Err({ pos, message }) => ["${pos.line.to_str()}:${pos.column.to_str()}: ${message}"]
 	}
 
@@ -602,6 +682,10 @@ expect in_steps("(expect-work (turns = 1) (commands <= 4))") == "work"
 
 ## Steps move the world outside.
 expect in_steps("(files \"a\" \"b/c\")") == "files\ta\tb/c"
+expect in_steps("(write-file \"a\" \"b\")") == "write-file\ta\tb\t1"
+expect in_steps("(copy-file \"fixture/a.db\" \"b/#.db\" :times 3)") == "copy-file\t/app/fixture/a.db\tb/#.db\t3"
+expect in_steps("(write-file \"a\" \"b\" :times 3)").contains("put a # in the path")
+expect in_steps("(write-file \"#\" \"b\" :times size)").contains("needs (sizes SMALL MEDIUM LARGE)")
 expect in_steps("(cancel-files)") == "cancel-files"
 expect in_steps("(stub-http \"http://a.test/\" :status 200 :headers ((\"A\" \"b\")) :body \"c\")") == "stub-http\thttp://a.test/\t200\tc\tA\tb"
 expect in_steps("(stub-http \"http://a.test/\" :status 204)") == "stub-http\thttp://a.test/\t204\t"
@@ -634,4 +718,14 @@ expect {
 	digest = |source| Spec.parse(source).map_ok(|parsed| parsed.digest)
 	digest("(test \"t\" (steps (hover (a))))") == digest("; why\n(test \"t\"\n  (steps (hover (a))))")
 		and digest("(test \"t\" (steps (hover (a))))") != digest("(test \"t\" (steps (hover (b))))")
+}
+
+## A recording is copied from where the tool kept it. A query needs one that the
+## setup has.
+expect {
+	steps = |options, rest| "(test \"t\" (setup (recording \"a\" \"../b\" \"c\"${options}))\n  (steps ${rest}))"
+	lines_of(steps(" :stopped", "(copy-recording \"a\" \"x.db\")")) == ["2:10\tcopy-file\t/kept/a.db\tx.db\t1"]
+		and lines_of(steps("", "(expect-query (list \"T\") \"tick\" \"a\" :id \"SELECT 1\" :part 9)")) == ["2:10\ttree\tlist\tT"]
+		and Str.join_with(lines_of(steps("", "(copy-recording \"b\" \"x.db\")")), "").contains("has no (recording \"b\"")
+		and Str.join_with(lines_of(steps(" :size size", "(stay)")), "").contains("needs (sizes SMALL MEDIUM LARGE)")
 }

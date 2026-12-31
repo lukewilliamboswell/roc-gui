@@ -392,6 +392,10 @@ fn a_row_is_a_copy_of_its_template_with_its_holes_filled() {
     // An event inside the row names the row and the handler of its hole.
     let click = tree.event(named, "click").unwrap();
     assert_eq!((click.0, click.1.handler, click.1.policies), (20, 9, 2));
+    let heard = |tag: &str, event: &str| Some((tag.to_owned(), event.to_owned()));
+    assert_eq!(tree.listening(20, 9), heard("gui-row", "click"));
+    assert_eq!(tree.listening(20, 4), heard("gui-text", "keydown"));
+    assert_eq!(tree.listening(20, 99), None);
     let heard: Vec<_> = tree.document_key_listeners("keydown").collect();
     assert_eq!(
         heard

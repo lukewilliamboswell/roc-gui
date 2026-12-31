@@ -18,6 +18,9 @@ const QUEUE: usize = 1 << 16;
 const COMMIT_EVERY: Duration = Duration::from_millis(100);
 const SAMPLE_EVERY: Duration = Duration::from_millis(250);
 
+/// How often to try to end the log when a reader has the capture open.
+const FOLDS: usize = 5;
+
 /// What to do with a row when the writer is behind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Full {
@@ -199,10 +202,9 @@ impl Writer {
                     self.health.transactions += 1;
                     let health = self.health.clone();
                     self.insert(&health.into())?;
-                    // One file, with nothing beside it, is what people copy.
-                    return self
-                        .connection
-                        .execute_batch("COMMIT; PRAGMA journal_mode = DELETE;");
+                    self.connection.execute_batch("COMMIT")?;
+                    self.fold();
+                    return Ok(());
                 }
             }
             if open && Instant::now() >= commit_at {
@@ -211,6 +213,21 @@ impl Writer {
                 open = false;
             }
             self.health.writer_active_ns += began.elapsed().as_nanos() as u64;
+        }
+    }
+
+    /// Make the capture one file, with nothing beside it, which is what people
+    /// copy. Somebody who reads it can prevent that. Then what is written stays
+    /// in the log beside it, and is whole too.
+    fn fold(&self) {
+        for _ in 0..FOLDS {
+            let folded = self
+                .connection
+                .execute_batch("PRAGMA journal_mode = DELETE");
+            if folded.is_ok() {
+                return;
+            }
+            std::thread::sleep(COMMIT_EVERY);
         }
     }
 

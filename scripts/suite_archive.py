@@ -14,7 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ("scripts/archived_semantic.py", "scripts/run_specs.py")
 FIXTURES = ("examples/database-browser/fixture", "examples/music-player/fixture",
-            "examples/music-player/library", "examples/observatory/fixture")
+            "examples/music-player/library")
 
 
 def safe_name(name):

@@ -7,14 +7,13 @@
 use crate::run::Native;
 use crate::{EXIT_FAILED, EXIT_FAULT, world};
 use gpui::{
-    AppContext, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    AppContext, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
     ScrollEvent, Window, WindowHandle, point, px,
 };
 use roc_gui_observe::{SpecStep, SpecWork};
 use roc_gui_view::steps::{self, Found, Line, Locator, Seen, Step, World, escape, outline};
 use roc_gui_view::{AppView, semantics};
-use roc_gui_wire::tree::Key;
 use roc_gui_workers::counters::COUNTERS;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -410,9 +409,9 @@ impl Driver<'_> {
                 let reason = format!("expected one {at}, saw {count}");
                 return Err(Trouble::Failed(reason, found));
             };
-            match shown(view, window, key) {
+            match view.reachable(key, window) {
                 Some(bounds) => Ok(bounds.center()),
-                None => Err(format!("{at} is outside the window, so nobody could reach it").into()),
+                None => Err(format!("{at} is out of sight, so nobody could reach it").into()),
             }
         })?
     }
@@ -514,16 +513,6 @@ fn moved(position: Point<Pixels>, pressed: bool) -> PlatformInput {
     })
 }
 
-/// The part of an element that is inside the window.
-fn shown(view: &AppView, window: &Window, key: Key) -> Option<Bounds<Pixels>> {
-    let inside = Bounds {
-        origin: point(Pixels::ZERO, Pixels::ZERO),
-        size: window.viewport_size(),
-    };
-    let seen = view.handle(key)?.intersect(&inside);
-    (seen.size.width > Pixels::ZERO && seen.size.height > Pixels::ZERO).then_some(seen)
-}
-
 /// What a locator finds. The properties are those of a single element.
 fn describe(view: &AppView, window: &Window, at: &Locator) -> Vec<String> {
     let session = view.session().borrow();
@@ -534,7 +523,7 @@ fn describe(view: &AppView, window: &Window, at: &Locator) -> Vec<String> {
         answer.extend([
             format!("text {}", escape(&semantics::text(tree, key))),
             format!("enabled {}", semantics::enabled(tree.node(key))),
-            format!("shown {}", shown(view, window, key).is_some()),
+            format!("shown {}", view.reachable(key, window).is_some()),
             format!("focused {}", view.focused(window) == Some(key)),
         ]);
     }

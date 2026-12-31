@@ -455,7 +455,7 @@ impl Keeper {
                 match blocking::run(move || keeper.asset(&path))? {
                     Ok(data) => Aside::Came(data.map(Some)),
                     Err(sentence) => {
-                        eprintln!("roc-gui: {sentence}");
+                        roc_gui_observe::notice(&sentence);
                         Aside::Mistake
                     }
                 }

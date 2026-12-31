@@ -5,9 +5,11 @@ import cli.Path
 import cli.Stdout
 import App
 import Command
-import Growth
+import observatory.Growth
+import observatory.Pack
 import Judge
 import Pool
+import Reading
 import Spec
 
 ## Run specifications against the applications that they are for.
@@ -18,7 +20,11 @@ Testing := [].{
 	Build : { found : App.Found, program : Str }
 
 	## One run of the application. `growth` is for the three of a kind.
-	Run : { plan : Plan, build : Build, size : [Whole, Size(U64)] }
+	## `kept` has the files of the recordings by their names.
+	Run : { plan : Plan, build : Build, size : [Whole, Size(U64)], kept : List((Str, Str)) }
+
+	## A recording that a run needs, and where it goes.
+	Recorded : { name : Str, found : App.Found, plan : Plan, size : [Whole, Size(U64)], file : Str, stopped : Bool }
 
 	Options : { window : Bool, jobs : [Fitting, Jobs(U64)], opt : Str, capture : [NoCapture, Into(Str)], update : Bool }
 
@@ -116,14 +122,16 @@ Testing := [].{
 		var $targets = []
 		for plan in plans {
 			found = if (options.update) [plan.owner] else Testing.targets!(plan)?
-			$targets = $targets.append({ plan, found })
+			$targets = $targets.append({ plan, found, recorded: recorded!(plan)? })
 		}
-		builds = Testing.builds!($targets.map(|{ found, .. }| found).join(), options)?
+		recorded = $targets.map(|target| target.recorded.map(|(_, one)| one)).join()
+		builds = Testing.builds!($targets.map(|{ found, .. }| found).join().concat(recorded.map(|{ found, .. }| found)), options)?
+		keep!(recorded, builds, options)?
 		runs = $targets.map(
-			|{ plan, found }| found.map(
+			|{ plan, found, recorded: kept }| found.map(
 				|target| {
 					build = builds.find_first(|{ found: built, .. }| built.key == target.key) ?? crash "every target was built"
-					Spec.runs(plan.parsed).map(|size| { plan, build, size })
+					Spec.runs(plan.parsed).map(|size| { plan, build, size, kept: kept.keep_if(|(for_size, _)| for_size == size).map(|(_, { name, file, .. })| (name, file)) })
 				},
 			).join(),
 		).join()
@@ -135,9 +143,15 @@ Testing := [].{
 		done = Pool.run!(
 			runs,
 			limit,
-			|run| command!(run, options),
+			|run| {
+				file = match options.capture {
+					NoCapture => NoCapture
+					Into(folder) => Into(Testing.capture(folder, run))
+				}
+				command!(run, options.window, file)
+			},
 			|run, ended| {
-				result = judged(run, options, ended)
+				result = judged(run, asked!(run, lower(run, ""))?, ended)
 				if !options.update {
 					report!(result, options)?
 				}
@@ -176,7 +190,7 @@ Testing := [].{
 
 	## A run as reports and the names of its files show it.
 	capture : Str, Run -> Str
-	capture = |folder, { plan, build, size }| "${folder}/${build.found.key}/${stem(plan)}${suffix(size)}.db"
+	capture = |folder, { plan, build, size, .. }| "${folder}/${build.found.key}/${stem(plan)}${suffix(size)}.db"
 }
 
 in_order : Str, Str -> [Before, Same, After]
@@ -201,7 +215,7 @@ suffix = |size|
 	}
 
 title : Testing.Run -> Str
-title = |{ plan, build, size }| {
+title = |{ plan, build, size, .. }| {
 	place = if (plan.owner.key == build.found.key) plan.file else "${plan.file} on ${build.found.name}"
 	match size {
 		Whole => place
@@ -209,21 +223,113 @@ title = |{ plan, build, size }| {
 	}
 }
 
-lower = |run, shots| Spec.lower(run.plan.parsed, { file: stem(run.plan), size: run.size, shots })
+lower = |run, shots| Spec.lower(run.plan.parsed, { file: stem(run.plan), size: run.size, shots, home: run.plan.owner.folder, kept: run.kept })
 
 shots_of : Testing.Run -> Str
-shots_of = |{ plan, build, size }| "${Command.made}/shots/${build.found.key}/${stem(plan)}${suffix(size)}"
+shots_of = |{ plan, build, size, .. }| "${Command.made}/shots/${build.found.key}/${stem(plan)}${suffix(size)}"
 
-command! = |run, options| {
+## The recordings that a specification asks for, each with the size of the run
+## that uses it.
+recorded! : Testing.Plan => Try(List(([Whole, Size(U64)], Testing.Recorded)), _)
+recorded! = |{ parsed, owner, file, .. }| {
+	here = App.here!()?
+	var $recorded = []
+	for { name, from, spec, size, ending } in parsed.recordings {
+		found = App.find!("${owner.folder}/${from}") ? |_| App.unusable("${file} records ${from}, which is not an application")
+		plan = match Testing.plans!([found], [spec])? {
+			[one] => one
+			_ => return Err(App.unusable("${file} records ${from} with ${spec}, which is not one of its specifications"))
+		}
+		if !plan.parsed.recordings.is_empty() {
+			return Err(App.unusable("${file} records ${from} with ${spec}, which needs a recording itself"))
+		}
+		stopped = ending == Stopped
+		for run in Spec.runs(parsed) {
+			sized = match size {
+				EachSize => run
+				Whole => Whole
+				Size(n) => Size(n)
+			}
+			if (sized == Whole) != (plan.parsed.sizes == Once) {
+				return Err(App.unusable("${file} records ${from} with ${spec}, which ${if (sized == Whole) "needs a :size" else "has no sizes"}"))
+			}
+			kept = "${here}/${Command.made}/recordings/${found.key}/${spec}${suffix(sized)}${if (stopped) "-stopped" else ""}.db"
+			$recorded = $recorded.append((run, { name, found, plan, size: sized, file: kept, stopped }))
+		}
+	}
+	Ok($recorded)
+}
+
+## Make each recording once, before the runs that read it.
+keep! : List(Testing.Recorded), List(Testing.Build), Testing.Options => Try({}, _)
+keep! = |wanted, builds, options| {
+	distinct = wanted.fold([], |seen, one| if (seen.any(|other| other.file == one.file)) seen else seen.append(one))
+	run_of = |{ plan, found, size, .. }| {
+		build = builds.find_first(|built| built.found.key == found.key) ?? crash "every application was built"
+		{ plan, build, size, kept: [] }
+	}
+	limit = match options.jobs {
+		Jobs(n) => n
+		Fitting => Pool.room!(500)
+	}
+	_ = Pool.run!(
+		distinct,
+		limit,
+		|one| {
+			for old in [one.file, "${one.file}-wal", "${one.file}-shm"] {
+				_ = Path.delete!(Path.utf8(old))
+			}
+			command!(run_of(one), Bool.False, Into(one.file))
+		},
+		|one, ended| {
+			run = run_of(one)
+			result = judged(run, lower(run, ""), ended)
+			if result.verdict != Passed {
+				report!(result, { ..options, capture: NoCapture })?
+				return Err(App.unusable("the recording ${one.name} can't be made"))
+			}
+			if one.stopped {
+				_ = Reading.sqlite!(one.file, [], "DELETE FROM metadata WHERE key = 'final_state';")?
+			}
+			Ok({})
+		},
+	)?
+	Ok({})
+}
+
+## The steps with the answers of the queries that they expect.
+asked! : Testing.Run, Spec.Lowered => Try(Spec.Lowered, _)
+asked! = |run, lowered| {
+	var $lines = []
+	for { line, step } in lowered.lines {
+		op = match step.op {
+			ExpectQuery(at, query) => {
+				files = query.captures.map(|name| (run.kept.find_first(|(known, _)| known == name) ?? crash "the setup has it").1)
+				id = if (query.id.is_empty()) "" else Reading.sqlite!(files.first() ?? "", ["-readonly", "-list"], "${query.id};")?.trim()
+				tables = match Reading.tables!(files, query.query, id) {
+					Ok(answers) => answers
+					Err(Stop({ message, .. })) => return Err(App.unusable(Judge.located(run.plan.file, { pos: step.pos, message })))
+					Err(other) => return Err(other)
+				}
+				ExpectQuery(at, { ..query, texts: tables.map(Pack.texts).join() })
+			}
+			other => other
+		}
+		$lines = $lines.append({ line, step: { ..step, op } })
+	}
+	Ok({ ..lowered, lines: $lines })
+}
+
+command! : Testing.Run, Bool, [NoCapture, Into(Str)] => Try(Cmd.Command, _)
+command! = |run, window, capture| {
 	here = App.here!()?
 	shots = "${here}/${shots_of(run)}"
 	if run.plan.parsed.steps.any(|{ op, .. }| is_shot(op)) {
 		Path.create_all!(Path.utf8(shots)) ? |_| App.unusable("can't make the directory ${shots}")
 	}
-	recorded = match options.capture {
+	recorded = match capture {
 		NoCapture => []
-		Into(folder) => {
-			file = Testing.capture(folder, run)
+		Into(file) => {
 			parent = Str.join_with(file.split_on("/").drop_last(1), "/")
 			Path.create_all!(Path.utf8(parent)) ? |_| App.unusable("can't make the directory ${parent}")
 			full = Path.absolute!(Path.utf8(file)) ? |_| App.unusable("can't use the directory ${parent}")
@@ -231,7 +337,7 @@ command! = |run, options| {
 		}
 	}
 	assets = App.assets!(run.build.found)
-	args = ["--steps"].concat(assets).concat(if (options.window) [] else ["--headless"]).concat(recorded)
+	args = ["--steps"].concat(assets).concat(if (window) [] else ["--headless"]).concat(recorded)
 	Ok(
 		Cmd.new(OsStr.from_str(run.build.program))
 			.args(args.map(OsStr.from_str))
@@ -251,9 +357,8 @@ is_shot = |op|
 	}
 
 ## What the end of a process says about its run.
-judged : Testing.Run, Testing.Options, _ -> Testing.Done
-judged = |run, _, ended| {
-	lowered = lower(run, "")
+judged : Testing.Run, Spec.Lowered, _ -> Testing.Done
+judged = |run, lowered, ended| {
 	nothing = { seen: [], done: Bool.False }
 	broken = |message| { run, verdict: Unfinished([{ pos: { line: 1, column: 1 }, message }]), seen: nothing, lowered, notes: [] }
 	match ended {

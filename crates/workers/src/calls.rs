@@ -82,7 +82,8 @@ fn end(message: &str, what: &str, failure: Failure) {
     job::call(|job| {
         let work: &dyn Any = job.work();
         if let Some(attempt) = work.downcast_ref::<Attempt>() {
-            eprintln!("roc-gui: worker task {:?} {what}: {message}", attempt.task);
+            let task = &attempt.task;
+            roc_gui_observe::notice(&format!("worker task {task:?} {what}: {message}"));
         }
         Ok(())
     });

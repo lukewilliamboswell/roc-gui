@@ -93,7 +93,10 @@ pub enum Step {
 pub enum World {
     /// Move the clock on by milliseconds.
     AdvanceTime(u64),
-    WriteFile(String, String),
+    /// The path, the text and how many, with `#` for the number of each.
+    WriteFile(String, String, u64),
+    /// The same, with a file of this machine for the text.
+    CopyFile(String, String, u64),
     RemoveFile(String),
     /// Choose in the dialog that is open.
     ChooseFiles(Vec<String>),
@@ -162,6 +165,7 @@ impl Step {
             Self::World(world) => match world {
                 World::AdvanceTime(_) => "advance-time",
                 World::WriteFile(..) => "write-file",
+                World::CopyFile(..) => "copy-file",
                 World::RemoveFile(_) => "remove-file",
                 World::ChooseFiles(_) => "files",
                 World::ChooseFolder(_) => "folder",
@@ -363,7 +367,12 @@ fn world(fields: &[&str]) -> Result<Option<World>, String> {
     };
     Ok(Some(match *fields {
         ["advance-time", ms] => World::AdvanceTime(count(ms)?),
-        ["write-file", path, text] => World::WriteFile(inside(path)?, text.into()),
+        ["write-file", path, text, times] => {
+            World::WriteFile(inside(path)?, text.into(), count(times)?)
+        }
+        ["copy-file", from, path, times] => {
+            World::CopyFile(from.into(), inside(path)?, count(times)?)
+        }
         ["remove-file", path] => World::RemoveFile(inside(path)?),
         ["files", ref paths @ ..] if !paths.is_empty() => {
             let paths = paths.iter().map(|path| inside(path));
@@ -710,7 +719,9 @@ mod tests {
             "files",
             "files\t../a",
             "folder\t/etc",
-            "write-file\ta//b\tx",
+            "write-file\ta//b\tx\t1",
+            "write-file\ta\tx",
+            "copy-file\t/a\t../b\t1",
             "read-file\t.",
             "save-file-at\ta\\\\b",
             "stub-http\thttp://a.test/\t100\t",

@@ -223,6 +223,16 @@ impl Bench {
             .unwrap()
     }
 
+    /// The part of a node that a person can see and reach.
+    pub fn reachable(&mut self, node: u32) -> Option<Bounds<Pixels>> {
+        self.window
+            .update(&mut self.cx, |view, window, _| {
+                let key = view.session().borrow().tree().key(node)?;
+                view.reachable(key, window)
+            })
+            .unwrap()
+    }
+
     pub fn middle(&mut self, node: u32) -> Point<Pixels> {
         self.place(node).expect("the node is drawn").center()
     }

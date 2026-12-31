@@ -21,11 +21,11 @@ FROM (SELECT 1)
 LEFT JOIN metadata AS state ON state.key = 'final_state'
 JOIN (SELECT COALESCE(SUM(omitted), 0) AS rows FROM measurement_status) AS lost;
 
--- 2. What is not in it, and why.
+-- 2. What is not in it.
 SELECT family AS missing, status, reason, omitted
 FROM measurement_status WHERE status <> 'complete' ORDER BY status, family;
 
--- 3. What was recorded, and on what.
+-- 3. The run.
 SELECT key, value FROM metadata WHERE key <> 'final_state' ORDER BY rowid;
 
 -- 4. What recording cost.

@@ -19,8 +19,9 @@ pub use script::Script;
 pub use sqlite::{Full, record_file};
 pub use tables::*;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// Where rows go. Natively that is a SQLite file, and on the web it is a
 /// script that makes the same file.
@@ -40,6 +41,43 @@ pub struct Absent {
     pub reason: &'static str,
 }
 
+thread_local! {
+    /// This thread does something that is not the application's.
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+static CURRENT: OnceLock<Recorder> = OnceLock::new();
+
+/// The recorder of this process, for whoever is given none. It is off unless
+/// `set_current` was called.
+pub fn current() -> Recorder {
+    CURRENT.get().cloned().unwrap_or_default()
+}
+
+/// Make this the recorder of the process. The first one stays.
+pub fn set_current(recorder: Recorder) {
+    let _ = CURRENT.set(recorder);
+}
+
+/// Keep that something was said to the developer, and not what.
+pub fn log(kind: &'static str, text: &str) {
+    let recorder = current();
+    if let Some(at_ns) = recorder.now() {
+        recorder.write(|| Log {
+            id: recorder.id(),
+            at_ns,
+            kind,
+            bytes: text.len() as u64,
+        });
+    }
+}
+
+/// Tell the developer something that does not end the program.
+pub fn notice(text: &str) {
+    log("notice", text);
+    eprintln!("roc-gui: {text}");
+}
+
 /// A handle to the recording of this run, for any thread.
 #[derive(Clone, Default)]
 pub struct Recorder(Option<Arc<Shared>>);
@@ -49,7 +87,6 @@ struct Shared {
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
     began: u64,
     next: AtomicU64,
-    paused: AtomicBool,
     kept: [AtomicU64; Family::ALL.len()],
     omitted: [AtomicU64; Family::ALL.len()],
     absent: Vec<Absent>,
@@ -81,7 +118,6 @@ impl Recorder {
             began: clock(),
             clock,
             next: AtomicU64::new(1),
-            paused: AtomicBool::new(false),
             kept: Default::default(),
             omitted: Default::default(),
             absent,
@@ -92,13 +128,21 @@ impl Recorder {
         for (key, value) in std::iter::once(version).chain(metadata) {
             recorder.write(|| Metadata { key, value });
         }
+        let absent = recorder.0.iter().flat_map(|shared| &shared.absent);
+        for absent in absent {
+            recorder.write(|| MeasurementStatus {
+                family: absent.family,
+                status: absent.status,
+                reason: absent.reason.into(),
+                rows_recorded: 0,
+                omitted: 0,
+            });
+        }
         recorder
     }
 
     fn active(&self) -> Option<&Shared> {
-        self.0
-            .as_deref()
-            .filter(|shared| !shared.paused.load(Ordering::Relaxed))
+        self.0.as_deref().filter(|_| !ASIDE.get())
     }
 
     pub fn is_on(&self) -> bool {
@@ -124,14 +168,12 @@ impl Recorder {
         }
     }
 
-    /// Leave out what `work` does, because it is not the application's.
+    /// Leave out what `work` does on this thread, because it is not the
+    /// application's. Other threads go on with what is.
     pub fn aside<T>(&self, work: impl FnOnce() -> T) -> T {
-        let Some(shared) = self.active() else {
-            return work();
-        };
-        shared.paused.store(true, Ordering::Relaxed);
+        let was = ASIDE.replace(true);
         let result = work();
-        shared.paused.store(false, Ordering::Relaxed);
+        ASIDE.set(was);
         result
     }
 
@@ -203,18 +245,6 @@ impl Recorder {
                 .into(),
             );
         }
-        for absent in &shared.absent {
-            last.push(
-                MeasurementStatus {
-                    family: absent.family,
-                    status: absent.status,
-                    reason: absent.reason.into(),
-                    rows_recorded: 0,
-                    omitted: 0,
-                }
-                .into(),
-            );
-        }
         sink.finish(last)
     }
 }
@@ -256,10 +286,12 @@ impl Drawing {
         self.recorder.now().unwrap_or(self.start_ns)
     }
 
-    /// The frame is painted. `elements` counts what it made, by kind.
+    /// The frame is painted. `drawn` counts its views and the parts that they
+    /// placed, and `elements` what it made, by kind.
     pub fn end(
         mut self,
         stages: Stages,
+        drawn: (usize, usize),
         elements: impl IntoIterator<Item = (&'static str, usize)>,
     ) {
         let recorder = self.recorder.clone();
@@ -272,6 +304,8 @@ impl Drawing {
             layout_request_ns: stages.layout_request_ns,
             prepaint_ns: stages.prepaint_ns,
             paint_ns: stages.paint_ns,
+            views: drawn.0 as u64,
+            parts: drawn.1 as u64,
         });
         for (element, count) in elements {
             if count > 0 {
@@ -378,11 +412,11 @@ mod tests {
         recorder
             .begin_frame()
             .unwrap()
-            .end(Stages::default(), elements);
+            .end(Stages::default(), (2, 1), elements);
         recorder
             .begin_frame()
             .unwrap()
-            .end(Stages::default(), elements);
+            .end(Stages::default(), (2, 1), elements);
         let rows = lock(&kept.0);
         let of = |family| {
             rows.iter()
@@ -396,6 +430,32 @@ mod tests {
         assert_eq!(drawn, [Value::Int(1), Value::Int(3)]);
         assert_eq!(of(Family::Frame).len(), 2);
         assert_eq!(of(Family::FrameElement).len(), 2);
+    }
+
+    #[test]
+    fn only_the_thread_that_steps_aside_is_left_out() {
+        let (recorder, kept) = started();
+        let tick = || Tick {
+            id: recorder.id(),
+            cause: "event",
+            start_ns: 0,
+            end_ns: 1,
+        };
+        recorder.aside(|| {
+            recorder.write(tick);
+            std::thread::scope(|scope| scope.spawn(|| recorder.write(tick)).join().unwrap());
+        });
+        recorder.write(tick);
+        let rows = lock(&kept.0);
+        let ticks = rows.iter().filter(|row| row.family == Family::Tick);
+        assert_eq!(ticks.count(), 2);
+    }
+
+    #[test]
+    fn what_a_run_cannot_measure_is_said_from_the_start() {
+        let (_recorder, kept) = started();
+        let said = |row: &Row| row.family == Family::MeasurementStatus;
+        assert_eq!(lock(&kept.0).iter().filter(|row| said(row)).count(), 1);
     }
 
     #[test]

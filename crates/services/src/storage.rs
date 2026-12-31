@@ -90,7 +90,9 @@ impl Storage {
                     lock(&local.values).insert(key.clone(), value);
                 }
                 Ok(None) => {}
-                Err(reason) => eprintln!("roc-gui: the stored value of {key:?} {reason}"),
+                Err(reason) => {
+                    roc_gui_observe::notice(&format!("the stored value of {key:?} {reason}"));
+                }
             }
         }
         Ok(Self {
@@ -144,7 +146,7 @@ impl Storage {
                     NotWritten::NotPermitted => "the system does not permit it",
                     _ => "the disk refused",
                 };
-                eprintln!("roc-gui: the value of {key:?} is not saved: {why}");
+                roc_gui_observe::notice(&format!("the value of {key:?} is not saved: {why}"));
             }
         });
     }

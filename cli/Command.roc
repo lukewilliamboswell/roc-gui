@@ -1,3 +1,5 @@
+import observatory.Pack
+
 ## The command line. Pure: `parse` says what to do, or why it can't be done.
 Command := [].{
 
@@ -6,7 +8,8 @@ Command := [].{
 	## With `specs` the tool drives the application, and without it a person does.
 	Record : { path : Str, specs : [Person, All, Named(List(Str))], window : Bool, opt : Str, output : Str }
 
-	Query : [Overview, Named(Str)]
+	## `id` is the tick or the frame that the query is about.
+	Query : [Overview, Named({ name : Str, id : Str })]
 
 	Parsed : [
 		Help(Str),
@@ -18,9 +21,6 @@ Command := [].{
 		Compare({ before : Str, after : Str }),
 		Growth({ small : Str, medium : Str, large : Str }),
 	]
-
-	queries : List(Str)
-	queries = ["health", "summary", "ticks", "turns", "commands", "syncs", "frames", "input_latency", "effects", "jobs", "allocations", "resources", "spec_steps", "logs"]
 
 	## Where everything that the tool makes goes, in the current directory.
 	made : Str
@@ -46,14 +46,12 @@ Command := [].{
 				Ok(Dev({ path: one_app(plain)?, opt: opt(given)? }))
 			}
 			["observe", "record", .. as rest] => record(rest)
-			["observe", "query"] | ["observe", "query", "--list"] => Ok(Help("The queries are ${Str.join_with(Command.queries, ", ")}.\nRun `gui observe query CAPTURE` for an overview, or `gui observe query CAPTURE NAME`.\n"))
+			["observe", "query"] | ["observe", "query", "--list"] => Ok(Help(listing))
 			["observe", "query", capture] => Ok(Query({ capture, query: Overview }))
-			["observe", "query", capture, name] =>
-				if Command.queries.contains(name) {
-					Ok(Query({ capture, query: Named(name) }))
-				} else {
-					Err("there is no query ${name}; the queries are ${Str.join_with(Command.queries, ", ")}")
-				}
+			["observe", "query", capture, name] if Pack.needs_id(name) => Err("${name} is about one ${name}; write its number, as in `gui observe query ${capture} ${name} 12`")
+			["observe", "query", capture, name] if Pack.names.contains(name) => Ok(Query({ capture, query: Named({ name, id: "" }) }))
+			["observe", "query", capture, name, id] if Pack.needs_id(name) and U64.from_str(id).is_ok() => Ok(Query({ capture, query: Named({ name, id }) }))
+			["observe", "query", _, name, ..] => Err(if (Pack.names.contains(name)) "write one of\n${observe_usage}" else "there is no query ${name}; the queries are ${Str.join_with(Pack.names, ", ")}")
 			["observe", "compare", before, after] => Ok(Compare({ before, after }))
 			["observe", "growth", small, medium, large] => Ok(Growth({ small, medium, large }))
 			["observe", ..] => Err("write one of\n${observe_usage}")
@@ -115,6 +113,13 @@ dev_usage =
 	\\not build leaves the last one running. Close the window to end.
 	\\
 
+listing : Str
+listing = {
+	width = Pack.names.fold(0, |most, name| if (name.count_utf8_bytes() > most) name.count_utf8_bytes() else most)
+	lines = Pack.all.map(|{ name, question, .. }| "  ${name}${Str.repeat(" ", width - name.count_utf8_bytes() + 2)}${question}")
+	"${Str.join_with(lines, "\n")}\n"
+}
+
 observe_usage : Str
 observe_usage =
 	\\gui observe record [APP]                   you drive it, until you close it
@@ -124,6 +129,7 @@ observe_usage =
 	\\  --output DIR   where captures go, in place of .gui/captures
 	\\  --opt LEVEL    dev (the default), size or speed
 	\\gui observe query CAPTURE [QUERY]          an overview, or one query
+	\\gui observe query CAPTURE tick NUMBER     one tick, or one `frame`
 	\\gui observe query --list                   the queries
 	\\gui observe compare BEFORE AFTER           two captures side by side
 	\\gui observe growth SMALL MEDIUM LARGE      judge a specification's three sizes
@@ -248,6 +254,10 @@ expect Command.parse(["observe", "record", "--all", "--spec", "x"]).is_err()
 
 expect Command.parse(["observe", "query", "c.db", "nope"]).is_err()
 
-expect Command.parse(["observe", "query", "c.db", "turns"]) == Ok(Query({ capture: "c.db", query: Named("turns") }))
+expect Command.parse(["observe", "query", "c.db", "turns"]) == Ok(Query({ capture: "c.db", query: Named({ name: "turns", id: "" }) }))
+
+expect Command.parse(["observe", "query", "c.db", "tick", "12"]) == Ok(Query({ capture: "c.db", query: Named({ name: "tick", id: "12" }) }))
+
+expect [["tick"], ["tick", "a"], ["turns", "1"]].all(|rest| Command.parse(["observe", "query", "c.db"].concat(rest)).is_err())
 
 expect Command.parse(["frobnicate"]).is_err()

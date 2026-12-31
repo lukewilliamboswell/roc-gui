@@ -212,6 +212,32 @@ impl AppView {
         Some(handles.get(&key).copied().unwrap_or(place))
     }
 
+    /// The part of what [`AppView::handle`] tells that a person can see and
+    /// reach: inside the window, and inside every scroll and list around it.
+    pub fn reachable(&self, key: Key, window: &Window) -> Option<Bounds<Pixels>> {
+        let mut seen = self.handle(key)?.intersect(&Bounds {
+            origin: gpui::Point::default(),
+            size: window.viewport_size(),
+        });
+        let session = self.shared.session.borrow();
+        let tree = session.tree();
+        let mut inside = key;
+        while let Some(around) = tree.parent(inside) {
+            match vocabulary::tag(tree.node(around)) {
+                "gui-scroll" | "gui-list" => seen = seen.intersect(&self.place(around)?.bounds),
+                // What these open floats above everything around them.
+                "gui-select" | "gui-menu" => break,
+                "gui-popover" if vocabulary::elements(tree, around).next() != Some(inside) => break,
+                _ => {}
+            }
+            if vocabulary::tag(tree.node(inside)) == "gui-dialog" {
+                break;
+            }
+            inside = around;
+        }
+        (seen.size.width > Pixels::ZERO && seen.size.height > Pixels::ZERO).then_some(seen)
+    }
+
     /// Whether typing goes into a text field.
     pub fn takes_text(&self, window: &Window) -> bool {
         self.focused(window)
@@ -629,17 +655,7 @@ impl AppView {
     /// Take a key press that no control took: a shortcut first, and then Tab,
     /// which moves the focus.
     fn key_down(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let typing = self
-            .focused(window)
-            .and_then(|key| self.shared.editors.borrow().get(&key).cloned());
-        // The input method has the keys until it is done.
-        if typing
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).is_composing())
-        {
-            return;
-        }
-        if self.hear(press, typing.is_some(), window, cx) {
+        if self.offer(press, window, cx) {
             return;
         }
         let held = press.keystroke.modifiers;
@@ -649,6 +665,24 @@ impl AppView {
             window.prevent_default();
             cx.stop_propagation();
         }
+    }
+
+    /// Offer a key press to an input method and to the shortcuts. Answers
+    /// whether one took it.
+    pub(crate) fn offer(
+        &mut self,
+        press: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let typing = self
+            .focused(window)
+            .and_then(|key| self.shared.editors.borrow().get(&key).cloned());
+        // The input method has the keys until it is done.
+        typing
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).is_composing())
+            || self.hear(press, typing.is_some(), window, cx)
     }
 
     /// The element that has the window to itself: the topmost dialog, if there
@@ -804,10 +838,12 @@ fn reveal_in(handle: &gpui::ScrollHandle, across: bool, align: u8, bounds: &mut 
 }
 
 impl Drop for AppView {
-    /// Parts and editors know what they share, which knows them.
+    /// Parts, editors and the scrolling of lists know what they share, which
+    /// knows them.
     fn drop(&mut self) {
         self.shared.parts.borrow_mut().clear();
         self.shared.editors.borrow_mut().clear();
+        self.shared.lists.borrow_mut().clear();
     }
 }
 

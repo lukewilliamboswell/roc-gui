@@ -792,6 +792,7 @@ impl Attempt {
             id: recorder.id(),
             request: self.id,
             kind: self.kind.into(),
+            service: roc_gui_wire::batch::service(self.kind),
             asked_ns,
             started_ns: (started_ns != NOT_STARTED).then_some(started_ns),
             ended_ns,
@@ -828,10 +829,10 @@ impl Attempt {
                 let file = FILES.with(token, &owned, |held| held.file().cloned());
                 let file = file.map_err(|_| Failure::HandleUnavailable)?;
                 let Some(file) = file else {
-                    eprintln!(
-                        "roc-gui: worker task {:?} answered with a file that it has not finished",
+                    roc_gui_observe::notice(&format!(
+                        "worker task {:?} answered with a file that it has not finished",
                         self.task
-                    );
+                    ));
                     return Err(Failure::Contract);
                 };
                 files += 1;

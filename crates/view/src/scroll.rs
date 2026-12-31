@@ -50,6 +50,9 @@ impl Draw<'_> {
         }
         if down {
             view = view.overflow_y_scroll();
+        } else {
+            // A wheel that turns down belongs to what is inside or around it.
+            view = view.restrict_scroll_to_axis();
         }
         let children = node
             .children
@@ -104,8 +107,8 @@ impl Draw<'_> {
             .children(down.then(|| bar(false)))
             .children(across.then(|| bar(true)))
             .track_focus(&focus)
-            .on_key_down(move |press: &KeyDownEvent, _, cx| {
-                if !plain(press) {
+            .on_key_down(move |press: &KeyDownEvent, window, cx| {
+                if !plain(press) || !free(&shared, press, window, cx) {
                     return;
                 }
                 let reach = |across| reach(&handle, across);
@@ -367,8 +370,8 @@ impl Draw<'_> {
             .child(after)
             .child(bar)
             .track_focus(&focus)
-            .on_key_down(move |press: &KeyDownEvent, _, cx| {
-                if !plain(press) {
+            .on_key_down(move |press: &KeyDownEvent, window, cx| {
+                if !plain(press) || !free(&shared, press, window, cx) {
                     return;
                 }
                 if let Some(list) = shared.lists.borrow_mut().get_mut(&key) {
@@ -414,6 +417,19 @@ pub fn scroll_to(handle: &ScrollHandle, across: bool, to: Pixels) {
         offset.y = to;
     }
     handle.set_offset(offset);
+}
+
+/// Whether a key press is free to scroll. A shortcut of the application has it
+/// first, such as one that moves a selection through a list.
+fn free(shared: &Shared, press: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    let taken = shared
+        .app
+        .update(cx, |view, cx| view.offer(press, window, cx))
+        .unwrap_or(true);
+    if taken {
+        cx.stop_propagation();
+    }
+    !taken
 }
 
 /// Where a key scrolls to, and whether that is sideways. `only` is the one

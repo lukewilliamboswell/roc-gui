@@ -1,8 +1,8 @@
 -- frames.sql: what do frames cost, and what caused them?
 
--- 1. The slowest frames. `ticks` are the causes of the changes that a frame
---    was the first to draw. A frame without one was asked for by the window,
---    for example because the pointer moved.
+-- 1. The slowest frames. `caused_by` names the ticks whose changes a frame was
+--    the first to draw. The window asked for a frame without one, for example
+--    because the pointer moved.
 WITH
 made (frame_id, elements) AS (SELECT frame_id, SUM(count) FROM frame_elements GROUP BY frame_id),
 causes (frame_id, ticks) AS (
@@ -16,7 +16,7 @@ SELECT f.id AS frame, ROUND(f.start_ns / 1e6, 2) AS at_ms,
        ROUND(f.layout_request_ns / 1e6, 3) AS layout_request_ms,
        ROUND(f.prepaint_ns / 1e6, 3) AS prepaint_ms,
        ROUND(f.paint_ns / 1e6, 3) AS paint_ms,
-       m.elements, COALESCE(c.ticks, 'the window') AS caused_by
+       m.elements, f.views, f.parts, COALESCE(c.ticks, 'the window') AS caused_by
 FROM frames AS f
 LEFT JOIN made AS m ON m.frame_id = f.id
 LEFT JOIN causes AS c ON c.frame_id = f.id

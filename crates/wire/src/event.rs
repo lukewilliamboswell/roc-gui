@@ -268,6 +268,11 @@ pub fn answer(last: bool, tag: u16, handles: u32, body: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Whether nothing follows an answer.
+pub fn is_last(answer: &[u8]) -> bool {
+    answer.get(1) != Some(&0)
+}
+
 /// Which way a transfer's bytes go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {

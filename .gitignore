@@ -23,7 +23,6 @@ __pycache__
 /.release-out/
 /examples/music-player/fixture/*.wav
 /examples/database-browser/fixture/bookstore.db
-/examples/observatory/fixture/
 .DS_Store
 
 # Agent worktrees

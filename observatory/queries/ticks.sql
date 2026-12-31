@@ -1,5 +1,6 @@
 -- ticks.sql: which ticks took longest, and where did their time go?
--- A tick runs from what caused it to the end of its sync. `other_ms` is the
+
+-- 1. The longest ticks. A tick runs from what caused it to the end of its sync. `other_ms` is the
 -- rest of the time, such as opening the window after mounting.
 WITH
 turned (tick_id, turns, roc_ns, apply_ns) AS (

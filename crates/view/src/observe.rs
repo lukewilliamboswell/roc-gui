@@ -182,7 +182,9 @@ impl Element for Observed {
         // A frame that is dropped before this records nothing.
         if let Some(drawing) = self.drawing.take() {
             let frame = self.made.0.frame.borrow();
-            drawing.end(self.stages, frame.iter().map(|(&tag, &count)| (tag, count)));
+            let drawn = (self.made.0.views.get(), self.made.0.parts.get());
+            let made = frame.iter().map(|(&tag, &count)| (tag, count));
+            drawing.end(self.stages, drawn, made);
         }
     }
 }

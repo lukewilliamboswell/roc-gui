@@ -209,3 +209,102 @@ fn a_list_at_its_start_stays_there_when_it_gets_longer() {
     bench.tell(2, 12, &[]);
     assert_eq!(seen(&mut bench), before);
 }
+
+#[test]
+fn a_shortcut_has_a_key_before_the_list_scrolls() {
+    let mut mount = page(0, 40);
+    mount
+        .element(90, 1, 0, "gui-shortcut")
+        .prop(90, 4, "pa-----9:ArrowDown")
+        .listen_with(90, 40, "keydown", roc_gui_wire::event::kind::KEY, 16);
+    let mut bench = Bench::new(&mount, rows());
+    let heard = |bench: &Bench| {
+        let heard = bench.heard.borrow();
+        heard.iter().filter(|(_, id, _)| *id == 40).count()
+    };
+    for row_or_list in [2, 101] {
+        bench.press("tab");
+        assert_eq!(bench.focused(), Some(row_or_list));
+        let before = heard(&bench);
+        bench.press("down");
+        assert_eq!(heard(&bench), before + 1);
+        assert_eq!(seen(&mut bench)[0], (0, 0.));
+    }
+    bench.press("up");
+    bench.press("pagedown");
+    assert!(seen(&mut bench)[0].0 > 5);
+}
+
+/// The program holds files and folders, which close when it goes.
+#[test]
+fn the_program_goes_with_its_window() {
+    let mut bench = Bench::new(&page(0, 40), rows());
+    seen(&mut bench);
+    let Bench {
+        cx, window, heard, ..
+    } = bench;
+    assert_eq!(std::rc::Rc::strong_count(&heard), 2);
+    cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(std::rc::Rc::strong_count(&heard), 1);
+}
+
+/// A wide list in a scroll across: a wheel that turns down moves the list and
+/// leaves its columns where they are.
+#[test]
+fn a_wheel_down_does_not_scroll_across() {
+    let mut mount = Commands::new();
+    mount
+        .element(1, 0, 0, "gui-window")
+        .element(2, 1, 0, "gui-scroll")
+        .attr(2, "axis", Some("across"))
+        .attr(2, "grow", Some("true"))
+        .element(3, 2, 0, "gui-list")
+        .attr(3, "min-width", Some("4000"))
+        .attr(3, "height", Some("fill"));
+    for id in 10..60 {
+        mount
+            .element(id, 3, 0, "gui-row")
+            .attr(id, "height", Some("40"));
+    }
+    let mut bench = Bench::new(&mount, |_, _, _| Commands::new());
+    bench.draw();
+    let before = bench.place(12).unwrap();
+    bench.wheel(point(px(50.), px(50.)), 40.);
+    bench.draw();
+    let after = bench.place(12).unwrap();
+    assert_eq!(after.origin.x, before.origin.x);
+    assert!(after.origin.y < before.origin.y);
+}
+
+/// What a scroll hides lies over what is below the scroll, where a click would
+/// land on something else.
+#[test]
+fn what_a_scroll_hides_is_out_of_reach() {
+    let mut mount = Commands::new();
+    mount
+        .element(1, 0, 0, "gui-window")
+        .element(2, 1, 0, "gui-scroll")
+        .attr(2, "height", Some("100"))
+        .attr(2, "gap", Some("0"))
+        .element(3, 1, 0, "gui-button")
+        .text(4, 3, 0, "Below");
+    for id in 10..20 {
+        mount
+            .element(id, 2, 0, "gui-row")
+            .attr(id, "height", Some("40"));
+    }
+    let mut bench = Bench::new(&mount, |_, _, _| Commands::new());
+    bench.draw();
+    assert_eq!(bench.reachable(10), bench.place(10));
+    // Half of the third row is in sight, and none of the fourth.
+    assert_eq!(bench.reachable(12).unwrap().size.height, px(20.));
+    assert!(bench.place(13).is_some());
+    assert_eq!(bench.reachable(13), None);
+    assert_eq!(bench.reachable(3), bench.place(3));
+    bench.wheel(point(px(50.), px(50.)), 40.);
+    bench.draw();
+    assert_eq!(bench.reachable(10), None);
+    assert_eq!(bench.reachable(12), bench.place(12));
+}

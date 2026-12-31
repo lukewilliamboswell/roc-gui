@@ -51,6 +51,41 @@ pub const NAMES: [&str; OPCODES] = [
     "UNLISTEN",
 ];
 
+/// What a service does for this kind of request or command, for a recording.
+pub fn service(kind: u16) -> &'static str {
+    match kind {
+        1 => "http",
+        2 | 102 | 103 => "storage",
+        3 | 4 => "timer",
+        8 => "worker job",
+        12 => "http upload",
+        13 => "file digest",
+        16 => "media changes",
+        17 | 104 | 105 => "session storage",
+        19 => "copy text",
+        22 => "environment",
+        59 => "choose files",
+        60 => "choose a folder",
+        61 => "store a file",
+        62 => "stored file",
+        63 => "remove a file",
+        64 => "copy a picture",
+        65 => "save a file",
+        66 => "file changes",
+        184 => "worker stream",
+        185 => "worker preparation",
+        204 => "asset",
+        205 => "remember a file",
+        206 => "remembered file",
+        207 => "forget a file",
+        228 => "open a URL",
+        229 => "open a file",
+        230 => "show a file",
+        232 | 233 => "quit",
+        _ => "unnamed",
+    }
+}
+
 /// A service request or command before the host gives it to a service.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {

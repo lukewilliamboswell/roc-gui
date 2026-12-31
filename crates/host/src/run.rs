@@ -185,8 +185,7 @@ impl Host for Native {
         match left {
             Ok(None) => {}
             Ok(Some(Effect::Notice(text))) => {
-                observing::log("notice", &text);
-                eprintln!("roc-gui: {text}");
+                roc_gui_observe::notice(&text);
             }
             Ok(Some(Effect::Guard(guards))) => self.guards.set(guards),
             Ok(Some(other)) => {
@@ -554,10 +553,10 @@ pub fn main() -> i32 {
     if let Some(native) = kept.take()
         && !native.outside.settle(PATIENCE)
     {
-        eprintln!("roc-gui: the disk took too long, so something may not be saved");
+        roc_gui_observe::notice("the disk took too long, so something may not be saved");
     }
     if let Err(left) = close() {
-        eprintln!("roc-gui: {left}");
+        roc_gui_observe::notice(&left);
         if status.get() == 0 {
             status.set(EXIT_FAULT);
         }
