@@ -3,7 +3,7 @@
 //! is a job that emits numbered updates and waits when told; the page side
 //! takes. After every step it checks `Delivery::check_invariants` (which
 //! holds invBounded) and, here, the invariants that need the history:
-//! invInOrder, invNoneLost (with `Keep::All`), invNoLostWake and
+//! invInOrder, invNoneLost, invNoLostWake and
 //! invNothingAfterClose.
 
 use proptest::prelude::*;
@@ -49,7 +49,6 @@ enum Job {
 
 struct World {
     d: Delivery,
-    keep: Keep,
     job: Job,
     next: u8,
     /// The latch has a fire owed: `take` said wake, or `arm` said wake.
@@ -59,16 +58,12 @@ struct World {
 }
 
 impl World {
-    fn new(keep: Keep) -> Self {
+    fn new() -> Self {
         Self {
-            d: Delivery::new(
-                keep,
-                Limits {
-                    updates: 3,
-                    bytes: 10,
-                },
-            ),
-            keep,
+            d: Delivery::new(Limits {
+                updates: 3,
+                bytes: 10,
+            }),
             job: Job::Running,
             next: 0,
             fire_owed: false,
@@ -83,7 +78,7 @@ impl World {
                 let mut update = vec![self.next; len];
                 update[0] = self.next;
                 match self.d.emit(update) {
-                    Emit::Queued | Emit::Replaced => self.next += 1,
+                    Emit::Queued => self.next += 1,
                     Emit::Held => {
                         self.next += 1;
                         self.job = Job::Holding;
@@ -131,17 +126,15 @@ impl World {
             "out of order: {:?}",
             self.delivered
         );
-        // invNoneLost: keeping every update, none is skipped.
-        if self.keep == Keep::All {
-            assert!(
-                self.delivered
-                    .iter()
-                    .copied()
-                    .eq(0..self.delivered.len() as u8),
-                "lost an update: {:?}",
-                self.delivered
-            );
-        }
+        // invNoneLost: none is skipped.
+        assert!(
+            self.delivered
+                .iter()
+                .copied()
+                .eq(0..self.delivered.len() as u8),
+            "lost an update: {:?}",
+            self.delivered
+        );
         // invNoLostWake: a sleeping job whose update was let in has a fire owed.
         if self.job == Job::Sleeping && self.d.producer() == Producer::Running {
             assert!(self.fire_owed, "lost wake");
@@ -158,10 +151,9 @@ proptest! {
 
     #[test]
     fn every_update_arrives_in_order_and_no_wake_is_lost(
-        keep in prop_oneof![Just(Keep::All), Just(Keep::Latest)],
         actions in prop::collection::vec(action(), 1..80),
     ) {
-        let mut world = World::new(keep);
+        let mut world = World::new();
         for action in &actions {
             world.step(action);
             world.check();
@@ -173,7 +165,7 @@ proptest! {
 /// arrive in order.
 #[test]
 fn paced_updates_then_end() {
-    let mut world = World::new(Keep::All);
+    let mut world = World::new();
     for _ in 0..3 {
         world.step(&Action::Emit { len: 1 });
         world.step(&Action::Take);
@@ -187,7 +179,7 @@ fn paced_updates_then_end() {
 /// The model's `slowPageMakesProducerWaitTest`.
 #[test]
 fn a_slow_page_makes_the_producer_wait() {
-    let mut world = World::new(Keep::All);
+    let mut world = World::new();
     for _ in 0..4 {
         world.step(&Action::Emit { len: 1 });
     }

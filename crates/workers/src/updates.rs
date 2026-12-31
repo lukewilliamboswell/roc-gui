@@ -7,7 +7,7 @@ use crate::job::{Stopped, Waker, wait};
 use crate::lock;
 use crate::pool::Pool;
 use crate::service::{Answer, Outbox, Pending};
-use roc_gui_scheduler::stream::{Arm, Delivery, Emit, Keep, Limits};
+use roc_gui_scheduler::stream::{Arm, Delivery, Emit, Limits};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -99,7 +99,7 @@ impl Updates {
                 every: PAUSE,
             },
             state: Mutex::new(Stream {
-                delivery: Delivery::new(Keep::All, limits),
+                delivery: Delivery::new(limits),
                 turn: Turn::default(),
                 producer: None,
             }),
@@ -111,13 +111,13 @@ impl Updates {
         let emitted = {
             let mut state = lock(&self.state);
             let emitted = state.delivery.emit(update);
-            if emitted != Emit::TooLarge {
+            if matches!(emitted, Emit::Queued | Emit::Held) {
                 self.pace.offer(&mut state.turn, self.clone());
             }
             emitted
         };
         match emitted {
-            Emit::Queued | Emit::Replaced | Emit::Closed => {}
+            Emit::Queued | Emit::Closed => {}
             Emit::TooLarge => return Ok(Err(TooLarge)),
             Emit::Held => {
                 wait(None, |waker| {
@@ -162,11 +162,20 @@ impl Updates {
         if let Some(answer) = self.next() {
             self.pace.outbox.send(answer);
         }
+        self.close();
     }
 
-    /// Nobody reads any more.
+    /// Nobody reads any more. A job that waits for its reader goes on, and what
+    /// it says from now on is dropped.
     pub(crate) fn close(&self) {
-        lock(&self.state).delivery.close();
+        let producer = {
+            let mut state = lock(&self.state);
+            state.delivery.close();
+            state.producer.take()
+        };
+        if let Some(producer) = producer {
+            producer.wake();
+        }
     }
 }
 

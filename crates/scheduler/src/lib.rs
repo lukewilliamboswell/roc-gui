@@ -1,24 +1,16 @@
-//! Worker job scheduling.
+//! Which worker job has a thread, and what a stream has for its reader.
 //!
-//! This crate holds admission, memory, eviction and slices, and the jobs
-//! that wait on the outside world: the active set, the detached waiting
-//! set with its memory pool, the ready set and its re-admission
-//! ([`scheduler`]). `wait_model.rs` drives it with the model's action names
-//! and checks its invariants. It is a pure core: it calls no system function, starts
-//! no thread, reads no clock and owns no global. Its shell
-//! is `roc-gui-workers`.
-//!
-//! [`stream`] is a streaming task's delivery queue: the bounded buffer of
-//! updates a job emitted and the page has not read, and the producer's wait
-//! when it is full. Its model is the `stream_delivery` model.
+//! [`scheduler`] holds the jobs that wait for a slot, take turns on a thread or
+//! wait for the outside world. [`stream`] is the bounded queue of a streaming
+//! task's updates. Both are pure: they call no system function, start no thread,
+//! read no clock and own nothing global. `roc-gui-workers` drives them.
 //!
 //! Ported from roc-native-windows `235419790947`,
-//! `host/crates/host-scheduler`. The action names of its `worker_scheduler`
-//! model match the public transitions of [`scheduler`].
+//! `host/crates/host-scheduler`, without its budget of memory.
 
 pub mod scheduler;
+#[cfg(test)]
+mod scheduler_model;
 pub mod stream;
 #[cfg(test)]
 mod stream_model;
-#[cfg(test)]
-mod wait_model;

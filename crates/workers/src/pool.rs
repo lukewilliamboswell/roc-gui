@@ -15,8 +15,7 @@ use corosensei::{Coroutine, CoroutineResult};
 use roc_gui_reactor::latch::ParkCas;
 use roc_gui_reactor::time::Deadline;
 use roc_gui_scheduler::scheduler::{
-    CancelAction, DeadlineAction, FINISH_BACKSTOP, JobRequest, Limits, MemoryExpect, MemoryLimit,
-    Priority, ReleaseActions, RequestDecision, Scheduler, WaitPlacement, WokenWait,
+    CancelAction, FINISH_BACKSTOP, JobRequest, Limits, Placed, Scheduler, StopAction,
 };
 use std::collections::HashMap;
 use std::collections::hash_map::Entry::{Occupied, Vacant};
@@ -27,15 +26,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// The scheduler can hold jobs back until others free memory. Here only a
-/// job's own limit bounds it, and the system's memory bounds them all.
-const NO_BUDGET: u64 = u64::MAX / 4;
-
 /// How a job runs, beside what it runs.
 #[derive(Clone, Debug, Default)]
 pub struct Terms {
-    /// Names the kind of job.
-    pub task: String,
     pub input_bytes: u64,
     pub timeout: Option<Duration>,
     /// A cancel lets the job end by itself.
@@ -82,7 +75,7 @@ impl Pool {
         let threads = threads.max(1);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
-                scheduler: Scheduler::new(NO_BUDGET, Limits::for_threads(threads)),
+                scheduler: Scheduler::new(Limits::for_threads(threads)),
                 jobs: HashMap::new(),
                 stopped: vec![Vec::new(); threads],
                 next_id: 1,
@@ -124,41 +117,25 @@ impl Pool {
         let mut state = self.shared.lock();
         let id = state.next_id;
         state.next_id = id.checked_add(1).expect("jobs are fewer than 2^32");
-        let decision = state.scheduler.request(
-            JobRequest {
-                id,
-                task: terms.task,
-                input_bytes: terms.input_bytes,
-                memory_expect: MemoryExpect::Bytes(0),
-                memory_limit: MemoryLimit::Unlimited,
-                finish_on_cancel: terms.finish_on_cancel,
-                priority: Priority::Foreground,
-                deadline,
-            },
-            now,
-        );
-        match decision {
-            RequestDecision::Refused => {
-                drop(state);
-                work.end(Ended::Refused, Spent::default());
-            }
-            RequestDecision::Accepted { admitted, .. } => {
-                let job = Arc::new(Job::new(id, work, self.shared.clone()));
-                let finish_on_quit = terms.finish_on_quit;
-                state.jobs.insert(
-                    id,
-                    Entry {
-                        job,
-                        finish_on_quit,
-                    },
-                );
-                if let Some(admitted) = admitted {
-                    self.shared.work[admitted.owner_thread].notify_one();
-                }
-                if let Some(timeout) = terms.timeout {
-                    self.shared.reactor.time_job(clock::after(timeout), id);
-                }
-            }
+        let request = JobRequest {
+            id,
+            input_bytes: terms.input_bytes,
+            finish_on_cancel: terms.finish_on_cancel,
+            deadline,
+        };
+        let Some(placed) = state.scheduler.request(request, now) else {
+            drop(state);
+            work.end(Ended::Refused, Spent::default());
+            return id;
+        };
+        let entry = Entry {
+            job: Arc::new(Job::new(id, work, self.shared.clone())),
+            finish_on_quit: terms.finish_on_quit,
+        };
+        state.jobs.insert(id, entry);
+        self.shared.follow(&placed);
+        if let Some(timeout) = terms.timeout {
+            self.shared.reactor.time_job(clock::after(timeout), id);
         }
         id
     }
@@ -183,18 +160,39 @@ impl Pool {
         self.shared.lock().jobs.len()
     }
 
+    /// Jobs that quitting waits for and that have not ended.
+    pub fn must_finish(&self) -> usize {
+        let state = self.shared.lock();
+        let jobs = state.jobs.values();
+        jobs.filter(|entry| entry.finish_on_quit).count()
+    }
+
+    /// Stop every job but those that quitting waits for.
+    pub fn stop_others(&self) {
+        self.stop_where(|entry| !entry.finish_on_quit);
+    }
+
+    /// Stop every job.
+    pub fn stop_all(&self) {
+        self.stop_where(|_| true);
+    }
+
+    fn stop_where(&self, is_over: impl Fn(&Entry) -> bool) {
+        let ids: Vec<u32> = {
+            let state = self.shared.lock();
+            let over = state.jobs.iter().filter(|(_, entry)| is_over(entry));
+            over.map(|(&id, _)| id).collect()
+        };
+        for id in ids {
+            self.shared.stop(id, Scheduler::stop);
+        }
+    }
+
     /// Stop every job but those that quitting waits for, and wait until all
     /// have ended.
     pub fn close(&self) {
-        let stopping: Vec<u32> = {
-            let mut state = self.shared.lock();
-            state.closed = true;
-            let ends = state.jobs.iter().filter(|(_, entry)| !entry.finish_on_quit);
-            ends.map(|(&id, _)| id).collect()
-        };
-        for id in stopping {
-            self.shared.stop(id, Scheduler::stop);
-        }
+        self.shared.lock().closed = true;
+        self.stop_others();
         let mut state = self.shared.lock();
         while !state.jobs.is_empty() {
             state = wait(&self.shared.empty, state);
@@ -220,67 +218,37 @@ impl Shared {
     }
 
     /// Tell the threads that a scheduler's step gave something to do.
-    fn follow(&self, release: ReleaseActions) {
-        debug_assert!(
-            release.victims.is_empty()
-                && release.woken.is_empty()
-                && release.out_of_memory.is_empty(),
-            "no budget holds a job back"
-        );
-        for job in release.admitted {
-            self.work[job.owner_thread].notify_one();
-        }
-        for job in release.resumed {
-            self.work[job.owner_thread].notify_one();
+    fn follow(&self, placed: &[Placed]) {
+        for job in placed {
+            self.work[job.thread].notify_one();
         }
     }
 
     /// The wait of a parked job is over.
     pub(crate) fn woken(&self, id: u32) {
-        let mut state = self.lock();
-        self.ready(&mut state, id);
+        self.ready(&mut self.lock(), id);
     }
 
     fn ready(&self, state: &mut State, id: u32) {
-        match state.scheduler.woken(id, Instant::now()) {
-            WokenWait::NotWaiting => {}
-            WokenWait::Resume(job, release) => {
-                self.work[job.owner_thread].notify_one();
-                self.follow(release);
-            }
-            WokenWait::Ready(release) => self.follow(release),
-        }
+        self.follow(&state.scheduler.woken(id, Instant::now()));
     }
 
     /// Take a job off its thread until it is woken.
     fn set_aside(&self, state: &mut State, id: u32) -> bool {
-        match state.scheduler.enter_wait(id, Instant::now()) {
-            Some(WaitPlacement::Detached { release } | WaitPlacement::InSlot { release }) => {
-                self.follow(release);
-                true
-            }
-            None => false,
-        }
+        let placed = state.scheduler.enter_wait(id, Instant::now());
+        self.follow(placed.as_deref().unwrap_or_default());
+        placed.is_some()
     }
 
     fn stop(&self, id: u32, how: fn(&mut Scheduler, u32, Instant) -> CancelAction) {
         let mut state = self.lock();
         let ended = match how(&mut state.scheduler, id, Instant::now()) {
-            CancelAction::NotFound => None,
-            CancelAction::DroppedQueued { id } => state.jobs.remove(&id),
-            CancelAction::ClaimAbandon { id, owner_thread } => {
-                self.claim(&mut state, id, owner_thread, Stop::Cancel);
-                None
-            }
-            CancelAction::PreemptAbandon { id, .. } => {
-                interrupt(&state, id, Stop::Cancel);
-                None
-            }
-            CancelAction::ContinueFinish { release } => {
-                self.follow(release);
+            CancelAction::Nothing => None,
+            CancelAction::Finishes => {
                 self.reactor.time_job(clock::after(FINISH_BACKSTOP), id);
                 None
             }
+            CancelAction::Stops(action) => self.end(&mut state, action, Stop::Cancel),
         };
         self.never_ran(state, ended, Ended::Cancelled);
     }
@@ -288,26 +256,26 @@ impl Shared {
     /// End jobs whose time is over.
     pub(crate) fn expire(&self) {
         let mut state = self.lock();
-        let mut ended = Vec::new();
-        for action in state.scheduler.expire_deadlines(Instant::now()) {
-            match action {
-                DeadlineAction::DroppedQueued { id } => ended.extend(state.jobs.remove(&id)),
-                DeadlineAction::ClaimAbandon { id, owner_thread } => {
-                    self.claim(&mut state, id, owner_thread, Stop::Timeout);
-                }
-                DeadlineAction::PreemptAbandon { id, .. } => {
-                    interrupt(&state, id, Stop::Timeout);
-                }
-            }
-        }
+        let actions = state.scheduler.expire_deadlines(Instant::now());
+        let ended = actions
+            .into_iter()
+            .filter_map(|action| self.end(&mut state, action, Stop::Timeout))
+            .collect::<Vec<_>>();
         self.never_ran(state, ended, Ended::TimedOut);
     }
 
-    /// Hand a stopped job that does not run to its thread.
-    fn claim(&self, state: &mut State, id: u32, thread: usize, stop: Stop) {
-        interrupt(state, id, stop);
-        state.stopped[thread].push(id);
-        self.work[thread].notify_one();
+    /// Stop a job, or answer it when it never had a thread.
+    fn end(&self, state: &mut State, action: StopAction, stop: Stop) -> Option<Entry> {
+        match action {
+            StopAction::Dropped { id } => return state.jobs.remove(&id),
+            StopAction::Claim { id, thread } => {
+                interrupt(state, id, stop);
+                state.stopped[thread].push(id);
+                self.work[thread].notify_one();
+            }
+            StopAction::Interrupt { id } => interrupt(state, id, stop),
+        }
+        None
     }
 
     /// Tell those that waited for `jobs`, which never got a thread.
@@ -495,13 +463,7 @@ fn finish(shared: &Arc<Shared>, job: Arc<Job>, ended: Ended) -> MutexGuard<'_, S
     shared.reactor.forget_job(job.id);
     job.work.end(ended, job.spent());
     let mut state = shared.lock();
-    let now = Instant::now();
-    let release = if ended == Ended::Returned {
-        state.scheduler.complete_finish(job.id, now)
-    } else {
-        state.scheduler.complete_abandon(job.id, false, now)
-    };
-    shared.follow(release.unwrap_or_default());
+    shared.follow(&state.scheduler.complete(job.id, Instant::now()));
     // A stop that came while the job ended has put it on this list.
     for stopped in &mut state.stopped {
         stopped.retain(|&id| id != job.id);

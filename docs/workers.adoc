@@ -25,8 +25,15 @@ file or looking up a name, go to at most four further threads.
 A job ends when its code returns or crashes, at its timeout, when the page cancels
 it or when the application quits. The host then frees what the job allocated,
 closes its connections and ends its programs with everything that they started. A
-crash ends only its own job, and the page gets it as an error. `Worker.on_quit`
-and `Worker.on_cancel` let a job finish first.
+crash ends only its own job, and the page gets it as an error.
+
+`on_cancel: Finish` lets a cancelled job go on behind the others on its thread, and
+`on_quit: Finish` makes the application wait for a job before it quits. A stream
+that finishes at quit no longer waits for its reader.
+
+Before that, a job gives up a file, a connection or a program when its code drops
+the last copy. A job at its limit of these waits a moment for one that it has
+already given up, and gets the limit as an error only when none comes free.
 
 A connection that ends in the middle of a write is reset, so that the server does
 not take a part for the whole.

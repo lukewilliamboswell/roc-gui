@@ -8,6 +8,7 @@ use roc_gui_wire::reader::put_str;
 use roc_gui_workers::calls::in_job;
 use roc_gui_workers::grants::{Endpoint, Grants};
 use roc_gui_workers::handles;
+use roc_gui_workers::job::whole;
 use roc_gui_workers::pool::Pool;
 use roc_gui_workers::requests::{Entries, Facts, KINDS, Workers};
 use roc_gui_workers::service::{Answer, Outbox, Services};
@@ -122,6 +123,99 @@ fn run(code: impl Fn() -> Vec<u8> + Send + Sync + 'static) -> Vec<u8> {
     let body = answer.body[4..].to_vec();
     job.close();
     body
+}
+
+// -- Files --
+
+/// A file that the job has built, behind its box.
+fn build(bytes: &[u8]) -> Token {
+    let file = in_job(|call| Ok(call.mint())).unwrap().unwrap();
+    in_job(|call| Ok(call.open(file.0, Vec::new(), Vec::new())));
+    in_job(|call| Ok(call.append(file.0, bytes)));
+    assert_eq!(in_job(|call| Ok(call.finish(file.0))), Some(0));
+    file
+}
+
+/// Roc frees the box of a handle.
+fn free(token: Token) {
+    let start = handles::boxed(token).addr() - 8;
+    whole(|| handles::drop_box(start));
+}
+
+/// Whether so few handles are open soon. The job calls nothing for that.
+fn soon_open(most: u32) -> bool {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let open: u32 = handles::open().iter().map(|(_, count)| count).sum();
+        if open <= most {
+            return true;
+        }
+        if Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_job_gives_up_each_file_when_it_drops_it() {
+    let _turn = turn();
+    run(|| {
+        // More than one job may have at once.
+        for _ in 0..5_000 {
+            free(build(b"some text"));
+        }
+        in_job(|call| Ok(call.clock_monotonic()));
+        assert!(soon_open(0));
+        Vec::new()
+    });
+}
+
+#[test]
+fn what_a_job_asked_for_outlives_the_boxes() {
+    let _turn = turn();
+    run(|| {
+        for by in [1, 2] {
+            let file = build(b"some text");
+            let builder = in_job(|call| Ok(call.mint())).unwrap().unwrap();
+            in_job(|call| Ok(call.open(builder.0, Vec::new(), Vec::new())));
+            let asked = in_job(|call| Ok(call.ask_append(builder.0, file.0, 0, 9)));
+            assert_eq!(asked, Some(0));
+            free(file);
+            if by == 2 {
+                free(builder);
+                // Another call may come in between.
+                in_job(|call| Ok(call.clock_monotonic()));
+            }
+            assert_eq!(in_job(|call| call.wait_read()), Some(Ok(0)));
+            if by == 1 {
+                assert_eq!(in_job(|call| Ok(call.finish(builder.0))), Some(0));
+                assert_eq!(in_job(|call| Ok(call.size(builder.0))), Some(Some(9)));
+                let asked = in_job(|call| Ok(call.ask_read(builder.0, 5, 4)));
+                assert_eq!(asked, Some(0));
+                free(builder);
+                assert_eq!(in_job(|call| call.wait_read()), Some(Ok(0)));
+                let read = in_job(|call| Ok(call.take_read())).unwrap();
+                assert_eq!(read, b"text");
+            }
+            assert!(soon_open(0));
+        }
+        Vec::new()
+    });
+}
+
+#[test]
+fn a_job_that_waits_has_given_up_what_it_dropped() {
+    let _turn = turn();
+    let job = Job::start(|| {
+        free(build(b"some text"));
+        in_job(|call| call.sleep(60_000));
+        unreachable!("nobody waits for a minute");
+    });
+    let begun = Instant::now();
+    while handles::open().is_empty() && begun.elapsed() < Duration::from_millis(100) {}
+    assert!(soon_open(0));
+    job.stop();
 }
 
 // -- Connections --
@@ -351,6 +445,46 @@ fn a_tls_connection_carries_bytes_both_ways_and_checks_the_server() {
     server.join().unwrap().unwrap();
 }
 
+/// The test harness ignores the signal of a broken pipe, and an application's own
+/// `main` starts without that. So this runs itself again as such a program.
+#[test]
+fn a_server_that_has_gone_does_not_end_the_application() {
+    const NAME: &str = "a_server_that_has_gone_does_not_end_the_application";
+    const AGAIN: &str = "ROC_GUI_TEST_AGAIN";
+    let _turn = turn();
+    if std::env::var_os(AGAIN).is_none() {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        let ended = again.args(["--exact", NAME]).env(AGAIN, "").output();
+        let ended = ended.unwrap();
+        assert!(ended.status.success(), "{ended:?}");
+        return;
+    }
+    // SAFETY: this only sets what the system does by default.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    roc_gui_workers::net::survive_broken_pipes();
+    let certified = rcgen::generate_simple_self_signed(["localhost".into()]).unwrap();
+    let mut trusting = vec![2];
+    put_str(&mut trusting, &certified.cert.pem());
+    let (port, server) = tls_server(&certified);
+    run(move || {
+        let server = token(&connect(&to("localhost", port, 5_000, &trusting)));
+        // The server closes after its answer to so much.
+        assert_eq!(write(server, &vec![b'a'; 200_000]), [0]);
+        assert_eq!(line(server).len(), 200_001);
+        let failure = loop {
+            match &write(server, b"more")[..] {
+                [0] => std::thread::sleep(Duration::from_millis(1)),
+                failure => break failure.to_vec(),
+            }
+        };
+        assert!(matches!(failure[..], [72 | 74]), "{failure:?}");
+        // A program has the signal, so that `yes | head` ends.
+        assert_eq!(output(&shell("kill -s PIPE $$", 0)), ended(1, 13, "", ""));
+        Vec::new()
+    });
+    server.join().unwrap().unwrap();
+}
+
 // -- Programs --
 
 /// An order for the shell. `errors` is 0 for a pipe, 1 for nothing and 2 for
@@ -479,6 +613,20 @@ fn a_job_runs_a_limited_number_of_programs() {
         }
         let one_more = in_job(|call| call.cmd_spawn(&shell("exit", 1)));
         assert_eq!(one_more.unwrap().unwrap(), [165, 16, 0, 0, 0, 0, 0, 0, 0]);
+        Vec::new()
+    });
+}
+
+#[test]
+fn a_job_at_its_limit_starts_a_program_for_each_that_it_gives_up() {
+    let _turn = turn();
+    run(|| {
+        let sleeper = shell("exec sleep 60", 1);
+        let mut running: Vec<_> = (0..16).map(|_| Token(spawn(&sleeper))).collect();
+        for _ in 0..30 {
+            free(running.remove(0));
+            running.push(Token(spawn(&sleeper)));
+        }
         Vec::new()
     });
 }

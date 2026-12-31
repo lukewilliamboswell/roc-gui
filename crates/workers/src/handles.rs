@@ -6,20 +6,19 @@
 //! and one thread then destroys the resource.
 
 use crate::lock;
-use roc_gui_handles::guard::Dropped;
 use roc_gui_handles::heap::Heap;
 use roc_gui_handles::memory::{
     CommitFailed, RESERVATION_BYTES, SLOT_BYTES, SlotMemory, locate, slot_offset,
 };
 use roc_gui_handles::reap::ReaperSignal;
-use roc_gui_handles::slot::{Destroy, KindSpec, Owner, RequestKey, Sharing};
+use roc_gui_handles::slot::{Destroy, KindSpec, Owner, Sharing};
 use roc_gui_handles::table::{KindTable, Refused, SendRefused};
 use roc_gui_handles::token::{Kind, Token};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-pub use roc_gui_handles::ledger::{Ledger, OwnerLedger};
+pub use roc_gui_handles::ledger::Ledger;
 pub use roc_gui_handles::{slot, table, token};
 
 /// The start of the range, or zero while nothing is reserved.
@@ -212,7 +211,10 @@ pub fn drop_box(address: usize) {
     let offset = address.wrapping_sub(BASE.load(Ordering::Relaxed));
     let slot = locate(offset).expect("Roc frees a handle at its start");
     match heap().drop_box(slot.0, slot.1) {
-        Ok(Dropped::Retired { .. } | Dropped::Deferred | Dropped::SlotOnly | Dropped::Kept) => {}
+        #[cfg(not(target_family = "wasm"))]
+        Ok(_) => crate::job::dropped_handle(),
+        #[cfg(target_family = "wasm")]
+        Ok(_) => {}
         Err(error) => panic!(
             "Roc freed a handle of kind {} twice: it is {:?}",
             slot.0.0, error.state
@@ -292,10 +294,7 @@ impl Drop for PageHandles {
 /// An owner of its own for what a job opens.
 pub fn new_owner() -> Owner {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
-    Owner::Attempt(slot::AttemptKey {
-        request: RequestKey(0),
-        generation: NEXT.fetch_add(1, Ordering::Relaxed) as u64,
-    })
+    Owner::Job(NEXT.fetch_add(1, Ordering::Relaxed) as u64)
 }
 
 /// How a kind behaves that only one holder can use.

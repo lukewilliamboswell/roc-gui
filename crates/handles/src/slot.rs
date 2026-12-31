@@ -28,28 +28,11 @@ pub enum SlotState {
 /// Who a live slot belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Owner {
-    /// The page, on the engine thread.
+    /// The page, on its own thread.
     Page,
-    /// A worker request: handles the request carried. They outlive an
-    /// attempt that is evicted and run again.
-    Request(RequestKey),
-    /// One attempt of a worker request: handles the attempt opened or
-    /// received in an answer from a hosted call.
-    Attempt(AttemptKey),
-}
-
-/// A worker request: a number the host gives it, unique among requests
-/// that may still own slots.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RequestKey(pub u32);
-
-/// One attempt of a worker request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AttemptKey {
-    /// The request.
-    pub request: RequestKey,
-    /// The attempt's generation, from 0.
-    pub generation: u64,
+    /// A job, or what it prepared for later ones. The host gives each a number
+    /// of its own.
+    Job(u64),
 }
 
 /// Whether a resource may be used by more than one holder.
@@ -72,8 +55,7 @@ pub struct KindSpec {
     pub kind: Kind,
     /// Live plus retired resources of this kind, process-wide.
     pub global_cap: u32,
-    /// Live plus retired resources of this kind owned by one attempt or
-    /// request.
+    /// Live plus retired resources of this kind owned by one job.
     pub per_owner_cap: u32,
     /// Shared or exclusive.
     pub sharing: Sharing,

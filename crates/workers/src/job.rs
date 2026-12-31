@@ -176,6 +176,8 @@ pub(crate) struct Frame {
     /// interrupt the job only at zero.
     inside: AtomicU32,
     seq: Cell<u32>,
+    /// It has dropped a handle that is not given up yet.
+    drops: Cell<bool>,
 }
 
 thread_local! {
@@ -202,6 +204,7 @@ impl Frame {
             yielder: Cell::new(null()),
             inside: AtomicU32::new(1),
             seq: Cell::new(0),
+            drops: Cell::new(false),
         }
     }
 
@@ -256,6 +259,18 @@ impl Frame {
 /// Whether a job has this thread.
 pub fn is_running() -> bool {
     current().is_some()
+}
+
+/// Roc has freed the box of a handle on this thread.
+pub(crate) fn dropped_handle() {
+    if let Some(frame) = current() {
+        frame.drops.set(true);
+    }
+}
+
+/// Whether the running job has dropped handles since this was asked.
+pub(crate) fn take_drops() -> bool {
+    current().is_some_and(|frame| frame.drops.take())
 }
 
 /// Room in the memory of the running job, or `None` when no job runs. This is

@@ -7,9 +7,9 @@
 
 use crate::files::{self, FILES, Held, Part};
 use crate::grants::Grants;
-use crate::handles::{Ledger, OwnerLedger, exclusive, heap, new_owner, register};
+use crate::handles::{Ledger, exclusive, heap, new_owner, register};
 use crate::heap::Heap;
-use crate::job::{Ended, Failure, Spent, Work};
+use crate::job::{self, Ended, Failure, Spent, Stopped, Work};
 use crate::lock;
 use crate::pool::{Pool, Terms};
 pub use crate::question::KINDS;
@@ -20,7 +20,7 @@ use crate::question::{
 use crate::service::{Answer, Outbox, Service};
 use crate::updates::{Report, Updates};
 use roc_gui_handles::slot::{Destroy, Owner, Sharing};
-use roc_gui_handles::table::KindTable;
+use roc_gui_handles::table::{KindTable, Refused};
 use roc_gui_handles::token::{Kind, Token};
 use roc_gui_observe::{Job as JobRow, Recorder};
 use roc_gui_wire::batch::Call;
@@ -38,6 +38,10 @@ const IDLE: usize = 8;
 
 /// Slots that a job may open before the list of them is first tidied.
 const TIDY_AT: usize = 256;
+
+/// How long a job at a limit waits for the end of what was dropped, such as a
+/// program that still has to die.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 static KEPT_INPUTS: LazyLock<Arc<KindTable<KeptHandle>>> =
     LazyLock::new(|| register(exclusive(88, 65_536, 1)));
@@ -105,10 +109,17 @@ pub(crate) struct Central {
     pub(crate) started: Instant,
     outbox: Arc<Outbox>,
     recorder: Recorder,
-    /// The job of each request.
-    jobs: Mutex<HashMap<u64, u32>>,
+    /// The requests whose jobs have not ended. A cancelled one can be here, and
+    /// its id never comes again.
+    jobs: Mutex<HashMap<u64, Open>>,
     /// Oldest first.
     idle: Mutex<Vec<Prepared>>,
+}
+
+struct Open {
+    /// The number that the pool gave the job.
+    job: u32,
+    updates: Option<Arc<Updates>>,
 }
 
 impl Workers {
@@ -142,9 +153,37 @@ impl Workers {
         }
     }
 
-    /// Stop every job but those that quitting waits for, wait for the end of
-    /// all, and give up every prepared state.
+    /// How many jobs quitting still waits for (`on_quit: Finish`). The answer of
+    /// each is in the outbox before it is no longer counted here.
+    pub fn must_finish(&self) -> usize {
+        self.central.pool.must_finish()
+    }
+
+    /// Stop every job but those that quitting waits for. The page can go on to
+    /// take answers and to ask.
+    pub fn stop_others(&self) {
+        self.central.pool.stop_others();
+    }
+
+    /// Stop the jobs that quitting waits for too.
+    pub fn stop_all(&self) {
+        self.central.pool.stop_all();
+    }
+
+    /// The page reads and asks nothing any more. Stop every job but those that
+    /// quitting waits for, wait for the end of all, and give up every prepared
+    /// state.
     pub fn close(&self) {
+        self.stop_others();
+        let updates: Vec<_> = {
+            let mut jobs = lock(&self.central.jobs);
+            jobs.values_mut()
+                .filter_map(|open| open.updates.take())
+                .collect()
+        };
+        for updates in updates {
+            updates.close();
+        }
         self.central.pool.close();
         lock(&self.central.idle).clear();
     }
@@ -256,8 +295,8 @@ impl Workers {
             let mut handles = Vec::with_capacity(files.len());
             for file in files {
                 match instance.mint(&FILES, Held::File(file.clone())) {
-                    Some(token) => handles.push(token),
-                    None => return Ok(Err(Failure::TooManyHandles)),
+                    Ok(token) => handles.push(token),
+                    Err(_) => return Ok(Err(Failure::TooManyHandles)),
                 }
             }
             prepare = Some((payload, handles));
@@ -307,7 +346,6 @@ impl Workers {
             central: central.clone(),
         });
         let terms = Terms {
-            task: question.task.to_owned(),
             input_bytes: question.input.len() as u64,
             timeout: (question.timeout_ms > 0)
                 .then(|| Duration::from_millis(question.timeout_ms.into())),
@@ -317,7 +355,9 @@ impl Workers {
         // The lock keeps the job from ending before it is listed. The pool
         // calls nothing here while it is asked, as it is not full.
         let mut jobs = lock(&central.jobs);
-        jobs.insert(id, central.pool.ask(terms, attempt));
+        let updates = attempt.updates.clone();
+        let job = central.pool.ask(terms, attempt);
+        jobs.insert(id, Open { job, updates });
         Ok(Ok(()))
     }
 
@@ -360,7 +400,7 @@ impl Service for Workers {
     }
 
     fn cancel(&self, id: u64) {
-        let job = lock(&self.central.jobs).get(&id).copied();
+        let job = lock(&self.central.jobs).get(&id).map(|open| open.job);
         if let Some(job) = job {
             self.central.pool.cancel(job);
         }
@@ -487,15 +527,14 @@ impl Instance {
         }
     }
 
-    /// Open a handle, or answer `None` when it has too many.
-    pub(crate) fn mint<T: Destroy + 'static>(
+    fn mint<T: Destroy + 'static>(
         &self,
         table: &KindTable<T>,
         resource: T,
-    ) -> Option<Token> {
-        let token = table.mint(self.owner, resource).ok()?;
+    ) -> Result<Token, Refused<T>> {
+        let token = table.mint(self.owner, resource)?;
         lock(&self.ledger).minted(token.slot_ref());
-        Some(token)
+        Ok(token)
     }
 
     /// Take the page's handles. When one can't be taken, none is.
@@ -555,24 +594,12 @@ impl Instance {
         unsafe { self.heap.sweep() };
         lock(&self.ledger).retire_all();
     }
-
-    /// Close what the job has dropped, but not its files: Roc drops a file's
-    /// box before the last call that reads it.
-    pub(crate) fn publish(&self) {
-        if heap().job_drops_pending() {
-            for &slot in lock(&self.ledger).entries() {
-                if slot.kind != files::KIND {
-                    heap().publish(slot);
-                }
-            }
-        }
-    }
 }
 
-/// One job of the program.
 /// Stands for no start.
 const NOT_STARTED: u64 = u64::MAX;
 
+/// One job of the program.
 pub(crate) struct Attempt {
     pub(crate) id: u64,
     kind: u16,
@@ -673,6 +700,44 @@ impl Work for Attempt {
 }
 
 impl Attempt {
+    /// Give up the handles that the running job has dropped. Roc drops one as
+    /// soon as the call that names it last begins, so that call has looked its
+    /// tokens up by now.
+    pub(crate) fn publish(&self) {
+        // An ask names a builder that only the wait after it looks up.
+        if lock(&self.asked).is_none() && job::take_drops() {
+            lock(&self.instance.ledger).publish();
+        }
+    }
+
+    /// Open a handle for the running job. The error is the limit that the job or
+    /// the application has reached. The call must have looked up all that it
+    /// names.
+    pub(crate) fn mint<T: Destroy + 'static>(
+        &self,
+        table: &KindTable<T>,
+        mut resource: T,
+    ) -> Result<Result<Token, u32>, Stopped> {
+        self.publish();
+        let until = Instant::now() + PATIENCE;
+        loop {
+            match self.instance.mint(table, resource) {
+                Ok(token) => return Ok(Ok(token)),
+                Err(Refused::AtCap {
+                    pending,
+                    limit,
+                    resource: back,
+                }) => {
+                    if !pending || Instant::now() >= until {
+                        return Ok(Err(limit));
+                    }
+                    resource = back;
+                }
+            }
+            job::sleep(Duration::from_millis(1))?;
+        }
+    }
+
     fn record(&self, ended: Ended, spent: Spent) {
         let recorder = &self.central.recorder;
         let (Some(asked_ns), Some(ended_ns)) = (self.asked_ns, recorder.now()) else {

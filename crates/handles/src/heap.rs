@@ -16,7 +16,7 @@
 //!
 //! - **the page**, once the engine's batch has been applied (the batch rule):
 //!   [`Heap::publish_page`];
-//! - **a job attempt**, at its next hosted effect and when its answer has
+//! - **a job**, at the end of its next hosted call and when its answer has
 //!   been read (the answer rule: an answer's tokens stay valid while the
 //!   host reads them, because Roc frees a returned handle's box before the
 //!   host sees the answer): [`crate::ledger::Ledger::publish`];
@@ -26,10 +26,8 @@
 //! retired.
 
 use crate::cell::{
-    self, CARRIED, DROPPED, LIVE, MOVED, PAGE, RELEASED, RETIRED, SlotStack, pack, unpack_link,
+    self, DROPPED, LIVE, MOVED, PAGE, RELEASED, RETIRED, SlotStack, pack, unpack_link,
 };
-use crate::guard::Dropped;
-use crate::ledger::StopRetire;
 use crate::reap::ReaperSignal;
 use crate::slot::{Owner, SlotState};
 use crate::sync::{AtomicI64, Ordering};
@@ -52,8 +50,6 @@ pub struct Heap {
     retire: SlotStack,
     /// Drops of page slots not yet published.
     page_dropped: AtomicI64,
-    /// Drops of job slots not yet published.
-    job_dropped: AtomicI64,
     signal: Arc<dyn ReaperSignal>,
 }
 
@@ -64,7 +60,6 @@ impl Heap {
             kinds: (0..256).map(|_| OnceLock::new()).collect(),
             retire: SlotStack::new(),
             page_dropped: AtomicI64::new(0),
-            job_dropped: AtomicI64::new(0),
             signal,
         }
     }
@@ -85,10 +80,10 @@ impl Heap {
     }
 
     /// `roc_dealloc` of slot `index` of `kind`: mark it dropped, in one
-    /// compare-and-swap, with no lock. A request's slot ([`Dropped::Kept`])
-    /// is not dropped by an attempt's free: a re-run is handed the box
-    /// again.
-    pub fn drop_box(&self, kind: Kind, index: u32) -> Result<Dropped, DoubleFree> {
+    /// compare-and-swap, with no lock. Its owner publishes the drop once
+    /// nothing can still name the slot. A moved slot has no resource any more,
+    /// so only the slot itself is then freed.
+    pub fn drop_box(&self, kind: Kind, index: u32) -> Result<(), DoubleFree> {
         let table = self.kind(kind).ok_or(DoubleFree {
             state: SlotState::Free,
         })?;
@@ -98,16 +93,11 @@ impl Heap {
         let mut word = cell.word.load(Ordering::Acquire);
         loop {
             let flags = cell::flags(word);
-            let dropped = match cell::state(word) {
-                LIVE if flags & DROPPED == 0 && flags & CARRIED != 0 => return Ok(Dropped::Kept),
-                LIVE if flags & DROPPED == 0 => Dropped::Deferred,
-                MOVED if flags & DROPPED == 0 => Dropped::SlotOnly,
-                _ => {
-                    return Err(DoubleFree {
-                        state: cell::public_state(word),
-                    });
-                }
-            };
+            if !matches!(cell::state(word), LIVE | MOVED) || flags & DROPPED != 0 {
+                return Err(DoubleFree {
+                    state: cell::public_state(word),
+                });
+            }
             match cell.word.compare_exchange_weak(
                 word,
                 word | u64::from(DROPPED) << 8,
@@ -115,19 +105,13 @@ impl Heap {
                 Ordering::Acquire,
             ) {
                 Ok(_) => {
-                    self.dropped_counter(flags).fetch_add(1, Ordering::AcqRel);
-                    return Ok(dropped);
+                    if flags & PAGE != 0 {
+                        self.page_dropped.fetch_add(1, Ordering::AcqRel);
+                    }
+                    return Ok(());
                 }
                 Err(now) => word = now,
             }
-        }
-    }
-
-    fn dropped_counter(&self, flags: u8) -> &AtomicI64 {
-        if flags & PAGE != 0 {
-            &self.page_dropped
-        } else {
-            &self.job_dropped
         }
     }
 
@@ -154,9 +138,8 @@ impl Heap {
         {
             return false;
         }
-        if cell::flags(word) & DROPPED != 0 {
-            self.dropped_counter(cell::flags(word))
-                .fetch_sub(1, Ordering::AcqRel);
+        if cell::flags(word) & (PAGE | DROPPED) == PAGE | DROPPED {
+            self.page_dropped.fetch_sub(1, Ordering::AcqRel);
         }
         if self.retire.push(cell, kind, index) {
             self.signal.notify();
@@ -182,11 +165,6 @@ impl Heap {
                 return true;
             }
         }
-    }
-
-    /// Whether any job attempt has a dropped box it has not yet published.
-    pub fn job_drops_pending(&self) -> bool {
-        self.job_dropped.load(Ordering::Acquire) > 0
     }
 
     /// The engine's batch has been applied: publish every page drop since
@@ -218,46 +196,34 @@ impl Heap {
         published
     }
 
-    /// Retire `slot` for its owner `owner` ending (a stop, a finish, an
-    /// eviction, a request that ends): a live slot still `owner`'s at that
-    /// generation is retired, a moved one released. Generations keep a
-    /// slot the owner dropped earlier, since reused by another, alive.
-    pub fn retire_owned(&self, slot: SlotRef, owner: Owner) -> StopRetire {
+    /// Retire `slot` because its owner `owner` has ended or given it up. The
+    /// generation keeps a slot alive that the owner dropped earlier and that
+    /// another has since. Answers whether this retired a resource.
+    pub fn retire_owned(&self, slot: SlotRef, owner: Owner) -> bool {
         let Some(table) = self.kind(slot.kind) else {
-            return StopRetire::Stale;
+            return false;
         };
         let Some(cell) = table.cells().get(slot.index) else {
-            return StopRetire::Stale;
+            return false;
         };
         loop {
             let word = cell.word.load(Ordering::Acquire);
-            if cell::generation(word) != slot.generation {
-                return StopRetire::Stale;
+            if cell::generation(word) != slot.generation
+                || !matches!(cell::state(word), LIVE | MOVED)
+                || table.owner_of(slot.index) != owner
+            {
+                return false;
             }
-            match cell::state(word) {
-                LIVE | MOVED => {}
-                _ => return StopRetire::NotLive,
-            }
-            if table.owner_of(slot.index) != owner {
-                return StopRetire::Stale;
-            }
-            let was_live = cell::state(word) == LIVE;
             if self.retire_word(slot.kind, slot.index, word) {
-                return if was_live {
-                    StopRetire::Retired
-                } else {
-                    StopRetire::NotLive
-                };
+                return cell::state(word) == LIVE;
             }
         }
     }
 
     /// The reaper's step: take the whole retire stack and, for each slot,
-    /// run its kind's destructor (none for a released slot) and free it.
-    /// Answers the kinds that freed slots, for waking jobs waiting at a
-    /// cap. Only the reaper calls this.
-    pub fn reap(&self) -> Vec<Kind> {
-        let mut freed = Vec::new();
+    /// run its kind's destructor (none for a released slot) and free it. Only
+    /// the reaper calls this.
+    pub fn reap(&self) {
         let mut link = self.retire.take();
         while let Some((kind, index)) = unpack_link(link) {
             let table = self.kind(kind).expect("a registered kind");
@@ -268,11 +234,7 @@ impl Heap {
                 .link
                 .load(Ordering::Relaxed);
             table.reap(index);
-            if !freed.contains(&kind) {
-                freed.push(kind);
-            }
         }
-        freed
     }
 
     /// Whether the retire stack holds work for the reaper.

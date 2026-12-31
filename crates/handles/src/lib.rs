@@ -9,9 +9,9 @@
 //! - [`table`]: one kind's slots, owners and resources, and its caps.
 //! - [`heap`]: the registered kinds, the lock-free drop, publication past
 //!   the engine's batch and a job's answer, and the retire stack.
-//! - [`ledger`]: the per-owner lists retired when an owner ends.
-//! - [`guard`], [`reap`], [`memory`], [`slot`]: the seams shared with the
-//!   rest of the host.
+//! - [`ledger`]: what one job holds, which its end retires.
+//! - [`reap`], [`memory`], [`slot`]: the seams shared with the rest of the
+//!   host.
 //!
 //! Ported from roc-native-windows `235419790947`, `host/crates/host-handles`.
 //! `tests/model.rs` drives the core with the actions and invariants of its
@@ -19,7 +19,6 @@
 //! lock-free protocols under `--cfg loom`.
 
 mod cell;
-pub mod guard;
 pub mod heap;
 pub mod ledger;
 pub mod memory;
