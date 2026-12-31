@@ -50,24 +50,6 @@ System := [].{
 	draw_random_bytes! : U64 => Try(List(U8), [TooLarge, WrongContext])
 	draw_random_bytes! = |count| bytes_answer(JobInputHost.random_bytes!(count))
 
-	## The host's answer about the wall clock.
-	wall_answer : List(U8) -> Try(I64, [WrongContext])
-	wall_answer = |answer| number_answer(answer).map_ok(U64.to_i64_wrap)
-
-	## The host's answer about the clock of the waits.
-	mark_answer : List(U8) -> Try(Mark, [WrongContext])
-	mark_answer = |answer| number_answer(answer).map_ok(|ms| Mark.(ms))
-
-	## A host answer that holds random bytes. They are a slice of it, so this
-	## copies nothing.
-	bytes_answer : List(U8) -> Try(List(U8), [TooLarge, WrongContext])
-	bytes_answer = |answer| match answer {
-		[0, ..] => Ok(answer.drop_first(1))
-		[108] => Err(TooLarge)
-		[254] => Err(WrongContext)
-		_ => crash "contract: System.draw_random_bytes! got an unrelated answer"
-	}
-
 	## In a worker task, wait at least `ms` milliseconds, and at most about
 	## 49.7 days (4,294,967,295 ms). Time that the computer is asleep does
 	## not count.
@@ -86,24 +68,42 @@ System := [].{
 	}
 }
 
+## The host's answer about the wall clock.
+wall_answer : List(U8) -> Try(I64, [WrongContext])
+wall_answer = |answer| number_answer(answer).map_ok(U64.to_i64_wrap)
+
+## The host's answer about the clock of the waits.
+mark_answer : List(U8) -> Try(System.Mark, [WrongContext])
+mark_answer = |answer| number_answer(answer).map_ok(|ms| System.Mark.(ms))
+
+## A host answer that holds random bytes. They are a slice of it, so this
+## copies nothing.
+bytes_answer : List(U8) -> Try(List(U8), [TooLarge, WrongContext])
+bytes_answer = |answer| match answer {
+	[0, ..] => Ok(answer.drop_first(1))
+	[108] => Err(TooLarge)
+	[254] => Err(WrongContext)
+	_ => crash "contract: System.draw_random_bytes! got an unrelated answer"
+}
+
 ## A host answer that holds `ms`, one byte a place.
 answer_of : U8, U8 -> List(U8)
 answer_of = |low, high| [0, low, high, 0, 0, 0, 0, 0, 0]
 
-expect System.wall_answer(answer_of(1, 2)) == Ok(513)
+expect wall_answer(answer_of(1, 2)) == Ok(513)
 
-expect System.wall_answer([0, 255, 255, 255, 255, 255, 255, 255, 255]) == Ok(-1)
+expect wall_answer([0, 255, 255, 255, 255, 255, 255, 255, 255]) == Ok(-1)
 
-expect System.wall_answer([254]) == Err(WrongContext)
+expect wall_answer([254]) == Err(WrongContext)
 
-expect System.bytes_answer([0]) == Ok([])
+expect bytes_answer([0]) == Ok([])
 
-expect System.bytes_answer([0, 7, 9]) == Ok([7, 9])
+expect bytes_answer([0, 7, 9]) == Ok([7, 9])
 
-expect System.bytes_answer([108]) == Err(TooLarge)
+expect bytes_answer([108]) == Err(TooLarge)
 
 expect {
-	at = |ms| System.mark_answer(answer_of(ms, 0))
+	at = |ms| mark_answer(answer_of(ms, 0))
 	match (at(4), at(9)) {
 		(Ok(early), Ok(late)) => late.elapsed_ms_since(early) == Ok(5) and early.elapsed_ms_since(late) == Err(OutOfOrder) and early.is_lt(late) and Str.inspect(late) == "System.Mark(9 ms)"
 		_ => False

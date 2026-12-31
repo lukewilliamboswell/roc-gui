@@ -219,6 +219,9 @@ jobs:
       - check
       - development
       - web
+      - host-x64glibc
+      - host-arm64mac
+      - host-x64mingw
       - candidate-x64glibc
       - candidate-arm64mac
       - candidate-x64mingw

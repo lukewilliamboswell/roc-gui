@@ -14,7 +14,7 @@ Image :: { word : Str }.{
 	from_bytes : List(U8) -> Image
 	from_bytes = |bytes| { word: base64(bytes) }
 
-	## The wire word: the bytes in Base64.
+	## The picture as an attribute's text: its bytes in Base64.
 	word : Image -> Str
 	word = |image| image.word
 }

@@ -38,12 +38,9 @@ library record identifies its install path and supporting public or open-source
 evidence. Ownership is reviewed symbol by symbol. Prefix matching,
 framework-name guessing, and archive-wide collection do not establish ownership.
 
-`scripts/audit_macos_archive.py` inventories unresolved references in the
-project-built `libhost.a`. The inventory is intentionally broader than the final
-application: static archives contain members that may be discarded by the final
-link, and dynamically looked-up Objective-C names may not appear as linker
-references. Audit output is evidence for what needs investigation, never an
-automatic input to `interfaces.json`.
+A symbol that the host needs and that no interface has shows when an application
+is linked or started, by name. That name says what needs investigation, and is
+never an automatic input to `interfaces.json`.
 
 `scripts/build_macos_stubs.py` deterministically writes TAPI v4 YAML from the
 reviewed catalog. Generation is offline. It reads no SDK or installed system
@@ -61,16 +58,14 @@ at runtime.
 ## Reviewing a catalog change
 
 1. Build `libhost.a` solely from Roc GUI and its reviewed open-source inputs.
-2. Inventory unresolved references with `audit_macos_archive.py` using the LLVM
-   reader from the Rust toolchain that built the archive.
-3. Compare the inventory with the catalog. For each proposed addition, establish
+2. Link the maintained applications with it and the catalog's interfaces, and
+   list the symbols that are missing.
+3. For each proposed addition, establish
    its exact declaration and owning library from permitted public or open-source
    evidence. Record precise URLs and pinned revisions.
 4. Review the change to `interfaces.json` manually. Catalog entries do not come
-   from symbol prefixes, linker diagnostics, installed SDK contents, or
-   the audit inventory.
-5. Generate candidate interfaces offline and run the generator and archive-audit
-   tests.
+   from symbol prefixes, linker diagnostics or installed SDK contents.
+5. Generate candidate interfaces offline and run the generator's tests.
 6. Final-link every maintained Roc GUI application with the selected host and
    candidate interfaces, then run its semantic specifications and native GPUI
    smoke test.

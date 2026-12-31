@@ -193,7 +193,9 @@ Boot := [].{
 	## Values read at boot are declared here; worker tasks are added with
 	## `with_workers`. Defaults let a caller name only what differs. `zone_days`
 	## declares the zone probe span on each side of mount (default 366, at most
-	## 7305); zero requests only the offset at mount.
+	## 7305); zero requests only the offset at mount. `max_inflight` is how many
+	## requests may be open: one more is answered `Refused` and not made. As many
+	## subscriptions may be open besides.
 	ProgramProps := {
 		storage_keys : List(Str) ?? [],
 		max_inflight : U64 ?? 32,

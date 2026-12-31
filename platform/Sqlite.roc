@@ -210,7 +210,7 @@ Sqlite := [].{
 		## Run one read-only statement and copy its rows.
 		query! : Db, QueryProps => Try(QueryResult, QueryError)
 		query! = |db, { sql, params, max_rows }| {
-			read_rows(run!(db, [0] |> ServiceWire.put_u32(max_rows) |> ServiceWire.put_str(sql) |> put_cells(params))?, Sqlite.decode_rows)
+			read_rows(run!(db, [0] |> ServiceWire.put_u32(max_rows) |> ServiceWire.put_str(sql) |> put_cells(params))?, decode_rows)
 		}
 
 		## Run one statement that has no result columns.
@@ -306,67 +306,66 @@ Sqlite := [].{
 		to_inspect : Db -> Str
 		to_inspect = |_| "Db"
 	}
+}
 
-	## Private to the platform's tests: the wire of a cell and of a result.
-	put_cell : List(U8), Cell -> List(U8)
-	put_cell = |bytes, cell| match cell {
-		Null => bytes.append(0)
-		Int(value) => bytes.append(1) |> ServiceWire.put_i64(value)
-		Real(value) => bytes.append(2) |> ServiceWire.put_u64(value.to_bits())
-		Text(value) => bytes.append(3) |> ServiceWire.put_str(value)
-		Blob(value) => (bytes.append(4) |> ServiceWire.put_u32(value.len().to_u32_wrap())).concat(value)
+put_cell : List(U8), Sqlite.Cell -> List(U8)
+put_cell = |bytes, cell| match cell {
+	Null => bytes.append(0)
+	Int(value) => bytes.append(1) |> ServiceWire.put_i64(value)
+	Real(value) => bytes.append(2) |> ServiceWire.put_u64(value.to_bits())
+	Text(value) => bytes.append(3) |> ServiceWire.put_str(value)
+	Blob(value) => (bytes.append(4) |> ServiceWire.put_u32(value.len().to_u32_wrap())).concat(value)
+}
+
+decode_rows : List(U8) -> Try(Sqlite.QueryResult, [Malformed, BadUtf8])
+decode_rows = |bytes| {
+	{ result, ending } = decode_some(bytes)?
+	match ending {
+		Whole => Ok(result)
+		BadText => Err(BadUtf8)
 	}
+}
 
-	decode_rows : List(U8) -> Try(QueryResult, [Malformed, BadUtf8])
-	decode_rows = |bytes| {
-		{ result, ending } = decode_some(bytes)?
-		match ending {
-			Whole => Ok(result)
-			BadText => Err(BadUtf8)
-		}
+## The rows before the first text that is not UTF-8.
+decode_some : List(U8) -> Try({ result : Sqlite.QueryResult, ending : [Whole, BadText] }, [Malformed, BadUtf8])
+decode_some = |bytes| {
+	completeness = match bytes.get(0) {
+		Ok(0) => Complete
+		Ok(1) => Truncated
+		_ => return Err(Malformed)
 	}
-
-	## The rows before the first text that is not UTF-8.
-	decode_some : List(U8) -> Try({ result : QueryResult, ending : [Whole, BadText] }, [Malformed, BadUtf8])
-	decode_some = |bytes| {
-		completeness = match bytes.get(0) {
-			Ok(0) => Complete
-			Ok(1) => Truncated
-			_ => return Err(Malformed)
-		}
-		width = (ServiceWire.get_u32(bytes, 1) ? |_| Malformed).to_u64()
-		height = (ServiceWire.get_u32(bytes, 5) ? |_| Malformed).to_u64()
-		if width == 0 or width > bytes.len() or height > bytes.len() {
-			return Err(Malformed)
-		}
-		var $at = 9.U64
-		var $columns = List.with_capacity(width)
-		# TODO(range-loop)
-		while $columns.len() < width {
-			{ text, after } = read_text(bytes, $at)?
-			$columns = $columns.append(text)
-			$at = after
-		}
-		var $rows = List.with_capacity(height)
-		while $rows.len() < height {
-			var $row = List.with_capacity(width)
-			while $row.len() < width {
-				match read_cell(bytes, $at) {
-					Ok({ cell, after }) => {
-						$row = $row.append(cell)
-						$at = after
-					}
-					Err(BadUtf8) => return Ok({ result: { columns: $columns, rows: Rows.from_list($rows), completeness }, ending: BadText })
-					Err(Malformed) => return Err(Malformed)
+	width = (ServiceWire.get_u32(bytes, 1) ? |_| Malformed).to_u64()
+	height = (ServiceWire.get_u32(bytes, 5) ? |_| Malformed).to_u64()
+	if width == 0 or width > bytes.len() or height > bytes.len() {
+		return Err(Malformed)
+	}
+	var $at = 9.U64
+	var $columns = List.with_capacity(width)
+	# TODO(range-loop)
+	while $columns.len() < width {
+		{ text, after } = read_text(bytes, $at)?
+		$columns = $columns.append(text)
+		$at = after
+	}
+	var $rows = List.with_capacity(height)
+	while $rows.len() < height {
+		var $row = List.with_capacity(width)
+		while $row.len() < width {
+			match read_cell(bytes, $at) {
+				Ok({ cell, after }) => {
+					$row = $row.append(cell)
+					$at = after
 				}
+				Err(BadUtf8) => return Ok({ result: { columns: $columns, rows: Sqlite.Rows.from_list($rows), completeness }, ending: BadText })
+				Err(Malformed) => return Err(Malformed)
 			}
-			$rows = $rows.append($row)
 		}
-		if $at == bytes.len() {
-			Ok({ result: { columns: $columns, rows: Rows.from_list($rows), completeness }, ending: Whole })
-		} else {
-			Err(Malformed)
-		}
+		$rows = $rows.append($row)
+	}
+	if $at == bytes.len() {
+		Ok({ result: { columns: $columns, rows: Sqlite.Rows.from_list($rows), completeness }, ending: Whole })
+	} else {
+		Err(Malformed)
 	}
 }
 
@@ -375,7 +374,7 @@ Sqlite := [].{
 pack : List(Sqlite.Row) -> List(U8)
 pack = |rows| rows.fold(
 	[] |> ServiceWire.put_u32(rows.len().to_u32_wrap()),
-	|bytes, row| row.fold(bytes |> ServiceWire.put_u32(row.len().to_u32_wrap()), Sqlite.put_cell),
+	|bytes, row| row.fold(bytes |> ServiceWire.put_u32(row.len().to_u32_wrap()), put_cell),
 )
 
 unpack : List(U8) -> Try(List(Sqlite.Row), [Malformed, BadUtf8])
@@ -539,7 +538,7 @@ first_piece! = |db, request| {
 
 piece : List(U8), After -> Try((Sqlite.Rows, After), Sqlite.QueryError)
 piece = |bytes, next| {
-	{ result, ending } = read_rows(bytes, Sqlite.decode_some)?
+	{ result, ending } = read_rows(bytes, decode_some)?
 	after = match ending {
 		BadText => Fails(Refused(BadUtf8))
 		Whole => if (result.completeness == Complete) Ended else next
@@ -646,7 +645,7 @@ decode_changes : List(U8) -> Sqlite.Changes
 decode_changes = |bytes| { rows_affected: number(bytes, 0), last_insert_rowid: number(bytes, 8).to_i64_wrap() }
 
 put_cells : List(U8), List(Sqlite.Cell) -> List(U8)
-put_cells = |bytes, cells| cells.fold(bytes |> ServiceWire.put_u32(cells.len().to_u32_wrap()), Sqlite.put_cell)
+put_cells = |bytes, cells| cells.fold(bytes |> ServiceWire.put_u32(cells.len().to_u32_wrap()), put_cell)
 
 read_text : List(U8), U64 -> Try({ text : Str, after : U64 }, [Malformed, BadUtf8])
 read_text = |bytes, at| match ServiceWire.get_str(bytes, at) {
@@ -683,14 +682,14 @@ read_cell = |bytes, at| {
 result_bytes : { completeness : U8, columns : List(Str), rows : List(Sqlite.Row) } -> List(U8)
 result_bytes = |{ completeness, columns, rows }| {
 	head = [completeness] |> ServiceWire.put_u32(columns.len().to_u32_wrap()) |> ServiceWire.put_u32(rows.len().to_u32_wrap())
-	rows.fold(columns.fold(head, ServiceWire.put_str), |bytes, row| row.fold(bytes, Sqlite.put_cell))
+	rows.fold(columns.fold(head, ServiceWire.put_str), |bytes, row| row.fold(bytes, put_cell))
 }
 
 ## Every storage class comes back as it was sent.
 expect {
 	row = [Null, Int(-2), Real(0.25), Text("Événement"), Blob([0, 255]), Blob([])]
 	columns = ["a", "b", "c", "d", "e", "f"]
-	Sqlite.decode_rows(result_bytes({ completeness: 1, columns, rows: [row, row] })) == Ok({ columns, rows: Sqlite.Rows.from_list([row, row]), completeness: Truncated })
+	decode_rows(result_bytes({ completeness: 1, columns, rows: [row, row] })) == Ok({ columns, rows: Sqlite.Rows.from_list([row, row]), completeness: Truncated })
 }
 
 ## Rows of any width cross to the page as they were.
@@ -702,20 +701,20 @@ expect {
 ## A short result, an unknown cell and bytes left over are malformed.
 expect {
 	head = [0] |> ServiceWire.put_u32(1) |> ServiceWire.put_u32(1) |> ServiceWire.put_str("x")
-	[[0, 1], head, head.append(8), head.concat([4, 2, 0, 0, 0, 1]), head.concat([0, 0])].all(|bytes| Sqlite.decode_rows(bytes) == Err(Malformed))
+	[[0, 1], head, head.append(8), head.concat([4, 2, 0, 0, 0, 1]), head.concat([0, 0])].all(|bytes| decode_rows(bytes) == Err(Malformed))
 }
 
 ## Text that is not UTF-8 is refused, and never changed.
 expect {
 	head = [0] |> ServiceWire.put_u32(1) |> ServiceWire.put_u32(1) |> ServiceWire.put_str("x")
-	Sqlite.decode_rows(head.concat([3, 1, 0, 0, 0, 255])) == Err(BadUtf8)
+	decode_rows(head.concat([3, 1, 0, 0, 0, 255])) == Err(BadUtf8)
 }
 
 ## A stream gives the rows before such a text, and then the refusal.
 expect {
 	head = [0] |> ServiceWire.put_u32(1) |> ServiceWire.put_u32(2) |> ServiceWire.put_str("x")
-	bytes = Sqlite.put_cell(head, Int(7)).concat([3, 1, 0, 0, 0, 255])
-	Sqlite.decode_some(bytes) == Ok({ result: { columns: ["x"], rows: Sqlite.Rows.from_list([[Int(7)]]), completeness: Complete }, ending: BadText })
+	bytes = put_cell(head, Int(7)).concat([3, 1, 0, 0, 0, 255])
+	decode_some(bytes) == Ok({ result: { columns: ["x"], rows: Sqlite.Rows.from_list([[Int(7)]]), completeness: Complete }, ending: BadText })
 }
 
 ## A database's name cannot leave the app's folder.

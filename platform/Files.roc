@@ -186,7 +186,7 @@ Files := [].{
 	##
 	## Disposal drops the answer: a dialog that is still open stays until the user
 	## closes it, and what they choose there is not delivered. So ask from a sender of the store
-	## (`Engine.on_post`), which stays, and not from a view that can go.
+	## (`Signals.on_post`), which stays, and not from a view that can go.
 	pick_files : PickFilesProps -> Effect.Ask(PickFilesResult, PickFilesError)
 	pick_files = GivenInternal.pick_files
 
@@ -230,8 +230,8 @@ Files := [].{
 	SaveResult : FileInternal.SaveResult
 
 	## Why nothing was saved. `InvalidName`: the suggested name is empty,
-	## `.` or `..`, is over 255 bytes of UTF-8, or has a `/`, a `:` or a
-	## zero byte. `Unreadable`: the file, or one that it came from, changed
+	## `.` or `..`, is over 255 bytes of UTF-8, or has a `/` or a zero byte.
+	## Every name that a file of the user has will do. `Unreadable`: the file, or one that it came from, changed
 	## since the app received it. `AccessDenied`: the app may not write
 	## there. `TooManyHandles`: the page holds as many files as it can, so
 	## it could not hold the saved one. `Unavailable`: the disk refused, or

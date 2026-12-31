@@ -83,7 +83,7 @@ dark = "(prefers-color-scheme: dark)"
 
 main : Tea.Program(Model, Msg)
 main = Tea.program_boot(
-	{ storage_keys: ["note"], session_keys: ["draft"], env_vars: ["SERVICE_CHECK_NAME"], media: [dark] },
+	{ storage_keys: ["note"], session_keys: ["draft"], env_vars: ["SERVICE_CHECK_NAME"], media: [dark], max_inflight: 128 },
 	{ init, update, view, subscriptions },
 ).with_id("roc-gui.examples.service-check").with_workers([
 	check.registration(),

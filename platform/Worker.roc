@@ -9,7 +9,7 @@ import engine.Engine exposing [Elem, In, Signal]
 import FileWire as Wire
 import engine.WireCodec
 
-## Typed jobs on worker threads. Register a task with `Engine.Program.with_workers`
+## Typed jobs on worker threads. Register a task with `with_workers`
 ## and use its `ask` in an effect site, or follow its answers with `resource`.
 ## Workers can carry file handles, and a preparation can reuse state between jobs.
 Worker := [].{
@@ -18,8 +18,8 @@ Worker := [].{
 	##
 	## - `Failed(error)` carries the error that `run!` returned.
 	## - `NotSent(why)` and `Refused` mean that no job got the request, and that
-	##   this request took no handle. `Refused` means the engine
-	##   reached its in-flight request limit.
+	##   this request took no handle. `Refused` means that
+	##   as many requests as `max_inflight` allows were waiting.
 	## - `Timeout` means the deadline expired.
 	## - `TooDeep` means the result exceeded 128 nested levels of
 	##   lists, sets, dictionaries, records, tuples, tags with a payload or files.
@@ -85,7 +85,7 @@ Worker := [].{
 	## - `timeout`: `Ms(ms)` stops a job that has not answered `ms`
 	##   milliseconds after it was requested and answers `Timeout`; the time a
 	##   request waits for a free worker counts. `ms` can be as long as
-	##   `Engine.Milliseconds` allows. `Unlimited`, the default, lets a job run
+	##   `Clock.Milliseconds` allows. `Unlimited`, the default, lets a job run
 	##   until it answers or its site stops it. `Ms(0)` is a contract error; use
 	##   `Unlimited` explicitly for no timeout.
 	## - `on_dispose`: what disposing the site that asked for a job does to
@@ -133,7 +133,7 @@ Worker := [].{
 		entry! : (List(U8), List(WorkerRuntime.Handle) => List(U8)),
 	}.{
 
-		## The task's entry for `Engine.Program.with_workers`. Register each task
+		## The task's entry for `with_workers`. Register each task
 		## once, in the `Program` the app binds as `main`: a name registered
 		## twice is a contract error when the app mounts, and a request for a
 		## task that is not registered is a contract error naming it and the
@@ -141,7 +141,11 @@ Worker := [].{
 		registration : Task(input, output, error) -> WorkerRuntime.Registration
 		registration = |t| WorkerRuntime.registration(t.name, t.entry!)
 
-		## Ask for a job and carry this task's output reader with its input.
+		## Ask for a job on `input`. The input is encoded when the request is made,
+		## and later changes to the state it came from do not reach the job. The
+		## files it holds go as handles. An input nested past 128 levels is not sent,
+		## and the answer is `TooDeep`. One with two NaN keys in a dictionary isn't
+		## either, and the answer is `NanKeys`.
 		ask : Task(input, output, error), input -> Effect.Ask(output, Error(error))
 		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
@@ -151,29 +155,20 @@ Worker := [].{
 		name : Task(input, output, error) -> Str
 		name = |t| t.name
 
-		## The raw request of a job on `input`, for the asker protocol and pure
-		## tests. Use `ask` in a typed plan. The input is encoded when the request is
-		## issued, and later changes to the state it came from do not reach
-		## the job. The files it holds travel as handles. An input nested past
-		## the payload bound is not sent: the request is refused, and its result
-		## is `TooDeep`; one with two NaN keys in a dictionary likewise, and its
-		## result is `NanKeys`.
+		## The request behind `ask`, for `resource` and `gather`.
 		request : Task(input, output, error), input -> Engine.Request
 		request = |t, input| match (t.send)(input) {
 			Ok({ bytes, handles }) => WorkerRuntime.request({ task: t.name, input: bytes, handles, timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: t.on_dispose, on_cancel: t.on_cancel, prepared: Unprepared, refusal: None })
 			Err(why) => WorkerRuntime.request({ task: t.name, input: [], handles: [], timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: t.on_dispose, on_cancel: t.on_cancel, prepared: Unprepared, refusal: refusal_of(why) })
 		}
 
-		## Read a raw result through the task's declared protocol: the
-		## task's output, whose files are now handles the page holds, or why
-		## there is none (see [Error]). A result that is not from a worker
-		## request is a contract error.
+		## The answer behind `ask`, for `resource` and `gather`.
 		result : Task(input, output, error), Engine.Result -> Try(output, Error(error))
 		result = |t, res| answered(res, t.receive)
 	}
 
 	## Create a worker task that runs `run!` once per job and returns
-	## one result. Register it with `Engine.Program.with_workers`. Choose a name unique across all tasks and
+	## one result. Register it with `with_workers`. Choose a name unique across all tasks and
 	## preparations. The input, output and error types must implement
 	## `Wire.Sendable`. Files pass as handles.
 	task : TaskProps(input, output, error) -> Task(input, output, error)
@@ -203,7 +198,7 @@ Worker := [].{
 	## for an HTTP request:
 	##
 	## ```roc
-	## Engine.react(imported).with_progress({ every_ms: 100 }, Engine.react_progress(|asked, transfer| …))
+	## Signals.react(imported).with_progress({ every_ms: 100 }, Signals.react_progress(|asked, transfer| …))
 	## ```
 	##
 	## Report as often as you like. It never waits, and a page that doesn't ask pays
@@ -268,7 +263,7 @@ Worker := [].{
 		entry! : (List(U8), List(WorkerRuntime.Handle) => List(U8)),
 	}.{
 
-		## The task's entry for `Engine.Program.with_workers`, beside those of tasks.
+		## The task's entry for `with_workers`, beside those of tasks.
 		registration : StreamTask(input, update, error) -> WorkerRuntime.Registration
 		registration = |t| WorkerRuntime.registration(t.name, t.entry!)
 
@@ -280,22 +275,7 @@ Worker := [].{
 		## order. The stream ends after `Ended` or an `Err`, and disposing the site
 		## stops its job, unless the task says `on_quit: Finish`.
 		ask : StreamTask(input, update, error), input -> Effect.Ask(Frame(update), StreamError(error))
-		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
-
-		## The raw request, as `Task.request`. It holds one place of the engine's
-		## in-flight bound until the stream ends.
-		request : StreamTask(input, update, error), input -> Engine.Request
-		request = |t, input| {
-			props = |bytes, handles, refusal| { task: t.name, input: bytes, handles, timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: Stop, on_cancel: Stop, prepared: Unprepared, refusal }
-			match (t.send)(input) {
-				Ok({ bytes, handles }) => WorkerRuntime.stream_request(props(bytes, handles, None))
-				Err(why) => WorkerRuntime.stream_request(props([], [], refusal_of(why)))
-			}
-		}
-
-		## Read one raw result of a `request`.
-		result : StreamTask(input, update, error), Engine.Result -> Try(Frame(update), StreamError(error))
-		result = |t, res| frame_of(WorkerRuntime.stream_outcome(res), t.receive_update, t.receive)
+		ask = |t, input| EngineHost.make_ask(stream_request(t, input), |raw| stream_result(t, raw))
 	}
 
 	## Create a task that sends the page a sequence of updates while it runs.
@@ -341,7 +321,7 @@ Worker := [].{
 
 	## `resource(task, input, body)` follows the task's answers as `input`
 	## changes. It gives `body` a signal holding the task's answer for the
-	## current input, an `Engine.Remote(output, Worker.Error(error))`.
+	## current input, an `Signals.Remote(output, Worker.Error(error))`.
 	##
 	## The job for the first input starts at mount. When `input` changes to an
 	## unequal value, the job for the old one is stopped and one for the new
@@ -352,8 +332,7 @@ Worker := [].{
 	## input changes. Disposing the site stops its job. Readers of the layer do
 	## no work while it is unchanged.
 	##
-	## `task` is a [Task] or a preparation's [PreparedTask]: anything with
-	## `request` and `result`.
+	## `task` is a [Task] or a preparation's [PreparedTask].
 	resource : work, Signal(ctx, input), (Signal(In(ctx, Engine.Remote(output, Error(error))), Engine.Remote(output, Error(error))) -> Elem(In(ctx, Engine.Remote(output, Error(error))))) -> Elem(ctx)
 		where [work.request : work, input -> Engine.Request, work.result : work, Engine.Result -> Try(output, Error(error)), input.is_eq : input, input -> Bool, output.is_eq : output, output -> Bool, error.is_eq : error, error -> Bool]
 	resource = |work, input, body| Engine.resource(input, EngineHost.follow(work), body)
@@ -367,7 +346,7 @@ Worker := [].{
 
 	## `gather(task, inputs, body)` asks the task one job per input (the
 	## shards, ranges or batches of one question, which the pool spreads
-	## over its workers) and gives `body` an `Engine.Gathered` layer: each
+	## over its workers) and gives `body` an `Signals.Gathered` layer: each
 	## job's state as it settles, and the whole list in input order once
 	## every job has answered. A new list of inputs stops the old
 	## question's jobs, as `resource` does; with `on_cancel: Finish` a worker
@@ -516,16 +495,13 @@ Worker := [].{
 		name : PreparedTask(init, state, input, output, error) -> Str
 		name = |t| t.name
 
-		## Ask over a preparation with this task's own result reader retained.
+		## Ask for a job on `input` over what the preparation makes of `init`. Both are
+		## encoded when the request is made. One that can't be sent is answered as
+		## for `Task.ask`, and a `Value` past 64 KiB with `NotSent(TooLarge(_))`.
 		ask : PreparedTask(init, state, input, output, error), Question(init, input) -> Effect.Ask(output, Error(error))
 		ask = |t, input| EngineHost.make_ask(t.request(input), |raw| t.result(raw))
 
-		## The raw request to run the task on `input` over the preparation's
-		## `init`, for the asker protocol and pure tests. Both are snapshots,
-		## encoded when the request is made. Use `ask` in a typed plan. If
-		## either is nested past the payload bound, nothing is sent and the
-		## result is `TooDeep`; if either holds two NaN keys in a dictionary,
-		## `NanKeys`. A `Value` past 64 KiB is `NotSent(TooLarge(_))`.
+		## The request behind `ask`, for `resource` and `gather`.
 		request : PreparedTask(init, state, input, output, error), Question(init, input) -> Engine.Request
 		request = |t, { init, input }| {
 			framed = |bytes, handles, prepared, refusal| WorkerRuntime.request({ task: t.name, input: bytes, handles, timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: t.on_dispose, on_cancel: t.on_cancel, prepared, refusal })
@@ -544,10 +520,28 @@ Worker := [].{
 			}
 		}
 
-		## The answer to a `request`, as `Task.result`.
+		## The answer behind `ask`, for `resource` and `gather`.
 		result : PreparedTask(init, state, input, output, error), Engine.Result -> Try(output, Error(error))
 		result = |t, res| answered(res, t.receive)
 	}
+}
+
+stream_request : Worker.StreamTask(input, update, error), input -> Engine.Request
+stream_request = |t, input| {
+	props = |bytes, handles, refusal| { task: t.name, input: bytes, handles, timeout_ms: t.timeout_ms, memory_mib: t.memory_mib, on_quit: t.on_quit, on_dispose: Stop, on_cancel: Stop, prepared: Unprepared, refusal }
+	match (t.send)(input) {
+		Ok({ bytes, handles }) => WorkerRuntime.stream_request(props(bytes, handles, None))
+		Err(why) => WorkerRuntime.stream_request(props([], [], refusal_of(why)))
+	}
+}
+
+stream_result : Worker.StreamTask(input, update, error), Engine.Result -> Try(Worker.Frame(update), Worker.StreamError(error))
+stream_result = |t, res| frame_of(WorkerRuntime.stream_outcome(res), t.receive_update, t.receive)
+
+keep_request : Worker.Preparation(init, state, error), init -> Engine.Request
+keep_request = |p, init| match initial(p.send, init) {
+	Ok({ bytes, handles }) => WorkerRuntime.keep_request({ input: bytes, handles, refusal: None })
+	Err(refusal) => WorkerRuntime.keep_request({ input: [], handles: [], refusal })
 }
 
 ## The public preparation aliases this opaque implementation. Its methods
@@ -564,10 +558,10 @@ WorkerPreparation(init, state, error) :: {
 	## answers:
 	##
 	## ```roc
-	## Engine.watch_latest(
+	## Signals.watch_latest(
 	## 	cells.file.signal(),
 	## 	|file| [lines.keep(file)],
-	## 	Engine.react(
+	## 	Signals.react(
 	## 		|_, answer| match answer {
 	## 			Ok(kept) => [cells.lines.set(Here(kept))]
 	## 			Err(why) => [cells.message.set(Worker.explain_not_kept(why))]
@@ -582,14 +576,7 @@ WorkerPreparation(init, state, error) :: {
 	## The input encodes to at most 64 KiB beside its files, once. A worker
 	## prepares the state at the first question, and again if it has lost it.
 	keep : Worker.Preparation(init, state, error), init -> Effect.Ask(Worker.Kept(init), Worker.KeepError)
-	keep = |p, init| EngineHost.make_ask(p.keep_request(init), |raw| WorkerRuntime.keep_outcome(raw).map_ok(|handle| { handle: handle }))
-
-	## The raw request of `keep`, for pure tests.
-	keep_request : Worker.Preparation(init, state, error), init -> Engine.Request
-	keep_request = |p, init| match initial(p.send, init) {
-		Ok({ bytes, handles }) => WorkerRuntime.keep_request({ input: bytes, handles, refusal: None })
-		Err(refusal) => WorkerRuntime.keep_request({ input: [], handles: [], refusal })
-	}
+	keep = |p, init| EngineHost.make_ask(keep_request(p, init), |raw| WorkerRuntime.keep_outcome(raw).map_ok(|handle| { handle: handle }))
 
 	## Run a task against the prepared state. The task shares the
 	## preparation's error type. Its input and output must implement
@@ -622,7 +609,7 @@ WorkerPreparation(init, state, error) :: {
 		}
 	}
 
-	## The preparation's entry for `Engine.Program.with_workers`, with the
+	## The preparation's entry for `with_workers`, with the
 	## entries of the tasks that read its state
 	## (`document.registration([summary.registration(), search.registration()])`).
 	## It registers the preparation's name and each task's name; a name
@@ -892,8 +879,8 @@ expect {
 	refused = { ..base, input: [], prepared: Unprepared, refusal: TooLarge }
 	(add.request({ init: Kept(kept), input: 7 }) == WorkerRuntime.request(base))
 		and (add.request({ init: Value(long), input: 7 }) == WorkerRuntime.request(refused))
-		and (names.keep_request(long) == WorkerRuntime.keep_request({ input: [], handles: [], refusal: TooLarge }))
-		and (names.keep_request("a") == WorkerRuntime.keep_request({ input: WireCodec.encode("a"), handles: [], refusal: None }))
+		and (keep_request(names, long) == WorkerRuntime.keep_request({ input: [], handles: [], refusal: TooLarge }))
+		and (keep_request(names, "a") == WorkerRuntime.keep_request({ input: WireCodec.encode("a"), handles: [], refusal: None }))
 		and kept == kept
 }
 

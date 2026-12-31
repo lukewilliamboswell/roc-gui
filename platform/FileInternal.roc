@@ -181,8 +181,7 @@ FileInternal := [].{
 	Builder :: { handle : Box(U64), name : Str, mime : Str, effects : JobEffects }.{
 
 		## Append a copy of `bytes`. `TooLarge` when the bytes this job has
-		## appended to its builders would exceed the `maxOutputBytes` mount
-		## option (256 MiB by default): nothing is appended, and the job
+		## appended to its builders would exceed 256 MiB: nothing is appended, and the job
 		## decides what to do. Appending to a builder after `finish!` is a
 		## contract error.
 		append! : Builder, List(U8) => Try({}, [TooLarge])
@@ -193,7 +192,7 @@ FileInternal := [].{
 		}
 
 		## Append a file the job holds, or a range of one, by reference: the
-		## bytes are not copied and do not count against `maxOutputBytes`.
+		## bytes are not copied and do not count against that limit.
 		## Appending to a builder after `finish!` is a contract error.
 		append_file! : Builder, File => {}
 		append_file! = |b, f| {
@@ -276,7 +275,7 @@ FileInternal := [].{
 		for file in files {
 			$payload = ServiceWire.put_u64(ServiceWire.put_u64($payload, file.start), file.len)
 		}
-		Effect.ask(
+		EngineHost.service_ask(
 			{
 				kind: 13,
 				payload: $payload,
@@ -295,7 +294,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.store`.
 	store : Str, File -> Effect.Ask({}, StoreError)
-	store = |key, file| Effect.ask(
+	store = |key, file| EngineHost.service_ask(
 		stored_request(61, ServiceWire.put_str(range_payload([], file, 4 + key.count_utf8_bytes()), key), [file.blob]),
 		|outcome| match stored_outcome(outcome) {
 			Done => Ok({})
@@ -312,7 +311,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.asset`. The answers are those for a stored file.
 	asset : Str -> Effect.Ask(File, AssetError)
-	asset = |name| Effect.ask(
+	asset = |name| EngineHost.service_ask(
 		stored_request(204, ServiceWire.put_str([], name), []),
 		|outcome| match stored_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -325,7 +324,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.stored`.
 	stored : Str -> Effect.Ask(File, StoredError)
-	stored = |key| Effect.ask(
+	stored = |key| EngineHost.service_ask(
 		stored_request(62, ServiceWire.put_str([], key), []),
 		|outcome| match stored_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -340,7 +339,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.remove`.
 	remove : Str -> Effect.Ask({}, RemoveError)
-	remove = |key| Effect.ask(
+	remove = |key| EngineHost.service_ask(
 		stored_request(63, ServiceWire.put_str([], key), []),
 		|outcome| match stored_outcome(outcome) {
 			Done => Ok({})
@@ -357,7 +356,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.remember`.
 	remember : Str, File -> Effect.Ask({}, RememberError)
-	remember = |key, file| Effect.ask(
+	remember = |key, file| EngineHost.service_ask(
 		stored_request(205, ServiceWire.put_str([], key), [file.blob]),
 		|outcome| match remembered_outcome(outcome) {
 			Done => Ok({})
@@ -374,7 +373,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.remembered`.
 	remembered : Str -> Effect.Ask(File, RememberedError)
-	remembered = |key| Effect.ask(
+	remembered = |key| EngineHost.service_ask(
 		stored_request(206, ServiceWire.put_str([], key), []),
 		|outcome| match remembered_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -392,7 +391,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.forget`.
 	forget : Str -> Effect.Ask({}, ForgetError)
-	forget = |key| Effect.ask(
+	forget = |key| EngineHost.service_ask(
 		stored_request(207, ServiceWire.put_str([], key), []),
 		|outcome| match remembered_outcome(outcome) {
 			Done => Ok({})
@@ -471,12 +470,12 @@ FileInternal := [].{
 			local_refusal,
 		}
 		if is_file_name(suggested_name) {
-			Effect.ask(
+			EngineHost.service_ask(
 				request(ServiceWire.put_str(range_payload([], file, 4 + suggested_name.count_utf8_bytes()), suggested_name), [file.blob], None),
 				save_outcome,
 			)
 		} else {
-			Effect.ask(request([], [], Refused([])), |_| Err(InvalidName))
+			EngineHost.service_ask(request([], [], Refused([])), |_| Err(InvalidName))
 		}
 	}
 
@@ -485,7 +484,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.changes`.
 	changes : File -> Effect.Ask(Change, ChangesError)
-	changes = |file| Effect.ask(changes_request(file.blob), changes_outcome)
+	changes = |file| EngineHost.service_ask(changes_request(file.blob), changes_outcome)
 
 	## Ask to hear when what is behind a handle changes.
 	changes_request = |handle| {
@@ -761,11 +760,12 @@ remembered_outcome = |outcome| match outcome {
 	}
 }
 
-## Whether a name can be a file's: one part of a path, in at most 255 bytes.
+## Whether a name can be a file's on some computer: one part of a path, in at
+## most 255 bytes. The host follows the same rule.
 is_file_name : Str -> Bool
 is_file_name = |name| {
 	bytes = name.to_utf8()
-	!bytes.is_empty() and name != "." and name != ".." and bytes.len() <= 255 and !bytes.any(|b| b == '/' or b == ':' or b == 0)
+	!bytes.is_empty() and name != "." and name != ".." and bytes.len() <= 255 and !bytes.any(|b| b == '/' or b == 0)
 }
 
 save_outcome : EngineHost.ServiceOutcome -> Try(FileInternal.SaveResult, FileInternal.SaveError)
@@ -851,8 +851,8 @@ expect FileInternal.filter_words(["csv", Audio, Image, Video]) == ".csv\naudio\n
 
 ## Which names a save sends to the host.
 expect {
-	names = ["a", "a.txt", ".hidden", Str.repeat("a", 255), "é", "", ".", "..", Str.repeat("a", 256), "a/b", "a:b", "a\u(0)b"]
-	names.map(is_file_name) == [True, True, True, True, True, False, False, False, False, False, False, False]
+	names = ["a", "a.txt", ".hidden", "a:b", "a\\b", "a\nb", Str.repeat("a", 255), "é", "", ".", "..", Str.repeat("a", 256), "a/b", "a\u(0)b"]
+	names.map(is_file_name) == List.repeat(True, 8).concat(List.repeat(False, 6))
 }
 
 chunk_bytes : U64

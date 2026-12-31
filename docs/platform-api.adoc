@@ -164,7 +164,7 @@ store = Signals.store(
 cells : { draft : Signals.Cell(_, Str), kept : Signals.Cell(_, List(Str)) }
 cells = store.cells()
 
-keep : Signals.HandlerOf(Signals.StoreRoot(_), Signals.Click)
+keep : Signals.HandlerOf(Signals.StoreRoot(_), Input.Click)
 keep = Signals.handle_by(cells.draft.signal(), |draft, _| [cells.kept.update(|kept| kept.append(draft)), cells.draft.set("")])
 
 notes : Signals.Elem(Signals.StoreRoot(_))
@@ -260,7 +260,7 @@ copied = Signals.react(
 
 start = |_boot| store.sending([cells.copies.sent_by(Signals.on_post(|text| [Clipboard.copy_text(text)], copied))])
 
-copy : Signals.HandlerOf(Signals.StoreRoot(_), Signals.Click)
+copy : Signals.HandlerOf(Signals.StoreRoot(_), Input.Click)
 copy = Signals.does([cells.copies.post("roc-gui"), cells.said.set("")])
 ----
 
@@ -686,7 +686,9 @@ count = |file| Tea.latest("count", count_lines.ask(file), |answer| Counted(answe
   and `Grants.workers` in the grants.
 * A job that waits, for a timer, a server or a file, holds no thread. Thousands can wait
   at once. `max_inflight` in the program's declarations says how many requests may be
-  open, 32 unless you raise it.
+  open, 32 unless you raise it. One more is answered `Refused` and does not start.
+  Subscriptions are counted apart, up to the same number. In `Signals`, a request that a
+  cell's `sent_by` makes waits for its turn instead.
 * A job that is cancelled stops at once. `on_cancel` and `on_quit` let it finish.
 * A job that crashes ends alone, and the page gets `Lost`.
 

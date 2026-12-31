@@ -33,7 +33,9 @@ Growth := [].{
 			_ => return Err(three_needed)
 		}
 		sizes = { small: small.size, medium: medium.size, large: large.size }
-		places = small.rows.fold([], |seen, row| if (seen.any(|(place, _)| place == row.place)) seen else seen.append((row.place, row.declared)))
+		# A run that ended early lacks the steps after its end, so ask every run.
+		rows = [small, medium, large].map(|run| run.rows).join()
+		places = rows.fold([], |seen, row| if (seen.any(|(place, _)| place == row.place)) seen else seen.append((row.place, row.declared)))
 		problems = places.map(
 			|(place, declared)| {
 				of = |run| run.rows.keep_if(|row| row.place == place).map(|row| (row.counter, row.count))
@@ -65,7 +67,7 @@ Growth := [].{
 	step = |{ declared, sizes, small, medium, large }| {
 		count = |counts, name| counts.find_first(|(known, _)| known == name).map_ok(|(_, n)| n)
 		if [small, medium, large].any(|counts| (count(counts, "turns") ?? 0) == 0 and (count(counts, "frame-elements") ?? 0) == 0) {
-			return ["the action before did nothing at one of the sizes, so its cost can't be fitted"]
+			return ["the action before did nothing or was not reached at one of the sizes, so its cost can't be fitted"]
 		}
 		small.keep_if(|(counter, _)| counter != "job-allocations-open").keep_oks(
 			|(counter, first)| {
@@ -249,3 +251,10 @@ expect {
 expect Growth.read([run_at("10", "1", "9"), run_at("10", "1", "9"), run_at("100", "1", "90")]).is_err()
 
 expect Growth.read([]).is_err()
+
+# A step that the smallest run did not reach is not passed over.
+expect {
+	later = |size| run_at(size, "1", "9").concat([["s", "d", size, "9", "5", "constant", "turns", "1"]])
+	read = Growth.read([run_at("10", "1", "9"), later("100"), later("1000")]) ?? crash "three sizes"
+	read.grows and read.tables.first()?.rows.first()?.first()?.starts_with("9:5: ")
+}

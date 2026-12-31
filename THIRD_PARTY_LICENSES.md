@@ -5,7 +5,9 @@ External inputs and `libhost.a` are built by independent CI producers, published
 as content-addressed release assets with signed provenance, and admitted
 through reviewed locks that record their exact identities, hashes, and sizes.
 
-- glibc and admitted Linux sources: see `third_party/licenses/glibc/`.
+- glibc and admitted Linux sources: see `dependencies/glibc/`, and
+  `third_party/licenses/glibc/` for the notices that glibc collects. Zig, which
+  builds them, and LLVM have theirs in `third_party/licenses/unwind/`.
 - LLVM libunwind and its Zig distribution: see `third_party/licenses/unwind/`.
 - xkbcommon: see `third_party/licenses/xkbcommon/`.
 - The Windows GNU runtime -- MinGW-w64 startup and CRT support, Zig's compiler

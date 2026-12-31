@@ -22,8 +22,6 @@ Spec := [].{
 	## What the cost of an action may depend on: nothing, or the run's size.
 	Growth : [Constant, Linear]
 
-	Tree : { want : Sexp, start : U64, end : U64, column : U64 }
-
 	## A capture of one run of another application's specification, made
 	## before the test. `Stopped` takes the end of the run from it.
 	Recording : { name : Str, from : Str, spec : Str, size : [Whole, Size(U64), EachSize], ending : [Finished, Stopped] }
@@ -58,7 +56,7 @@ Spec := [].{
 		ExpectDisabled(Loc, Bool),
 		ExpectExpanded(Loc, Bool),
 		ExpectFocused(Loc),
-		ExpectTree(Loc, Tree),
+		ExpectTree(Loc, Sexp),
 
 		## `id` is SQL that finds the row of the first capture that the query is
 		## about. `texts` is the answer, once the tool has asked for it.
@@ -134,7 +132,7 @@ Spec := [].{
 		root = Sexp.read(source)?
 		usage = "a specification is one (test \"name\" (steps …)) form"
 		(name, sections, pos) = match root {
-			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
+			Form([Sym("test", _), Text(title, _), .. as rest], at) => (title, rest, at)
 			other => return Err({ pos: Sexp.pos_of(other), message: usage })
 		}
 		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], servers: [], window: Own, sizes: Once, recordings: [], steps: [] }
@@ -441,8 +439,8 @@ step = |sexp| {
 		("expect-expanded", [at, Sym("true", _)]) => ExpectExpanded(locator(at)?, Bool.True)
 		("expect-expanded", [at, Sym("false", _)]) => ExpectExpanded(locator(at)?, Bool.False)
 		("expect-focused", [at]) => ExpectFocused(locator(at)?)
-		("expect-dump", [want]) => ExpectTree([], tree(want, sexp))
-		("expect-tree", [at, want]) => ExpectTree(locator(at)?, tree(want, sexp))
+		("expect-dump", [want]) => ExpectTree([], want)
+		("expect-tree", [at, want]) => ExpectTree(locator(at)?, want)
 		("expect-query", [at, Text(query, _), Text(first, _), .. as rest]) => ExpectQuery(locator(at)?, asked(rest, { query, captures: [first], id: "", texts: [], least: Whole }, pos)?)
 		("expect-work", [_, ..]) => ExpectWork(args.map_try(rule)?)
 		("expect-growth", [Sym("constant", _)]) => ExpectGrowth(Constant)
@@ -463,6 +461,8 @@ forms = [
 	"(type \"TEXT\") or (type \"TEXT\" size)",
 	"(scroll LOCATOR ACROSS DOWN)",
 	"(drag LOCATOR ACROSS DOWN)",
+	"(drop-files LOCATOR \"PATH\" …)",
+	"(paste-files \"PATH\" …)",
 	"(appearance dark) or (appearance light)",
 	"(screenshot \"NAME\")",
 	"(advance-time MILLISECONDS)",
@@ -556,20 +556,6 @@ numbered = |path, rest, pos| match (times(rest, pos)?, path.contains("#")) {
 	(Times(1), Bool.False) => Ok(Times(1))
 	(_, Bool.False) => Err({ pos, message: "each of several files needs a name, so put a # in the path, which becomes its number" })
 	(often, Bool.True) => Ok(often)
-}
-
-## The tree and its bytes in the file, so that `--update` can replace it.
-tree : Sexp, Sexp -> Spec.Tree
-tree = |want, whole| {
-	end = match whole {
-		Form(_, span) => span.end
-		_ => 0
-	}
-	match want {
-		Form(_, span) => { want, start: span.start, end: span.end, column: span.pos.column }
-		# An atom is the last item, so it ends where the closing parenthesis is.
-		_ => { want, start: end - 1 - Sexp.render(want).count_utf8_bytes(), end: end - 1, column: Sexp.pos_of(want).column }
-	}
 }
 
 rule : Sexp -> Try(Spec.Rule, Sexp.Problem)
@@ -827,3 +813,6 @@ expect {
 		and Str.join_with(lines_of(steps("", "(copy-recording \"b\" \"x.db\")")), "").contains("has no (recording \"b\"")
 		and Str.join_with(lines_of(steps(" :size size", "(stay)")), "").contains("needs (sizes SMALL MEDIUM LARGE)")
 }
+
+## Each step says how it is written when it is written wrong.
+expect ["drop-files", "paste-files"].all(|verb| Spec.parse("(test \"t\" (steps (${verb})))").map_ok(|_| {}).map_err(|{ message, .. }| message.contains("(${verb} ") and message.contains("\"PATH\"")) == Err(Bool.True))

@@ -45,7 +45,7 @@ GivenInternal := [].{
 
 	## For the platform's `Files.pick_files`.
 	pick_files : FileInternal.PickFilesProps -> Effect.Ask(PickFilesResult, PickFilesError)
-	pick_files = |props| Effect.ask(
+	pick_files = |props| EngineHost.service_ask(
 		{
 			kind: 59,
 			payload: pick_payload(props),

@@ -34,45 +34,6 @@ ProgramCore := [].{
 			),
 		),
 	)
-
-	## Validate boot input without making live facts available to the first frame.
-	program_startup : Boot.ProgramProps, Shared.Entries(route), (route -> Shared.Elem(Shared.Root)) -> Program.Program(EngineHost.App({}))
-	program_startup = |props, entries, view| to_program(
-		wrap_raw(
-			props,
-			EngineHost.program_startup(
-				{ max_inflight: props.max_inflight },
-				entries,
-				{
-					check: |bytes| {
-						_ = boot_facts(props, bytes)
-						{}
-					},
-					view,
-				},
-			),
-		),
-	)
-
-	## The fixed route constructs both the initial store and the view.
-	program_startup_store : Boot.ProgramProps, Shared.Entries(route), (route -> Shared.Store(st, h)), (route -> Shared.Elem(Shared.StoreRoot(st))) -> Program.Program(EngineHost.App(st))
-	program_startup_store = |props, entries, start, view| to_program(
-		wrap_raw(
-			props,
-			EngineHost.program_startup_store(
-				{ max_inflight: props.max_inflight },
-				entries,
-				{
-					check: |bytes| {
-						_ = boot_facts(props, bytes)
-						{}
-					},
-					start,
-					view,
-				},
-			),
-		),
-	)
 }
 
 RawProgram(st) : { shared : Shared.Program(st), snapshot_declarations : List(U8) }

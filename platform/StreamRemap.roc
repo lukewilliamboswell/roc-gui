@@ -29,9 +29,6 @@ StreamRemap := [].{
 		emit_cmd_kind : [None, Intercept(U16)] ?? None,
 	}
 
-	## Alias for [Offsets].
-	Config : Offsets
-
 	## Cross-turn remapper state owned alongside one child `EngineHost.App`.
 	State := {
 		templates : Dict(U32, List(U8)),
@@ -76,11 +73,7 @@ StreamRemap := [].{
 	empty : () -> State
 	empty = || State.{ templates: Dict.empty(), bound_refs: Dict.empty(), guard_on: Bool.False, open: { requests: IdIndex.empty(), tickets: IdIndex.empty(), deferred: None } }
 
-	## Alias for [empty].
-	init : () -> State
-	init = empty
-
-	## Whether the child island currently holds an active leave guard (`GUARD`).
+	## Whether the child island wants a leave guard. Its own `GUARD` commands are left out.
 	is_guarded : State -> Bool
 	is_guarded = |State.({ guard_on, .. })| guard_on
 
@@ -377,11 +370,11 @@ StreamRemap := [].{
 					$transition = $cur_out
 				}
 				25 => {
-					# GUARD on:u8
+					# GUARD on:u8. The window has one guard for the program and all its
+					# islands, so the program says it, from `is_guarded` of each.
 					on = read_u8(batch, $at)?
 					$at = $at + 1
 					$guard_on = on != 0
-					$out = $out.append(25).append(on)
 				}
 				26 => {
 					# COMMENT node parent before data:str
@@ -1350,7 +1343,7 @@ expect {
 			_ => Bool.False
 		},
 	)
-		and cmds0.any(|c| c == Guard(Bool.True))
+		and !cmds0.any(|c| c == Guard(Bool.True))
 		and cmds0.any(
 			|c| match c {
 				Inst({ node, binds, .. }) => node > 500 and !binds.is_empty() and binds.all(|b| b > 500)
@@ -1376,7 +1369,7 @@ expect {
 				_ => Bool.False
 			},
 		)
-		and cmds1.any(|c| c == Guard(Bool.False))
+		and !cmds1.any(|c| c == Guard(Bool.False))
 
 	# Step 2: empty list -> CLEAR parent (remapped > 500) and site (remapped >= 300).
 	(s2, raw2, _) = (driver.event)(s1, [], [], child_root, 0, [])
@@ -1439,12 +1432,12 @@ expect {
 	# TRANSITION 1 ["fade"], last in the batch and first in what the parent joins
 	$b = ServiceWire.put_str(ServiceWire.put_u32($b.append(24), 1), "fade")
 
-	res = StreamRemap.remap(StreamRemap.init(), offsets, $b)?
+	res = StreamRemap.remap(StreamRemap.empty(), offsets, $b)?
 	(_, cmds) = decode_batch(Dict.empty(), res.bytes)?
 	opp_back = StreamRemap.route_opportunity(offsets, ServiceWire.put_u64([255], 10005))?
 	root_route = StreamRemap.route_event_node(offsets, 99)
 	outside_route = StreamRemap.route_event_node(offsets, 50)
-	bad_op_ok = match StreamRemap.remap(StreamRemap.init(), offsets, [0, 99]) {
+	bad_op_ok = match StreamRemap.remap(StreamRemap.empty(), offsets, [0, 99]) {
 		Err(UnknownOpcode(99)) => Bool.True
 		_ => Bool.False
 	}
@@ -1472,7 +1465,7 @@ expect {
 		and root_route == Ok(0)
 		and outside_route == Err(OutsideIsland)
 		and bad_op_ok
-		and StreamRemap.remap(StreamRemap.init(), offsets, [1, 30]).map_ok(|_| {}) == Err(BadBatchFlags(1))
+		and StreamRemap.remap(StreamRemap.empty(), offsets, [1, 30]).map_ok(|_| {}) == Err(BadBatchFlags(1))
 }
 
 ## The state knows what the host still does for the child, and `closing` ends
@@ -1485,7 +1478,7 @@ expect {
 	step = |state, batch| StreamRemap.remap(state, offsets, batch).map_ok(|done| done.state)
 	ends = |cancels, drops| drops.fold(cancels.fold([], |out, id| ServiceWire.put_u64(out.append(14), id)), |out, ticket| ServiceWire.put_u64(out.append(36), ticket))
 
-	asked = step(StreamRemap.init(), [0].concat([1, 2, 3].fold([], request)))?
+	asked = step(StreamRemap.empty(), [0].concat([1, 2, 3].fold([], request)))?
 	cancelled = step(asked, ServiceWire.put_u64([0, 14], 2))?
 	last = StreamRemap.answered(cancelled, 3, [32, 1, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 	update = StreamRemap.answered(last, 1, [32, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
@@ -1494,7 +1487,7 @@ expect {
 	dropped = step(sent, ServiceWire.put_u64([0, 36], 9))?
 	deferred = step(dropped, ServiceWire.put_u64([0, 31, 1], 6))?
 
-	StreamRemap.closing(StreamRemap.init(), offsets) == []
+	StreamRemap.closing(StreamRemap.empty(), offsets) == []
 		and StreamRemap.closing(asked, offsets) == ends([1001, 1002, 1003], [])
 		and StreamRemap.closing(update, offsets) == ends([1001], [])
 		and StreamRemap.closing(waiting, offsets) == ends([1001], [1008, 1009, 1010])

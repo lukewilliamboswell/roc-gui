@@ -21,11 +21,11 @@ Storage := [].{
 
 	## Set a key in local or session storage.
 	set : Scope, { key : Str, value : Str } -> Effect.Command
-	set = |store, { key, value }| Effect.service_command({ kind: if (store == Local) 102 else 104, payload: ServiceWire.put_str(ServiceWire.put_str([], key), value), handles: [] })
+	set = |store, { key, value }| EngineHost.service_command({ kind: if (store == Local) 102 else 104, payload: ServiceWire.put_str(ServiceWire.put_str([], key), value), handles: [] })
 
 	## Remove a key from local or session storage.
 	remove : Scope, Str -> Effect.Command
-	remove = |store, key| Effect.service_command({ kind: if (store == Local) 103 else 105, payload: ServiceWire.put_str([], key), handles: [] })
+	remove = |store, key| EngineHost.service_command({ kind: if (store == Local) 103 else 105, payload: ServiceWire.put_str([], key), handles: [] })
 
 	## Convenience: write a key in local storage.
 	local_set : { key : Str, value : Str } -> Effect.Command
@@ -45,7 +45,7 @@ Storage := [].{
 }
 
 read_key : U16, Str -> Effect.Ask(Str, [Missing, Refused])
-read_key = |kind, key| Effect.ask(
+read_key = |kind, key| EngineHost.service_ask(
 	{
 		kind,
 		payload: ServiceWire.put_str([], key),

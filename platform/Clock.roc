@@ -22,11 +22,7 @@ Clock := [].{
 }
 
 clock : U16, U32, [OneShot, Parts, Subscription, OneShotWithProgress] -> Effect.Ask(I64, [Refused, Unavailable])
-clock = |kind, delay, delivery| {
-	if delay > 2147483647 {
-		label = if (delivery == Subscription) "Interval" else "Timer"
-		crash "contract: ${label}(${delay.to_str()}) exceeds 2147483647 ms"
-	}
+clock = |kind, delay, delivery|
 	EngineHost.make_ask(
 		EngineHost.service_request({
 			kind,
@@ -37,7 +33,6 @@ clock = |kind, delay, delivery| {
 		}),
 		read_clock_result,
 	)
-}
 
 read_clock_result : Upstream.Result -> Try(I64, [Refused, Unavailable])
 read_clock_result = |raw| match EngineHost.service_outcome(raw) {
@@ -61,3 +56,9 @@ expect read_clock(Answered({ tag: 5, payload: List.repeat(255, 8), handles: [] }
 
 ## A firing whose wall clock could not be read is a result, not a contract error.
 expect read_clock(Answered({ tag: 84, payload: [], handles: [] })) == Err(Unavailable)
+
+## The longest delay that a program can write goes to the host.
+expect match EngineHost.unwrap_ask(Clock.timer(4_294_967_295)).request {
+	ServiceRequest(request) => EngineHost.service_request_data(request).payload == [255, 255, 255, 255]
+	_ => Bool.False
+}

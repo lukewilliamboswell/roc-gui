@@ -5,7 +5,7 @@ import ServiceWire
 import TcpHost
 
 ## Talk to a server over TCP from a worker job, in a protocol that
-## `Engine.http` doesn't speak. List `Grants.tcp` and `Grants.workers`.
+## `Http` doesn't speak. List `Grants.tcp` and `Grants.workers`.
 ##
 ## A job that waits for the server holds no worker, so other jobs run meanwhile.
 ## `connect_tls!` encrypts what it sends and checks who the server is. `connect!`
@@ -193,19 +193,6 @@ Tcp := [].{
 		to_inspect : Connection -> Str
 		to_inspect = |_| "Connection"
 	}
-
-	## Private to the platform's tests: every answer has one tag.
-	decode_opened : List(U8) -> Try(U64, ConnectError)
-	decode_opened = |answer| opened(answer)
-
-	decode_opened_tls : List(U8) -> Try(U64, ConnectTlsError)
-	decode_opened_tls = |answer| opened_tls(answer)
-
-	decode_io : List(U8) -> Try(List(U8), IoError)
-	decode_io = |answer| io_bytes(answer)
-
-	decode_line : List(U8) -> Try(Str, LineError)
-	decode_line = |answer| line_text(answer)
 }
 
 adopt! : U64 => Tcp.Connection
