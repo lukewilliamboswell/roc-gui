@@ -3,7 +3,8 @@
 use super::dial::{Cancel, Dial, Limits};
 use super::incoming::{Head, Incoming};
 use super::request::{Body, Request, Target};
-use super::{Failure, Progress, RECEIVING, SENDING};
+use super::service::Progress;
+use super::{Failure, RECEIVING, Response, SENDING};
 use crate::access::Access;
 use crate::place::NotWritten;
 use roc_gui_workers::files::FileData;
@@ -11,7 +12,6 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use url::Url;
 
 const MOST_REDIRECTS: usize = 20;
 
@@ -20,15 +20,6 @@ const IDLE: Duration = Duration::from_secs(600);
 
 /// How much of a body is sent at a time.
 const PIECE: u64 = 64 << 10;
-
-/// The longest name of an answer's file.
-const MOST_NAME: usize = 200;
-
-pub(super) struct Response {
-    pub(super) status: u16,
-    pub(super) headers: Vec<(String, String)>,
-    pub(super) body: FileData,
-}
 
 /// Carry out a request. Its first origin is granted.
 pub(super) fn run(
@@ -101,7 +92,7 @@ fn send(
     progress: &Arc<Progress>,
     write: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<(), Failure> {
-    let total = body.len();
+    let total = body.length();
     let mut done = 0;
     while done < total {
         let len = PIECE.min(total - done);
@@ -154,7 +145,7 @@ fn receive(
         .into_inner()
         .map_err(|error| not_kept(&error.into_error()))?;
     let mime = head.get("content-type").unwrap_or_default().to_owned();
-    let body = FileData::on_disk(name(&request.target.url), mime, file);
+    let body = FileData::on_disk(request.name(), mime, file);
     let body = body.map_err(|error| not_kept(&error))?.of_the_application();
     Ok(Response {
         status: head.status,
@@ -172,46 +163,4 @@ fn not_kept(error: &io::Error) -> Failure {
             domain: "os",
         },
     }
-}
-
-/// What to call the answer's file: the last name of the URL's path.
-fn name(url: &Url) -> String {
-    let last = url.path_segments().and_then(|mut names| names.next_back());
-    let mut bytes = Vec::new();
-    let mut rest = last.unwrap_or_default().as_bytes();
-    while let Some((&byte, after)) = rest.split_first() {
-        let hex = |byte: Option<&u8>| char::from(*byte?).to_digit(16);
-        match (byte, hex(after.first()), hex(after.get(1))) {
-            (b'%', Some(high), Some(low)) => {
-                bytes.push((high * 16 + low) as u8);
-                rest = &after[2..];
-            }
-            _ => {
-                bytes.push(byte);
-                rest = after;
-            }
-        }
-    }
-    let name = String::from_utf8_lossy(&bytes);
-    let mut name: String = name
-        .chars()
-        .map(|char| match char {
-            '/' | '\\' | ':' => '_',
-            char if char.is_control() => '_',
-            char => char,
-        })
-        .collect();
-    while name.len() > MOST_NAME {
-        name.pop();
-    }
-    if name.trim_matches('.').is_empty() {
-        "download".into()
-    } else {
-        name
-    }
-}
-
-#[cfg(test)]
-pub(super) fn name_of(url: &str) -> String {
-    name(&Url::parse(url).unwrap())
 }

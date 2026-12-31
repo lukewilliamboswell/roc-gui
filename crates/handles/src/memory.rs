@@ -24,8 +24,10 @@ pub const RANGE_SLOTS_PER_KIND: u32 = 1 << 20;
 pub const RANGE_BYTES_PER_KIND: usize = RANGE_SLOTS_PER_KIND as usize * SLOT_BYTES;
 
 /// The whole reservation, a range for each of the 256 kind numbers: 4 GiB
-/// of address space, none of it committed until used.
-pub const RESERVATION_BYTES: usize = RANGE_BYTES_PER_KIND * 256;
+/// of address space, none of it committed until used. Addresses of 32 bits
+/// have no room for the last kind.
+pub const RESERVATION_BYTES: usize =
+    RANGE_BYTES_PER_KIND * if usize::BITS > 32 { 256 } else { 255 };
 
 /// Committing a kind's range failed (the commit limit was reached). The
 /// open that needed the slot answers the cap error.

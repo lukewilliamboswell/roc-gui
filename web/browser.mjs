@@ -29,7 +29,9 @@ export class Browser {
     // installed. This one opens nothing but the page under check.
     const args = ["--headless", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run"];
     // Emulating the scale over the protocol would not reach a canvas's own pixels.
-    args.push(`--force-device-scale-factor=${scale}`, "--window-size=800,600");
+    args.push(`--force-device-scale-factor=${scale}`, "--window-size=900,700");
+    // A check asks no server but those on this machine.
+    args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1");
     const child = spawn(executable, [...args, ...GRAPHICS[graphics], "about:blank"], {
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -47,12 +49,12 @@ export class Browser {
     const page = pages.find((target) => target.type === "page");
     const browser = new Browser(child, profile, new WebSocket(page.webSocketDebuggerUrl));
     await once(browser.socket, "open");
-    for (const domain of ["Page", "Runtime", "Log"]) await browser.send(`${domain}.enable`);
+    for (const domain of ["Page", "Runtime", "Log", "DOM"]) await browser.send(`${domain}.enable`);
     return browser;
   }
 
   constructor(child, profile, socket) {
-    Object.assign(this, { child, profile, socket, next: 0, waiting: new Map(), console: [], errors: [] });
+    Object.assign(this, { child, profile, socket, next: 0, waiting: new Map(), expected: new Map(), console: [], errors: [] });
     socket.addEventListener("message", ({ data }) => this.receive(JSON.parse(data)));
   }
 
@@ -62,6 +64,9 @@ export class Browser {
       this.waiting.delete(id);
       if (error) fail(new Error(error.message));
       else done(result);
+    } else if (this.expected.has(method)) {
+      this.expected.get(method)(params);
+      this.expected.delete(method);
     } else if (method === "Runtime.consoleAPICalled") {
       const text = params.args.map((arg) => arg.value ?? arg.description).join(" ");
       this.console.push(`${params.type}: ${text}`);
@@ -69,7 +74,10 @@ export class Browser {
     } else if (method === "Runtime.exceptionThrown") {
       this.errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
     } else if (method === "Log.entryAdded") {
-      this.console.push(`${params.entry.level}: ${params.entry.text} ${params.entry.url ?? ""}`);
+      const { level, source, text, url = "" } = params.entry;
+      this.console.push(`${level}: ${text} ${url}`);
+      // The page's own come as calls of the console.
+      if (level === "error" && source === "worker") this.errors.push(text);
     }
   }
 
@@ -79,6 +87,11 @@ export class Browser {
       this.waiting.set(id, { done, fail });
       this.socket.send(JSON.stringify({ id, method, params }));
     });
+  }
+
+  /** The next event of a kind. */
+  event(method) {
+    return new Promise((done) => this.expected.set(method, done));
   }
 
   async evaluate(expression) {
@@ -108,11 +121,30 @@ export class Browser {
     await mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
   }
 
-  /** Press and release a key. `text` is what the key types, if it types. */
-  async press(key, { code = key, keyCode = 0, text, modifiers = 0 } = {}) {
+  /**
+   * Press and release a key. `text` is what the key types, if it types, and
+   * `commands` are what the browser makes of it in a field.
+   */
+  async press(key, { code = key, keyCode = 0, text, modifiers = 0, commands } = {}) {
     const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers };
-    await this.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...event });
+    await this.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, commands, ...event });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  }
+
+  /** Call a function on an element that the accessibility tree names. */
+  async callOn(node, declaration, ...args) {
+    const { object } = await this.send("DOM.resolveNode", { backendNodeId: node.backendDOMNodeId });
+    const { exceptionDetails } = await this.send("Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: declaration,
+      arguments: args.map((value) => ({ value })),
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+  }
+
+  /** Be dark, or light. */
+  async appearance(value) {
+    await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
   }
 
   async screenshot() {

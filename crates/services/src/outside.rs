@@ -9,6 +9,7 @@ use crate::given::{self, Given};
 use crate::http::dial::Dial;
 use crate::http::{self, Web};
 use crate::media::Look;
+use crate::on_disk::OnDisk;
 use crate::order::Order;
 use crate::place::Place;
 use crate::sqlite::Databases;
@@ -74,7 +75,10 @@ impl Outside {
         let declared = Arc::new(declared);
         let order = Arc::new(Order::default());
         let place = Arc::new(edges.place);
-        let storage = Storage::open(&declared, &place, order.clone(), outbox.clone())?;
+        let storage = {
+            let on_disk = OnDisk::open(!declared.local_keys.is_empty(), &place, order.clone())?;
+            Storage::open(&declared, Box::new(on_disk), outbox.clone())?
+        };
         for (key, value) in stored {
             storage.set_local(key, value)?;
         }

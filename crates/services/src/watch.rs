@@ -4,9 +4,9 @@
 //! the disk is quiet for a moment.
 
 use crate::access::Access;
-use crate::desktop::NOT_GRANTED;
 use crate::folders::FOLDERS;
-use crate::given::{FAILED, page_file};
+use crate::page_files::NOT_GRANTED;
+use crate::page_files::{FAILED, page_file};
 use roc_gui_wire::batch::Call;
 use roc_gui_workers::handles::slot::Owner;
 use roc_gui_workers::handles::token::Token;
@@ -128,8 +128,9 @@ mod linux {
     //! One thread waits for the system's notices about all that is watched.
 
     use super::{CHANGED, NOT_GRANTED, Watched};
-    use crate::given::{self, file_answer};
+    use crate::given::{self};
     use crate::lock;
+    use crate::page_files::file_answer;
     use roc_gui_workers::files::identity;
     use roc_gui_workers::service::{Answer, Outbox};
     use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};

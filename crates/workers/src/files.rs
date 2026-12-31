@@ -8,6 +8,7 @@ use crate::handles;
 use roc_gui_handles::slot::{Destroy, KindSpec, Sharing};
 use roc_gui_handles::table::KindTable;
 use roc_gui_handles::token::Kind;
+use std::any::Any;
 use std::fs::{File, Metadata};
 use std::io;
 use std::path::PathBuf;
@@ -44,8 +45,13 @@ pub struct FileData {
 
 #[derive(Debug)]
 enum Body {
-    Disk { file: File, changed: SystemTime },
+    Disk {
+        file: File,
+        changed: SystemTime,
+    },
     Memory(Vec<u8>),
+    /// Only the host that made it can read it, and not at once.
+    Elsewhere(Arc<dyn Any + Send + Sync>),
 }
 
 impl FileData {
@@ -81,6 +87,32 @@ impl FileData {
             place: None,
             withdrawn: None,
             body: Body::Memory(bytes),
+        }
+    }
+
+    /// A file that the host itself keeps as `body`.
+    pub fn elsewhere(
+        name: String,
+        mime: String,
+        size: u64,
+        body: Arc<dyn Any + Send + Sync>,
+    ) -> Self {
+        Self {
+            name,
+            mime,
+            size,
+            is_own: false,
+            place: None,
+            withdrawn: None,
+            body: Body::Elsewhere(body),
+        }
+    }
+
+    /// What [`FileData::elsewhere`] was given.
+    pub fn body(&self) -> Option<&(dyn Any + Send + Sync)> {
+        match &self.body {
+            Body::Elsewhere(body) => Some(&**body),
+            _ => None,
         }
     }
 
@@ -129,7 +161,7 @@ impl FileData {
     pub fn identity(&self) -> Option<[u64; 3]> {
         match &self.body {
             Body::Disk { file, .. } => Some(identity(&file.metadata().ok()?)),
-            Body::Memory(_) => None,
+            Body::Memory(_) | Body::Elsewhere(_) => None,
         }
     }
 
@@ -150,6 +182,7 @@ impl FileData {
         let size = usize::try_from(len).map_err(|_| io::ErrorKind::OutOfMemory)?;
         match &self.body {
             Body::Memory(bytes) => Ok(bytes[start as usize..end as usize].to_vec()),
+            Body::Elsewhere(_) => Err(io::ErrorKind::Unsupported.into()),
             Body::Disk { file, changed: at } => {
                 let mut bytes = Vec::new();
                 bytes
@@ -212,6 +245,11 @@ fn read_at(file: &File, mut bytes: &mut [u8], mut start: u64) -> io::Result<()> 
         start += count as u64;
     }
     Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_at(_: &File, _: &mut [u8], _: u64) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// A file as one holder has it. A job that was sent a part of a file can't

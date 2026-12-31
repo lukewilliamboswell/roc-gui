@@ -188,8 +188,7 @@ impl Draw<'_> {
         let ring = self.ring(node, &self.shared.focus(key, cx), 6.);
         let shared = self.shared.clone();
         self.pressable(element, key, ring, extras, move |held, window, cx| {
-            let click = Say::Click(crate::view::modifiers(&held));
-            shared.say(key, "click", click, window, cx)
+            click(&shared, key, crate::view::modifiers(&held), window, cx)
         })
     }
 
@@ -251,9 +250,8 @@ impl Draw<'_> {
         }
         let ring = self.ring(node, &self.shared.focus(key, cx), 4.);
         let shared = self.shared.clone();
-        let next = if on { "false" } else { "true" };
-        self.pressable(element, key, ring, extras, move |_, window, cx| {
-            shared.say(key, "change", Say::Word(next.into()), window, cx)
+        self.pressable(element, key, ring, extras, move |held, window, cx| {
+            click(&shared, key, crate::view::modifiers(&held), window, cx)
         })
     }
 
@@ -387,7 +385,7 @@ impl Draw<'_> {
             }
         };
         let element = self
-            .opener(base, key, node, label, extras, chosen.unwrap_or(0), cx)
+            .opener(base, key, node, label, extras, cx)
             .aria_value(shown.unwrap_or_default());
         let Some(lit) = self.shared.lit(key) else {
             return element;
@@ -417,7 +415,7 @@ impl Draw<'_> {
                 .aria_selected(Some(at) == chosen);
             let shared = self.shared.clone();
             self.chooser(option, None, row, move |window, cx| {
-                choose(&shared, key, at, window, cx)
+                click(&shared, option, Modifiers::default(), window, cx)
             })
         });
         let panel = self.choices(key).role(Role::ListBox).children(rows);
@@ -434,8 +432,7 @@ impl Draw<'_> {
     ) -> Stateful<Div> {
         let caption = node.attr("caption").unwrap_or_default().to_owned();
         let label = div().child(caption);
-        let first = next_choice(self.tree, key, None, true).unwrap_or(0);
-        let element = self.opener(base, key, node, label, extras, first, cx);
+        let element = self.opener(base, key, node, label, extras, cx);
         if self.shared.lit(key).is_none() {
             return element;
         }
@@ -463,7 +460,7 @@ impl Draw<'_> {
             }
             let shared = self.shared.clone();
             self.chooser(item, None, row, move |window, cx| {
-                choose(&shared, key, at, window, cx)
+                click(&shared, item, Modifiers::default(), window, cx)
             })
         });
         let panel = self.choices(key).role(Role::Menu).children(rows);
@@ -494,7 +491,6 @@ impl Draw<'_> {
     }
 
     /// The button that opens a list of choices.
-    #[allow(clippy::too_many_arguments)]
     fn opener(
         &self,
         base: Stateful<Div>,
@@ -502,7 +498,6 @@ impl Draw<'_> {
         node: &Node,
         label: Div,
         extras: &mut Extras,
-        first: usize,
         cx: &mut App,
     ) -> Stateful<Div> {
         let state = self.state(key, node);
@@ -520,23 +515,24 @@ impl Draw<'_> {
         extras.ring = Some(self.ring(node, &focus, 6.));
         extras.cursor = Some(CursorStyle::PointingHand);
         let shared = self.shared.clone();
-        let toggle = move |cx: &mut App| {
-            let now = shared.lit(key).is_none().then_some((key, first));
-            shared.open(now, cx);
+        let toggle = move |window: &mut Window, cx: &mut App| {
+            click(&shared, key, Modifiers::default(), window, cx)
         };
         let ask = toggle.clone();
         // It opens as the button goes down, as people expect of a menu.
-        extras.pressed = Some(Rc::new(move |press, _, cx| {
+        extras.pressed = Some(Rc::new(move |press, window, cx| {
             if press.phase == Phase::Down {
-                toggle(cx);
+                toggle(window, cx);
             }
         }));
         let shared = self.shared.clone();
         element
             .track_focus(&focus)
-            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| ask(cx))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                ask(window, cx)
+            })
             .on_key_down(move |press: &KeyDownEvent, window, cx| {
-                if plain(press) && opener_key(&shared, key, first, press, window, cx) {
+                if plain(press) && opener_key(&shared, key, press, window, cx) {
                     cx.stop_propagation();
                 }
             })
@@ -555,8 +551,7 @@ impl Draw<'_> {
         let focus = self.shared.focus(key, cx);
         let tabs = vocabulary::elements(self.tree, key).map(|tab| {
             let of = self.tree.node(tab);
-            let word = of.attr("value").unwrap_or_default().to_owned();
-            let chosen = word == value;
+            let chosen = of.attr("value").unwrap_or_default() == value;
             let text = SharedString::from(semantics::text(self.tree, tab));
             let closing = (of.attr("closable").is_some() && node.listens("close")).then(|| {
                 let cross = div()
@@ -566,10 +561,10 @@ impl Draw<'_> {
                     .role(Role::Button)
                     .aria_label(SharedString::from(format!("Close {text}")))
                     .child(sign(Sign::Cross, 16., theme.faint));
-                let (shared, word) = (self.shared.clone(), word.clone());
+                let shared = self.shared.clone();
                 let pressed = Rc::new(move |press: Press, window: &mut Window, cx: &mut App| {
                     if press.phase == Phase::Up && press.over {
-                        shared.say(key, "close", Say::Word(word.clone()), window, cx);
+                        close_tab(&shared, tab, window, cx);
                     }
                 });
                 self.grip(
@@ -602,9 +597,7 @@ impl Draw<'_> {
                 .children(closing);
             let shared = self.shared.clone();
             self.chooser(tab, Some(focus.clone()), face, move |window, cx| {
-                if !chosen {
-                    shared.say(key, "change", Say::Word(word.clone()), window, cx);
-                }
+                click(&shared, tab, Modifiers::default(), window, cx)
             })
         });
         let element = base.border_b_1().border_color(theme.line);
@@ -861,6 +854,86 @@ fn set_slider(
     shared.say(key, "change", Say::Word(word), window, cx);
 }
 
+/// Set a slider to a number, as near as its steps come to it.
+pub fn set_number(shared: &Shared, key: Key, word: &str, window: &mut Window, cx: &mut App) {
+    let slider = shared.live(key).is_some_and(|(tag, _)| tag == "gui-slider");
+    if let Some(to) = word
+        .parse::<f64>()
+        .ok()
+        .filter(|to| slider && to.is_finite())
+    {
+        set_slider(shared, key, window, cx, |_, _, _, _| to);
+    }
+}
+
+/// Click a control, by pointer, by key or through assistive technology.
+pub fn click(shared: &Shared, key: Key, held: Modifiers, window: &mut Window, cx: &mut App) {
+    let Some((tag, around)) = shared.live(key) else {
+        return;
+    };
+    let attr = |key: Key, name: &str| {
+        let session = shared.session.borrow();
+        session.tree().node(key).attr(name).map(str::to_owned)
+    };
+    match (tag, around) {
+        ("gui-button", _) => shared.say(key, "click", Say::Click(held), window, cx),
+        ("gui-checkbox" | "gui-switch", _) => {
+            let on = attr(key, "checked").as_deref() == Some("true");
+            let next = if on { "false" } else { "true" };
+            shared.say(key, "change", Say::Word(next.into()), window, cx);
+        }
+        ("gui-select" | "gui-menu", _) => {
+            let first = shared.lit(key).is_none().then(|| first_choice(shared, key));
+            shared.open(first.map(|at| (key, at)), cx);
+        }
+        ("gui-option" | "gui-menu-item", Some(owner)) => {
+            let at = {
+                let session = shared.session.borrow();
+                vocabulary::elements(session.tree(), owner).position(|row| row == key)
+            };
+            // The choices may have closed since they were seen.
+            if let Some(at) = at.filter(|_| shared.lit(owner).is_some()) {
+                choose(shared, owner, at, window, cx);
+            }
+        }
+        ("gui-tab", Some(tabs)) => {
+            let value = attr(key, "value").unwrap_or_default();
+            if attr(tabs, "value").unwrap_or_default() != value {
+                shared.say(tabs, "change", Say::Word(value), window, cx);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Ask the program to close a tab.
+pub fn close_tab(shared: &Shared, tab: Key, window: &mut Window, cx: &mut App) {
+    let Some(("gui-tab", Some(tabs))) = shared.live(tab) else {
+        return;
+    };
+    let value = {
+        let session = shared.session.borrow();
+        let node = session.tree().node(tab);
+        let value = node.attr("value").unwrap_or_default().to_owned();
+        node.attr("closable").map(|_| value)
+    };
+    if let Some(value) = value {
+        shared.say(tabs, "close", Say::Word(value), window, cx);
+    }
+}
+
+/// The row that a menu or select starts at when it opens: what is chosen, or
+/// the first that can be.
+fn first_choice(shared: &Shared, key: Key) -> usize {
+    let session = shared.session.borrow();
+    let tree = session.tree();
+    let value = tree.node(key).attr("value");
+    vocabulary::elements(tree, key)
+        .position(|row| value.is_some() && tree.node(row).attr("value") == value)
+        .or_else(|| next_choice(tree, key, None, true))
+        .unwrap_or(0)
+}
+
 /// The row after or before `at` that can be chosen, or the first or last.
 fn next_choice(tree: &Tree, key: Key, at: Option<usize>, forward: bool) -> Option<usize> {
     let mut rows = vocabulary::elements(tree, key)
@@ -904,7 +977,6 @@ fn choose(shared: &Shared, key: Key, at: usize, window: &mut Window, cx: &mut Ap
 fn opener_key(
     shared: &Shared,
     key: Key,
-    first: usize,
     press: &KeyDownEvent,
     window: &mut Window,
     cx: &mut App,
@@ -913,7 +985,7 @@ fn opener_key(
     let Some(at) = shared.lit(key) else {
         let opens = matches!(word, "enter" | "space" | "down" | "up");
         if opens {
-            shared.open(Some((key, first)), cx);
+            shared.open(Some((key, first_choice(shared, key))), cx);
         }
         return opens;
     };

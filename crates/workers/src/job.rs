@@ -12,6 +12,7 @@
 use crate::clock;
 use crate::heap::Heap;
 use crate::pool::Shared;
+pub use crate::question::Failure;
 use corosensei::Yielder;
 use roc_gui_reactor::latch::{Fire, Latch};
 use roc_gui_reactor::time::Deadline;
@@ -57,26 +58,6 @@ pub enum Ended {
     TimedOut,
     /// Too many jobs wait for a turn already.
     Refused,
-}
-
-/// Why a job has no result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
-    /// The program broke a rule of the platform.
-    Contract,
-    ResourceLimit,
-    OutOfMemory,
-    Crash,
-    ExpectFailed,
-    Unavailable,
-    /// The system gave the job no stack.
-    Executor,
-    /// The platform broke a rule of its own.
-    Internal,
-    /// A handle that the job was sent is closed or not the page's.
-    HandleUnavailable,
-    ExclusiveInPreparation,
-    TooManyHandles,
 }
 
 /// The job is being stopped. Return at once.

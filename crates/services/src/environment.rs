@@ -299,7 +299,11 @@ mod tests {
         let place = Place::for_this_run().unwrap();
         let outbox = page.outbox.clone();
         let order = Arc::new(Order::default());
-        let storage = Rc::new(Storage::open(&declared, &place, order, outbox.clone())?);
+        let storage = Rc::new(Storage::open(
+            &declared,
+            Box::new(crate::on_disk::OnDisk::open(false, &place, order)?),
+            outbox.clone(),
+        )?);
         let time = match surroundings {
             Surroundings::System => Time::System,
             Surroundings::Fixed { .. } => Time::Fixed(5),

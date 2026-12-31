@@ -1,24 +1,23 @@
 //! Small values that stay between launches, or until the application ends.
 //!
 //! The page's thread reads and writes them in memory, so a value that was set
-//! is there for the next read. Each local value is also a file of its own,
-//! which is written away from that thread and replaced whole.
+//! is there for the next read. [`Keep`] has the local values between launches.
 
 use crate::lock;
-use crate::order::Order;
-use crate::place::{Folder, LONGEST_KEY, NotWritten, Place, file_name};
 use roc_gui_wire::batch::Call;
 use roc_gui_wire::boot::Declarations;
 use roc_gui_wire::reader::Reader;
 use roc_gui_workers::service::{Answer, Outbox, Service};
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
 pub const KINDS: [u16; 6] = [2, 17, 102, 103, 104, 105];
 
 const VALUE: u16 = 3;
 const MISSING: u16 = 4;
+
+/// The longest key, in bytes.
+pub const LONGEST_KEY: usize = 85;
 
 /// The longest value, in bytes.
 pub const MOST_VALUE: usize = 1 << 20;
@@ -52,12 +51,20 @@ impl Values {
     }
 }
 
+/// Where local values stay between launches.
+pub trait Keep {
+    /// The value that an earlier launch left. One that can't be read is as good
+    /// as none, and a developer hears of it.
+    fn read(&self, key: &str) -> Option<String>;
+
+    /// Keep a value, or forget it. A later call for the same key wins.
+    fn save(&self, key: String, value: Option<String>);
+}
+
 pub struct Storage {
     local: Values,
     session: Values,
-    /// `None` when no local key is declared.
-    folder: Option<Arc<Folder>>,
-    order: Arc<Order>,
+    keep: Box<dyn Keep>,
     outbox: Arc<Outbox>,
 }
 
@@ -65,41 +72,24 @@ impl Storage {
     /// Read what an earlier launch left.
     pub fn open(
         declared: &Declarations,
-        place: &Place,
-        order: Arc<Order>,
+        keep: Box<dyn Keep>,
         outbox: Arc<Outbox>,
     ) -> Result<Self, String> {
         let local = Values::new(&declared.local_keys);
-        if let Some(key) = local.keys.iter().find(|key| file_name(key).is_none()) {
+        if let Some(key) = local.keys.iter().find(|key| key.len() > LONGEST_KEY) {
             return Err(format!(
                 "the storage key {key:?} has more than {LONGEST_KEY} bytes"
             ));
         }
-        let folder = if local.keys.is_empty() {
-            None
-        } else {
-            let folder = place.folder("storage");
-            Some(Arc::new(folder.map_err(|error| {
-                format!("can't open the application's storage: {error}")
-            })?))
-        };
         for key in &local.keys {
-            let folder = folder.as_ref().expect("there are keys");
-            match read(folder, key) {
-                Ok(Some(value)) => {
-                    lock(&local.values).insert(key.clone(), value);
-                }
-                Ok(None) => {}
-                Err(reason) => {
-                    roc_gui_observe::notice(&format!("the stored value of {key:?} {reason}"));
-                }
+            if let Some(value) = keep.read(key) {
+                lock(&local.values).insert(key.clone(), value);
             }
         }
         Ok(Self {
             local,
             session: Values::new(&declared.session_keys),
-            folder,
-            order,
+            keep,
             outbox,
         })
     }
@@ -117,7 +107,7 @@ impl Storage {
         self.local.check("storage", &key)?;
         check_length(&key, &value)?;
         lock(&self.local.values).insert(key.clone(), value.clone());
-        self.save(key, Some(value));
+        self.keep.save(key, Some(value));
         Ok(())
     }
 
@@ -126,29 +116,6 @@ impl Storage {
         check_length(&key, &value)?;
         lock(&self.session.values).insert(key, value);
         Ok(())
-    }
-
-    /// Write a value to the disk, or remove it from there.
-    fn save(&self, key: String, value: Option<String>) {
-        let folder = self.folder.clone().expect("a declared key has a folder");
-        self.order.submit(format!("storage {key}"), move || {
-            let name = file_name(&key).expect("checked at the start");
-            let saved = match value {
-                Some(value) => folder.write(&name, |file| {
-                    let written = file.write_all(value.as_bytes());
-                    written.map_err(|error| NotWritten::of(&error))
-                }),
-                None => folder.remove(&name).map_err(|error| NotWritten::of(&error)),
-            };
-            if let Err(why) = saved {
-                let why = match why {
-                    NotWritten::DiskFull => "the disk is full",
-                    NotWritten::NotPermitted => "the system does not permit it",
-                    _ => "the disk refused",
-                };
-                roc_gui_observe::notice(&format!("the value of {key:?} is not saved: {why}"));
-            }
-        });
     }
 }
 
@@ -160,24 +127,6 @@ fn check_length(key: &str, value: &str) -> Result<(), String> {
             "the value of {key:?} has {} bytes and the limit is {MOST_VALUE}",
             value.len()
         ))
-    }
-}
-
-/// The error continues the sentence "the stored value of …".
-fn read(folder: &Folder, key: &str) -> Result<Option<String>, String> {
-    use crate::place::Refusal;
-    let name = file_name(key).expect("checked before");
-    let file = match folder.open_file(&name) {
-        Ok(file) => file,
-        Err(Refusal::NotFound) => return Ok(None),
-        Err(refusal) => return Err(format!("can't be opened: {refusal:?}")),
-    };
-    let mut value = String::new();
-    let read = file.take(MOST_VALUE as u64 + 1).read_to_string(&mut value);
-    match read {
-        Ok(count) if count <= MOST_VALUE => Ok(Some(value)),
-        Ok(_) => Err("is too long".into()),
-        Err(error) => Err(format!("can't be read: {error}")),
     }
 }
 
@@ -208,7 +157,7 @@ impl Service for Storage {
             103 => {
                 self.local.check("storage", &key)?;
                 lock(&self.local.values).remove(&key);
-                self.save(key, None);
+                self.keep.save(key, None);
                 Ok(())
             }
             104 => self.set_session(key, body.str()?),
@@ -225,6 +174,9 @@ impl Service for Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::on_disk::OnDisk;
+    use crate::order::Order;
+    use crate::place::Place;
     use crate::tests::{call, outbox, text};
     use std::time::Duration;
 
@@ -238,7 +190,8 @@ mod tests {
 
     fn open(place: &Place) -> (Storage, Arc<Order>) {
         let order = Arc::new(Order::default());
-        let storage = Storage::open(&declared(), place, order.clone(), outbox()).unwrap();
+        let on_disk = OnDisk::open(true, place, order.clone()).unwrap();
+        let storage = Storage::open(&declared(), Box::new(on_disk), outbox()).unwrap();
         (storage, order)
     }
 
@@ -286,7 +239,8 @@ mod tests {
         assert!(storage.command(call(102, vec![9, 0, 0, 0, 1])).is_err());
         let mut declared = declared();
         declared.local_keys.push("k".repeat(86));
-        assert!(Storage::open(&declared, &place, Arc::default(), outbox()).is_err());
+        let on_disk = OnDisk::open(true, &place, Arc::default()).unwrap();
+        assert!(Storage::open(&declared, Box::new(on_disk), outbox()).is_err());
     }
 
     #[test]

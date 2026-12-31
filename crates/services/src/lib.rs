@@ -7,10 +7,15 @@
 //! that a run with steps replaces, so everything up to them is what a person
 //! runs.
 //!
+//! A browser has edges of its own, which `crates/web` serves. It uses the
+//! modules that reach nothing themselves.
+//!
 //! - [`access`]: the sealed grants, and what the person took back.
 //! - [`place`]: folders that are held open, and writes that are whole.
 //! - [`storage`], [`stored`]: what the application keeps between launches.
+//! - [`page_files`]: the files that the page holds, on the wire.
 //! - [`environment`], [`timers`]: facts of the surroundings, and time.
+//! - [`sampled_zone`]: the time zone of a host that tells one offset at a time.
 //! - [`given`], [`folders`], [`watch`], [`digests`]: files of the person.
 //! - [`desktop`]: the clipboard, and opening links and files.
 //! - [`http`]: requests to web servers.
@@ -18,22 +23,41 @@
 //! - [`outside`]: all of them together, for one application.
 
 pub mod access;
-pub mod desk;
-pub mod desktop;
-pub mod digests;
-pub mod environment;
-pub mod folders;
-pub mod given;
 pub mod http;
 pub mod media;
-pub mod order;
-pub mod outside;
-pub mod place;
-pub mod region;
-pub mod sqlite;
+pub mod page_files;
+pub mod sampled_zone;
 pub mod storage;
+
+#[cfg(not(target_family = "wasm"))]
+pub mod desk;
+#[cfg(not(target_family = "wasm"))]
+pub mod desktop;
+#[cfg(not(target_family = "wasm"))]
+pub mod digests;
+#[cfg(not(target_family = "wasm"))]
+pub mod environment;
+#[cfg(not(target_family = "wasm"))]
+pub mod folders;
+#[cfg(not(target_family = "wasm"))]
+pub mod given;
+#[cfg(not(target_family = "wasm"))]
+pub mod on_disk;
+#[cfg(not(target_family = "wasm"))]
+pub mod order;
+#[cfg(not(target_family = "wasm"))]
+pub mod outside;
+#[cfg(not(target_family = "wasm"))]
+pub mod place;
+#[cfg(not(target_family = "wasm"))]
+pub mod region;
+#[cfg(not(target_family = "wasm"))]
+pub mod sqlite;
+#[cfg(not(target_family = "wasm"))]
 pub mod stored;
+#[cfg(not(target_family = "wasm"))]
 pub mod timers;
+#[cfg(not(target_family = "wasm"))]
 pub mod watch;
 
 /// Every critical section leaves what it guards consistent, so a lock whose
