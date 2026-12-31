@@ -12,8 +12,7 @@ Tables := [].{
 
 	view : { label : Str, tables : List(Pack.Table), open : About -> msg } -> Tea.View(msg)
 	view = |{ label, tables, open }| {
-		# The bar that scrolls across lies over the last line, so that is empty.
-		lines = tables.map(lines_of).join().append(End)
+		lines = tables.map(lines_of).join()
 		widest = tables.fold(0, |most, table| widths(table).fold(gap, |sum, width| sum + width + gap).max(most))
 		Ui.scroll(
 			{ label: "${label} across", axis: Across, style: { grow: Bool.True } },
@@ -38,7 +37,6 @@ Line : [
 	Head(List({ text : Str, width : U32, end : Bool })),
 	Row(List({ text : Str, width : U32, end : Bool, opens : Str })),
 	Nothing,
-	End,
 ]
 
 lines_of : Pack.Table -> List(Line)
@@ -77,7 +75,6 @@ line_view = |line, key, open| match line {
 	Title(text) => Ui.row({ key: Key(key), style: { padding_left: Px(gap), padding_top: Px(14), padding_bottom: Px(2) } }, [Ui.text(text, { style: { font_weight: 600, font_size: 14 } })])
 	Note(text) => Ui.row({ key: Key(key), style: { padding_left: Px(gap), padding_bottom: Px(4) } }, [Ui.text(text, { style: { ..Look.quiet, max_width: Px(600) } })])
 	Nothing => Ui.row({ key: Key(key), style: { padding_left: Px(gap), height: Px(22) } }, [Ui.text(Pack.nothing, { style: Look.quiet })])
-	End => Ui.row({ key: Key(key), style: { height: Px(16) } }, [])
 	Head(cells) => Ui.row(
 		{ key: Key(key), style: { ..row_style, border_bottom: Px(1), border_color: Look.line } },
 		cells.map(|{ text, width, end }| Ui.text(text, { style: { ..Look.cell, fg: Look.faint, width: Px(width), text_align: if (end) End else Start } })),

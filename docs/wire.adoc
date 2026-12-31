@@ -415,9 +415,9 @@ fails while they differ.
 
 A window and a headless run open the same view on the same tree, and both
 receive input as platform events. A step that clicks finds the element by role
-and name, takes the middle of where it was laid out, and sends pointer events
-there. An element that is covered or off screen is therefore missed, as it
-would be by a person.
+and name, takes the middle of the part of it that is in sight and beside the
+scrollbars, and sends pointer events there. An element that is covered or off
+screen is therefore missed, as it would be by a person.
 
 A captured image draws the live tree again in an offscreen window. It does not
 show what only the first window knows, such as where the pointer is.

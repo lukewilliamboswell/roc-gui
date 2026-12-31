@@ -128,6 +128,8 @@ impl AppView {
             focus: RefCell::default(),
             parts: RefCell::default(),
             scrolls: RefCell::default(),
+            barred: RefCell::new(held.barred),
+            bars: RefCell::default(),
             lists: RefCell::default(),
             editors: RefCell::default(),
             images: RefCell::default(),
@@ -173,6 +175,7 @@ impl AppView {
                 .iter()
                 .map(|(&key, handle)| (key, handle.offset()))
                 .collect(),
+            barred: shared.barred.borrow().clone(),
             lists: shared
                 .lists
                 .borrow()
@@ -224,7 +227,8 @@ impl AppView {
     }
 
     /// The part of what [`AppView::handle`] tells that a person can see and
-    /// reach: inside the window, and inside every scroll and list around it.
+    /// reach: inside the window, inside every scroll and list around it, and
+    /// beside their scrollbars.
     pub fn reachable(&self, key: Key, window: &Window) -> Option<Bounds<Pixels>> {
         let mut seen = self.handle(key)?.intersect(&Bounds {
             origin: gpui::Point::default(),
@@ -235,7 +239,16 @@ impl AppView {
         let mut inside = key;
         while let Some(around) = tree.parent(inside) {
             match vocabulary::tag(tree.node(around)) {
-                "gui-scroll" | "gui-list" => seen = seen.intersect(&self.place(around)?.bounds),
+                "gui-scroll" | "gui-list" => {
+                    seen = seen.intersect(&self.place(around)?.bounds);
+                    let bars = self.shared.bars.borrow();
+                    if let Some(bar) = bars.get(&(around, scroll::DOWN)) {
+                        seen.size.width = seen.size.width.min(bar.left() - seen.left());
+                    }
+                    if let Some(bar) = bars.get(&(around, scroll::ACROSS)) {
+                        seen.size.height = seen.size.height.min(bar.top() - seen.top());
+                    }
+                }
                 // What these open floats above everything around them.
                 "gui-select" | "gui-menu" => break,
                 "gui-popover" if vocabulary::elements(tree, around).next() != Some(inside) => break,

@@ -540,6 +540,9 @@ pub struct Track {
     pub write: Write,
 }
 
+/// How thick a scrollbar is, with the room around its thumb.
+pub const BAR: Pixels = px(12.);
+
 /// A bar along the right or bottom edge of what it is laid over. It paints
 /// nothing when everything is in view.
 pub struct Scrollbar {
@@ -605,9 +608,9 @@ impl Element for Scrollbar {
         style.inset.bottom = px(0.).into();
         if self.across {
             style.size.width = relative(1.).into();
-            style.size.height = px(12.).into();
+            style.size.height = BAR.into();
         } else {
-            style.size.width = px(12.).into();
+            style.size.width = BAR.into();
             style.size.height = relative(1.).into();
         }
         (window.request_layout(style, [], cx), ())
@@ -622,8 +625,26 @@ impl Element for Scrollbar {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Hitbox> {
-        self.thumb(bounds, cx)?;
-        Some(window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll))
+        let shows = self.thumb(bounds, cx).is_some();
+        let key = self.id.0;
+        if shows {
+            self.shared.bars.borrow_mut().insert(self.id, bounds);
+        } else {
+            self.shared.bars.borrow_mut().remove(&self.id);
+        }
+        if self.across {
+            let mut barred = self.shared.barred.borrow_mut();
+            let changed = if shows {
+                barred.insert(key)
+            } else {
+                barred.remove(&key)
+            };
+            if changed {
+                let shared = self.shared.clone();
+                window.defer(cx, move |_, cx| shared.redraw(key, cx));
+            }
+        }
+        shows.then(|| window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll))
     }
 
     fn paint(
