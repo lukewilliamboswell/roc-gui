@@ -4302,7 +4302,6 @@ dependencies = [
  "roc-gui-workers",
  "rustix",
  "rustls",
- "rustls-native-certs",
  "sha2",
  "sys-locale",
  "tempfile",

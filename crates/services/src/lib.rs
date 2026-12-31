@@ -24,7 +24,7 @@ pub mod digests;
 pub mod environment;
 pub mod folders;
 pub mod given;
-//pub mod http;
+pub mod http;
 pub mod media;
 pub mod order;
 //pub mod outside;
