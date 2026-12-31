@@ -532,7 +532,7 @@ work = |model, act| {
 		StoreInJob => job(store.ask({}))
 		ReadAsset => job(read_asset.ask({}))
 		SaveTwice => Tea.send(save.ask(500), |_| Saved("Saved the first"))
-		SaveLong => Tea.send(save.ask(600_000), |_| Said("Saved after long"))
+		SaveLong => Tea.send(save.ask(600_000), |_| Job(SaveLong))
 	}
 }
 

@@ -182,6 +182,8 @@ impl Native {
             Unsaved::Guarded if leaves => self.end(cx),
             Unsaved::Saving if leaves => {
                 WORKERS.with_borrow(|workers| workers.iter().for_each(|all| all.stop_all()));
+                // Not once more round the page, which could ask for another.
+                self.finish(cx);
             }
             _ => {}
         }
@@ -214,6 +216,8 @@ impl Native {
         let now = self.outside.timers.elapsed();
         if let Some(leave) = self.leaves.get()
             && now >= leave.tell
+            // Another question is answered first.
+            && !self.asking.get()
         {
             self.leaves.set(Some(Leave {
                 tell: Duration::MAX,
