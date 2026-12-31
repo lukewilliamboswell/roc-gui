@@ -276,7 +276,7 @@ FileInternal := [].{
 		for file in files {
 			$payload = ServiceWire.put_u64(ServiceWire.put_u64($payload, file.start), file.len)
 		}
-		Effect.ask(
+		EngineHost.service_ask(
 			{
 				kind: 13,
 				payload: $payload,
@@ -295,7 +295,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.store`.
 	store : Str, File -> Effect.Ask({}, StoreError)
-	store = |key, file| Effect.ask(
+	store = |key, file| EngineHost.service_ask(
 		stored_request(61, ServiceWire.put_str(range_payload([], file, 4 + key.count_utf8_bytes()), key), [file.blob]),
 		|outcome| match stored_outcome(outcome) {
 			Done => Ok({})
@@ -312,7 +312,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.asset`. The answers are those for a stored file.
 	asset : Str -> Effect.Ask(File, AssetError)
-	asset = |name| Effect.ask(
+	asset = |name| EngineHost.service_ask(
 		stored_request(204, ServiceWire.put_str([], name), []),
 		|outcome| match stored_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -325,7 +325,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.stored`.
 	stored : Str -> Effect.Ask(File, StoredError)
-	stored = |key| Effect.ask(
+	stored = |key| EngineHost.service_ask(
 		stored_request(62, ServiceWire.put_str([], key), []),
 		|outcome| match stored_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -340,7 +340,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.remove`.
 	remove : Str -> Effect.Ask({}, RemoveError)
-	remove = |key| Effect.ask(
+	remove = |key| EngineHost.service_ask(
 		stored_request(63, ServiceWire.put_str([], key), []),
 		|outcome| match stored_outcome(outcome) {
 			Done => Ok({})
@@ -357,7 +357,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.remember`.
 	remember : Str, File -> Effect.Ask({}, RememberError)
-	remember = |key, file| Effect.ask(
+	remember = |key, file| EngineHost.service_ask(
 		stored_request(205, ServiceWire.put_str([], key), [file.blob]),
 		|outcome| match remembered_outcome(outcome) {
 			Done => Ok({})
@@ -374,7 +374,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.remembered`.
 	remembered : Str -> Effect.Ask(File, RememberedError)
-	remembered = |key| Effect.ask(
+	remembered = |key| EngineHost.service_ask(
 		stored_request(206, ServiceWire.put_str([], key), []),
 		|outcome| match remembered_outcome(outcome) {
 			Found(file) => Ok(file)
@@ -392,7 +392,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.forget`.
 	forget : Str -> Effect.Ask({}, ForgetError)
-	forget = |key| Effect.ask(
+	forget = |key| EngineHost.service_ask(
 		stored_request(207, ServiceWire.put_str([], key), []),
 		|outcome| match remembered_outcome(outcome) {
 			Done => Ok({})
@@ -471,12 +471,12 @@ FileInternal := [].{
 			local_refusal,
 		}
 		if is_file_name(suggested_name) {
-			Effect.ask(
+			EngineHost.service_ask(
 				request(ServiceWire.put_str(range_payload([], file, 4 + suggested_name.count_utf8_bytes()), suggested_name), [file.blob], None),
 				save_outcome,
 			)
 		} else {
-			Effect.ask(request([], [], Refused([])), |_| Err(InvalidName))
+			EngineHost.service_ask(request([], [], Refused([])), |_| Err(InvalidName))
 		}
 	}
 
@@ -485,7 +485,7 @@ FileInternal := [].{
 
 	## For the platform's `Files.changes`.
 	changes : File -> Effect.Ask(Change, ChangesError)
-	changes = |file| Effect.ask(changes_request(file.blob), changes_outcome)
+	changes = |file| EngineHost.service_ask(changes_request(file.blob), changes_outcome)
 
 	## Ask to hear when what is behind a handle changes.
 	changes_request = |handle| {

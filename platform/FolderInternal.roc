@@ -147,11 +147,11 @@ FolderInternal := [].{
 
 	## For the platform's `Files.folder_changes`.
 	changes : Folder -> Effect.Ask([Changed, Gone], [NotGranted, Unavailable, Refused])
-	changes = |folder| Effect.ask(FileInternal.changes_request(folder.handle), changes_outcome)
+	changes = |folder| EngineHost.service_ask(FileInternal.changes_request(folder.handle), changes_outcome)
 
 	## For the platform's `Files.pick_folder`.
 	pick_folder : () -> Effect.Ask(PickFolderResult, PickFolderError)
-	pick_folder = || Effect.ask(
+	pick_folder = || EngineHost.service_ask(
 		{
 			kind: 60,
 			payload: [],

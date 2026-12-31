@@ -46,7 +46,7 @@ Environment := [].{
 
 	## Decode changes since boot. The initial sample is in the boot facts.
 	media_changes : Str -> Effect.Ask(Bool, [Refused])
-	media_changes = |query| Effect.ask(
+	media_changes = |query| EngineHost.service_ask(
 		{
 			kind: Environment.media_kind,
 			payload: ServiceWire.put_str([], query),
@@ -80,7 +80,7 @@ Environment := [].{
 
 	## Sample declared environment facts in an ordinary result turn.
 	snapshot : {} -> Effect.Ask(Boot.Facts, Environment.Error)
-	snapshot = |_| Effect.ask(
+	snapshot = |_| EngineHost.service_ask(
 		{
 			kind: Environment.snapshot_kind,
 			payload: [],

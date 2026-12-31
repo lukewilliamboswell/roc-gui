@@ -68,7 +68,7 @@ expect {
 	[(App.quit(), 232.U8), (App.continue_quit(), 233)]
 		.all(
 			|(command, kind)| {
-				view = || Upstream.watch(Upstream.const({}), |_| [Effect.command(command)], Upstream.ignore({}))
+				view = || Upstream.watch(Upstream.const({}), |_| [Upstream.command(command)], Upstream.ignore({}))
 				(_, batch, _) = (HostProgram.driver(ProgramCore.program(view)).init)([])
 				frame = [33, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 				var $at = 0

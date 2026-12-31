@@ -1,4 +1,5 @@
 import engine.Engine as Upstream
+import engine.EngineHost
 import Effect
 
 ## Binary service operands for the platform after the engine's generic
@@ -7,7 +8,7 @@ ServiceWire := [].{
 
 	## A lifecycle command has no operands or handles.
 	app_command : U16 -> Effect.Command
-	app_command = |kind| Effect.service_command({ kind, payload: [], handles: [] })
+	app_command = |kind| EngineHost.service_command({ kind, payload: [], handles: [] })
 
 	## An HTTP method token, excluding CONNECT, TRACE and TRACK.
 	Method :: Str.{

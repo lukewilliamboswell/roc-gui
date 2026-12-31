@@ -65,7 +65,7 @@ Http := [].{
 }
 
 http_ask : U16, List(EngineHost.HostHandle), List(U8), { timeout : [Unlimited, Ms(Clock.Milliseconds)], max_bytes : U64 } -> Effect.Ask(HttpInternal.Response, HttpInternal.HttpFailure)
-http_ask = |kind, handles, request, policy| Effect.ask(
+http_ask = |kind, handles, request, policy| EngineHost.service_ask(
 	{
 		kind,
 		payload: ServiceWire.request_policy(request, policy),

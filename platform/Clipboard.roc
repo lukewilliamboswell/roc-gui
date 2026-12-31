@@ -36,9 +36,9 @@ Clipboard := [].{
 	copy_png = |file| {
 		{ handle, start, len } = FileInternal.file_range(file)
 		if len > max_png {
-			Effect.ask(request(png_kind, [], [], Refused([])), |_| Err(TooLarge))
+			EngineHost.service_ask(request(png_kind, [], [], Refused([])), |_| Err(TooLarge))
 		} else {
-			Effect.ask(request(png_kind, png_payload(start, len), [handle], None), png_outcome)
+			EngineHost.service_ask(request(png_kind, png_payload(start, len), [handle], None), png_outcome)
 		}
 	}
 }
@@ -68,9 +68,9 @@ request = |kind, payload, handles, local_refusal| {
 ask_text : Str, List(U8), Bool -> Effect.Ask({}, Clipboard.CopyError)
 ask_text = |text, form, fits|
 	if fits {
-		Effect.ask(request(text_kind, text_payload(text, form), [], None), text_outcome)
+		EngineHost.service_ask(request(text_kind, text_payload(text, form), [], None), text_outcome)
 	} else {
-		Effect.ask(request(text_kind, [], [], Refused([])), |_| Err(TooLarge))
+		EngineHost.service_ask(request(text_kind, [], [], Refused([])), |_| Err(TooLarge))
 	}
 
 ## The text, then 0, or 1 and the HTML.

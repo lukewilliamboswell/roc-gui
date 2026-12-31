@@ -226,7 +226,7 @@ TeaRuntime := [].{
 		where [emit.Wire.Sendable]
 	emit_to_tea = |value| {
 		payload = encode_island_value("Tea.emit_to_tea", value, AsGiven)
-		Effect.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
+		EngineHost.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
 	}
 
 	## Build an ingress-enabled typed [Island] from a Signals `Store`, `Elem` view,
@@ -461,7 +461,7 @@ TeaRuntime := [].{
 SendReq(msg) : {
 	key : [NoKey, Key(Str)],
 	kind : [ReqKind, CmdKind(Effect.Command), AgainKind],
-	data : Effect.RequestData,
+	data : EngineHost.ServiceRequestData,
 	progress_ms : U32,
 	on_progress : [NoProgress, OnProgress(TeaRuntime.ProgressInfo -> msg)],
 	on_result : EngineHost.ServiceOutcome -> Try(msg, [Ignore]),
@@ -470,7 +470,7 @@ SendReq(msg) : {
 
 SubReq(msg) : {
 	key : Str,
-	data : Effect.RequestData,
+	data : EngineHost.ServiceRequestData,
 	on_result : EngineHost.ServiceOutcome -> Try(msg, [Ignore]),
 	local_again : [NoAgain, RunAgain(() -> Try(msg, [Ignore]))],
 }
@@ -2927,7 +2927,7 @@ hash_key = |key| key.to_utf8().fold(0xcbf29ce484222325, |hash, byte| hash.bitwis
 emit_effect_command : Encoder, List(Str), List(Str), FocusNames, Effect.Command -> Encoder
 emit_effect_command = |enc, media, worker_names, focus_map, cmd| match cmd {
 	ServiceCommand(sc) => {
-		data = Effect.service_command_data(sc)
+		data = EngineHost.service_command_data(sc)
 		check_service(media, worker_names, data.kind, data.payload)
 		emit_service_cmd(enc, data.kind, data.handles.map(|h| h.token()), data.payload)
 	}
@@ -3861,7 +3861,7 @@ expect {
 ## `latest` cancels prior in-flight request with same key; `cancel` cancels explicitly;
 ## `focus_map` resolves `Focus`/`Blur`/`ScrollIntoView` AFTER tree diffing.
 expect {
-	make_ask = |tag| Effect.ask(
+	make_ask = |tag| EngineHost.service_ask(
 		{
 			kind: 99,
 			payload: [tag],
@@ -3915,7 +3915,7 @@ expect {
 
 ## `send_with_progress` decodes non-final tag-26 progress frames without retiring the request.
 expect {
-	dl_ask = Effect.ask(
+	dl_ask = EngineHost.service_ask(
 		{
 			kind: 88,
 			payload: [],
@@ -3974,7 +3974,7 @@ expect {
 ## `Sub` diffing + `GuardLeave` (emits GUARD 25 only when effective Bool changes) +
 ## `collect` batching (multiple answers update model; `settle` diffs ONCE).
 expect {
-	interval_ask = |ms| Effect.ask(
+	interval_ask = |ms| EngineHost.service_ask(
 		{
 			kind: 4,
 			payload: ServiceWire.put_u32([], ms),
@@ -4226,14 +4226,14 @@ expect {
 expect {
 	policy : EngineHost.ServicePolicy
 	policy = { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: Subscription, exclusive: 0 }
-	refused = Effect.ask(
+	refused = EngineHost.service_ask(
 		{ kind: 4, payload: [1], handles: [], policy, local_refusal: Refused([9]) },
 		|outcome| match outcome {
 			LocalRefused(why) => Err(why)
 			_ => Ok({})
 		},
 	)
-	ask = Effect.ask({ kind: 9, payload: [], handles: [], policy: { ..policy, delivery: OneShot }, local_refusal: None }, |_| Ok({}))
+	ask = EngineHost.service_ask({ kind: 9, payload: [], handles: [], policy: { ..policy, delivery: OneShot }, local_refusal: None }, |_| Ok({}))
 	prog = TeaRuntime.program({
 		props: {},
 		init: |_| ({ on: Bool.False, said: [] }, TeaRuntime.send(ask, |_| Listen(Bool.True))),
@@ -4278,7 +4278,7 @@ expect {
 ## An island that a turn updates and then removes has its commands before the
 ## removal, because afterwards its nodes are gone.
 expect {
-	emits = |payload| Effect.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
+	emits = |payload| EngineHost.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
 	raw_island = EngineHost.program_raw_store(
 		{},
 		|_| {
@@ -4412,7 +4412,7 @@ expect {
 ## What an island said in the turn that removes it is delivered, all of it and
 ## in order, also when the first of it is what removes the island.
 expect {
-	emits = |payload| Effect.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
+	emits = |payload| EngineHost.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
 	raw_island = EngineHost.program_raw_store(
 		{},
 		|_| {
@@ -4619,10 +4619,10 @@ expect {
 			[],
 			TeaRuntime.batch([
 				TeaRuntime.batch([
-					TeaRuntime.send(Effect.again({}), |_| "a"),
-					TeaRuntime.send(Effect.again({}), |_| "b"),
+					TeaRuntime.send(Engine.again({}), |_| "a"),
+					TeaRuntime.send(Engine.again({}), |_| "b"),
 				]),
-				TeaRuntime.send(Effect.again({}), |_| "c"),
+				TeaRuntime.send(Engine.again({}), |_| "c"),
 			]),
 		),
 		update: |log, item| (log.append(item), TeaRuntime.none()),
@@ -4638,7 +4638,7 @@ expect {
 expect {
 	policy : EngineHost.ServicePolicy
 	policy = { dispose: Keep, supersede: Cancel, keep_current: Allow, delivery: OneShotWithProgress, exclusive: 0 }
-	ask = Effect.ask({ kind: 1, payload: [], handles: [], policy, local_refusal: None }, |_| Ok({}))
+	ask = EngineHost.service_ask({ kind: 1, payload: [], handles: [], policy, local_refusal: None }, |_| Ok({}))
 	prog = TeaRuntime.program({
 		props: {},
 		init: |_| (0.U64, TeaRuntime.send_with_progress(ask, { every_ms: 50, on_progress: |p| p.done, on_result: |_| 999 })),
@@ -4789,7 +4789,7 @@ expect {
 		props: {},
 		init: |_| ({ rows: [1.U64, 2, 3], turn: 0.U64, heard: [] }, TeaRuntime.none()),
 		update: |m, msg| match msg {
-			Turn => ({ ..m, rows: [3, 1], turn: m.turn + 1 }, TeaRuntime.send(Effect.again({}), |_| Again))
+			Turn => ({ ..m, rows: [3, 1], turn: m.turn + 1 }, TeaRuntime.send(Engine.again({}), |_| Again))
 			Again => ({ ..m, turn: m.turn + 1 }, TeaRuntime.none())
 			Row(said) => ({ ..m, heard: m.heard.append(said) }, TeaRuntime.none())
 		},
@@ -5021,7 +5021,7 @@ expect {
 expect {
 	policy : EngineHost.ServicePolicy
 	policy = { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 }
-	ask = |tag| Effect.ask({ kind: 9, payload: [tag], handles: [], policy, local_refusal: None }, |_| Ok({}))
+	ask = |tag| EngineHost.service_ask({ kind: 9, payload: [tag], handles: [], policy, local_refusal: None }, |_| Ok({}))
 	said = |then| {
 		prog = TeaRuntime.program({
 			props: {},
@@ -5052,7 +5052,7 @@ expect {
 expect {
 	policy : EngineHost.ServicePolicy
 	policy = { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 }
-	ask = Effect.ask(
+	ask = EngineHost.service_ask(
 		{ kind: 9, payload: [], handles: [], policy, local_refusal: None },
 		|outcome| match outcome {
 			Refused => Err({})

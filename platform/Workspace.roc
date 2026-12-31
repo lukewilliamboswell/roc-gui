@@ -25,9 +25,9 @@ Workspace := [].{
 	open_url : Str -> Effect.Ask({}, [NotGranted, InvalidUrl, Refused])
 	open_url = |url|
 		if is_url(url) {
-			Effect.ask(request(url_kind, ServiceWire.put_str([], url), [], None), url_outcome)
+			EngineHost.service_ask(request(url_kind, ServiceWire.put_str([], url), [], None), url_outcome)
 		} else {
-			Effect.ask(request(url_kind, [], [], Refused([])), |_| Err(InvalidUrl))
+			EngineHost.service_ask(request(url_kind, [], [], Refused([])), |_| Err(InvalidUrl))
 		}
 
 	## Open a file in its default program, as a double-click in a file manager does. The app
@@ -38,12 +38,12 @@ Workspace := [].{
 	## the person has no such file. Save it with `Files.save_file`, and open the file in its
 	## answer. `Unavailable`: the app runs in a browser, which tells no page where a file is.
 	open_file : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Unavailable, Refused])
-	open_file = |file| Effect.ask(request(file_kind, [], [handle(file)], None), file_outcome)
+	open_file = |file| EngineHost.service_ask(request(file_kind, [], [handle(file)], None), file_outcome)
 
 	## Show a file in the person's file manager. The app lists `Grants.files`. The errors are
 	## those of `open_file`.
 	show_in_folder : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Unavailable, Refused])
-	show_in_folder = |file| Effect.ask(request(show_kind, [], [handle(file)], None), file_outcome)
+	show_in_folder = |file| EngineHost.service_ask(request(show_kind, [], [handle(file)], None), file_outcome)
 }
 
 max_url : U64
