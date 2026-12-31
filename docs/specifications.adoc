@@ -16,9 +16,12 @@ Scheme programs. A `;` starts a comment.
 against. Directories are relative to the application's own.
 `(storage "KEY" "VALUE")`:: What local storage holds when the application starts.
 The application must declare the key.
-`(live-effects tcp cmd)`:: Let worker jobs make connections, start programs, or
-both. Without it `Tcp` and `Cmd` answer `Unavailable(NoFixture)`, so that a run
-needs nothing outside the application.
+`(env "NAME" "VALUE")`:: An environment variable that the application declares. It
+sees no variable of the machine.
+`(live-effects tcp cmd http)`:: Let worker jobs make connections or start programs,
+or let requests go to real servers. Name those that the run needs. Without them
+`Tcp` and `Cmd` answer `Unavailable(NoFixture)`, and HTTP requests get the answers
+that the steps give.
 `(sizes SMALL MEDIUM LARGE)`:: Run three times, to see how costs grow. See
 <<measuring-scaling>>.
 `(sizes "KEY" SMALL MEDIUM LARGE)`:: The same, with the size in local storage
@@ -82,6 +85,34 @@ says.
 Use it for what a worker job or another service answers. It is not an action, so
 the costs that follow it are those of the action before and of every answer since.
 
+=== The world outside
+
+A run has a person's desktop, disk, clock and servers of its own. These steps move
+them, and nothing else does. The application's requests take the way that they take
+on a person's machine, up to the last call of the system.
+
+Paths are inside a folder that is made for the run and removed after it.
+
+`(advance-time MILLISECONDS)`:: Move the page's clock on, through each timer that is
+due. The clock starts at 1 January 1970.
+`(write-file "PATH" "TEXT")`:: Write a file, and the folders that it needs.
+`(remove-file "PATH")`:: Remove a file or a folder.
+`(files "PATH" ...)`:: Choose files in the dialog that is open.
+`(folder "PATH")`:: Choose a folder there.
+`(save-file-at "PATH")`:: Choose the place for a file there.
+`(cancel-files)`, `(cancel-save-file)`:: Close the dialog for files or a folder, or the
+one for a place, without a choice.
+`(stub-http "URL" :status N :headers (("NAME" "VALUE") ...) :body "TEXT")`:: What a
+server answers at this URL from now on. Headers and body are optional. A request
+to a URL without an answer waits until a step gives one.
+`(stub-http "URL" :raw "BYTES")`:: The same, with everything that the server sends
+before it closes the connection. Use it for answers that are broken.
+`(fail-http "URL" :kind "KIND")`:: No answer comes, because of `offline`,
+`name-not-found`, `unreachable`, `connection-lost`, `unknown-issuer`, `expired` or
+`handshake-failed`.
+`(close-window)`:: Close the window as its button does.
+`(leave)`, `(stay)`:: Answer the question whether to leave what is not saved.
+
 `click` and `press` take `:times N` to repeat, or `:times size` to repeat as often
 as the size of the run. The repeats count as one action when costs are measured.
 
@@ -101,6 +132,12 @@ be used.
 `(expect-focused LOCATOR)`:: The element has the keyboard focus.
 `(expect-dump TREE)`:: Everything that is shown is this tree.
 `(expect-tree LOCATOR TREE)`:: The element and what is inside it are this tree.
+
+`(expect-file "PATH" "TEXT")`:: A file of the run has this text.
+`(expect-clipboard "TEXT")`:: This text was copied last.
+`(expect-opened "TEXT")`:: This URL, or the file of this name, was given to another
+program last.
+`(expect-ended)`:: The application has ended.
 
 === Trees
 
@@ -158,11 +195,14 @@ news. Placing one that has no news is cheap, but not free.
 | `allocations`, `allocated-bytes`
 | What Roc allocated on the page's thread.
 
+| `requests`
+| What the page asked of services, worker jobs included.
+
 | `jobs`, `jobs-faulted`
 | Worker jobs that the action asked for, and jobs that crashed or failed.
 
-| `jobs-open`, `job-threads`, `job-allocations-open`
-| Worker jobs that have not ended, the threads that serve all jobs, and
+| `requests-open`, `jobs-open`, `job-threads`, `job-allocations-open`
+| Requests that wait for an answer or for news, worker jobs that have not ended, the threads that serve all jobs, and
 allocations of jobs that nothing has freed. These say how much there is at the
 step, whatever the action did.
 |===

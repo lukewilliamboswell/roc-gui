@@ -5,6 +5,7 @@
 
 use crate::blocking;
 use crate::files::{Builder, FILES, FileData, Held, Part};
+use crate::handles::{self, slot::Destroy, table::KindTable};
 use crate::job::{self, Failure, Stopped};
 use crate::lock;
 use crate::requests::{Attempt, Facts};
@@ -16,7 +17,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A preparation asked for something that only a task may have.
-pub(crate) const NOT_IN_A_TASK: u8 = 254;
+pub const NOT_IN_A_TASK: u8 = 254;
 
 /// The most bytes that a job may write to files.
 const MOST_BUILT: u64 = 256 << 20;
@@ -95,8 +96,46 @@ pub struct Call<'a> {
 
 impl Call<'_> {
     /// Whether the job runs a preparation, which may wait only for its files.
-    pub(crate) fn is_preparing(&self) -> bool {
+    pub fn is_preparing(&self) -> bool {
         self.attempt.is_preparing.load(Ordering::Relaxed)
+    }
+
+    /// Open a handle for the job, or answer `None` when it has too many.
+    pub fn open_handle<T: Destroy + 'static>(
+        &self,
+        table: &KindTable<T>,
+        resource: T,
+    ) -> Option<Token> {
+        self.attempt.instance.mint(table, resource)
+    }
+
+    /// Give up a handle that the job never got.
+    pub fn close_handle(&self, token: Token) {
+        handles::heap().retire_owned(token.slot_ref(), self.attempt.instance.owner);
+    }
+
+    /// Keep something for a later call of the same job, in place of what was
+    /// kept before.
+    pub fn put_aside(&self, thing: Box<dyn Any + Send>) {
+        *lock(&self.attempt.aside) = Some(thing);
+    }
+
+    /// What [`Call::put_aside`] kept, if it is of this type.
+    pub fn take_aside<T: 'static>(&self) -> Option<T> {
+        let thing = lock(&self.attempt.aside).take()?;
+        thing.downcast().ok().map(|thing| *thing)
+    }
+
+    /// Put an open file behind a fresh handle. False when it is none.
+    pub fn place(&self, token: u64, file: Part) -> bool {
+        let place = |held: &mut Held| {
+            let is_fresh = matches!(held, Held::Nothing);
+            if is_fresh {
+                *held = Held::File(file);
+            }
+            is_fresh
+        };
+        FILES.with(Token(token), &self.owned(), place) == Ok(true)
     }
 
     // -- Time and chance --
@@ -189,12 +228,12 @@ impl Call<'_> {
 
     // -- Files --
 
-    pub(crate) fn owned(&self) -> impl Fn(roc_gui_handles::slot::Owner) -> bool {
+    pub fn owned(&self) -> impl Fn(roc_gui_handles::slot::Owner) -> bool {
         let own = self.attempt.instance.owner;
         move |owner| owner == own
     }
 
-    pub(crate) fn part(&self, token: u64, start: u64, len: u64) -> Option<Part> {
+    pub fn part(&self, token: u64, start: u64, len: u64) -> Option<Part> {
         let part = |held: &mut Held| held.file()?.part(start, len);
         FILES.with(Token(token), &self.owned(), part).ok()?
     }
@@ -399,7 +438,7 @@ fn millis(time: Duration) -> u64 {
 }
 
 /// An answer that says that it worked, and `value`.
-pub(crate) fn done(value: &[u8]) -> Vec<u8> {
+pub fn done(value: &[u8]) -> Vec<u8> {
     let mut answer = Vec::with_capacity(1 + value.len());
     answer.push(0);
     answer.extend_from_slice(value);

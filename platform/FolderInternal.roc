@@ -116,7 +116,7 @@ FolderInternal := [].{
 	held : EngineHost.HostHandle, Str -> Folder
 	held = |handle, name| { handle, name }
 
-	## `hidden`: whether the entries that Finder hides are listed or only counted.
+	## `hidden`: whether the hidden entries are listed or only counted.
 	EntriesProps := { hidden : [Skip, List] ?? Skip }
 
 	## One piece of a listing. `hidden` counts the entries that `Skip` left out,
@@ -128,12 +128,11 @@ FolderInternal := [].{
 	## followed. `Other` is a device or a socket.
 	Entry : { name : Str, kind : [File({ size : U64 }), Folder, Link, Other], is_hidden : Bool }
 
-	## Why a listing ended before its end. `NotPermitted`: the user or macOS
-	## allows no access. `NotFound`: the folder was deleted.
+	## Why a listing ended before its end. `NotPermitted`: the system allows
+	## no access. `NotFound`: the folder was deleted.
 	## `AlreadyRead`: a copy of this stream has read on, and a listing gives
 	## each piece once. `NotListable`: the disk's format can't be listed.
-	## `TooManyHandles`: the app has 256 folders and listings open, or the job
-	## 16 listings. `Unavailable`: the disk failed.
+	## `TooManyHandles`: the app has 256 folders open, or the job 16 listings. `Unavailable`: the disk failed.
 	ListError : [NotPermitted, NotFound, TooManyHandles, AlreadyRead, NotListable, Unavailable]
 
 	## Why a path was not opened. `InvalidPath`: it is empty, over 4,096 bytes
@@ -145,6 +144,10 @@ FolderInternal := [].{
 
 	PickFolderResult : [PickedFolder(Folder), Canceled]
 	PickFolderError : [NotGranted, NotPermitted, TooManyHandles, Unavailable, Refused]
+
+	## For the platform's `Files.folder_changes`.
+	changes : Folder -> Effect.Ask([Changed, Gone], [NotGranted, Unavailable, Refused])
+	changes = |folder| Effect.ask(FileInternal.changes_request(folder.handle), changes_outcome)
 
 	## For the platform's `Files.pick_folder`.
 	pick_folder : () -> Effect.Ask(PickFolderResult, PickFolderError)
@@ -158,6 +161,16 @@ FolderInternal := [].{
 		},
 		pick_outcome,
 	)
+}
+
+changes_outcome : EngineHost.ServiceOutcome -> Try([Changed, Gone], [NotGranted, Unavailable, Refused])
+changes_outcome = |outcome| match outcome {
+	Refused => Err(Refused)
+	Answered({ tag: 77, payload: [1], handles: [] }) | Update({ tag: 77, payload: [1], handles: [] }) => Ok(Changed)
+	Answered({ tag: 77, payload: [0], handles: [] }) | Update({ tag: 77, payload: [0], handles: [] }) => Ok(Gone)
+	Answered({ tag: 13, payload: [3], handles: [] }) => Err(Unavailable)
+	Answered({ tag: 253, payload: [], handles: [] }) => Err(NotGranted)
+	_ => crash "contract: wrong outcome for the changes of a folder"
 }
 
 ## Where a listing is. Its handle closes it when the last copy goes.

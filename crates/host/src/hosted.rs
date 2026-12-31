@@ -7,10 +7,14 @@
 //! needs a drop may be alive around it.
 
 use crate::abi::{Bytes, list, take};
+use crate::run;
+use roc_gui_services::outside::ForJobs;
+use roc_gui_services::{folders, sqlite};
 use roc_gui_workers::calls::{Call, in_job};
 use roc_gui_workers::handles::boxed;
 use roc_gui_workers::handles::token::Token;
 use roc_gui_workers::job::{self, Failure, Stopped};
+use std::sync::Arc;
 
 /// Registration only records that the service may start. The sealed grants
 /// say what it may reach.
@@ -43,6 +47,7 @@ macro_rules! hosted {
 }
 
 /// Functions that this host has no service for.
+#[cfg(not(unix))]
 macro_rules! missing {
     ($($name:ident($($arg:ty),*) -> $answer:ty;)*) => {$(
         #[unsafe(no_mangle)]
@@ -206,18 +211,60 @@ missing! {
     roc_wait_tcp_write(u64, Bytes) -> Bytes;
 }
 
-missing! {
-    roc_folder_boxed(u64) -> *mut u64;
-    roc_sqlite_boxed(u64) -> *mut u64;
-    roc_sqlite_open(Bytes) -> Bytes;
-    roc_sqlite_run(u64, Bytes) -> Bytes;
-    roc_task_answer_stored(u64) -> u8;
-    roc_task_asset(Bytes) -> u8;
-    roc_task_remove_stored(Bytes) -> u8;
-    roc_task_store(u64, u64, u64, Bytes) -> u8;
-    roc_task_stored(Bytes) -> u8;
-    roc_wait_folder_entries(u64, u8) -> Bytes;
-    roc_wait_folder_more(u64, u64) -> Bytes;
-    roc_wait_folder_open(u64, Bytes) -> Bytes;
-    roc_wait_stored() -> u8;
+/// What the application's databases and stored files are, once it has started.
+/// Jobs only run then.
+fn outside() -> &'static Arc<ForJobs> {
+    run::for_jobs().expect("no job runs before the services have started")
+}
+
+hosted! {
+    roc_folder_boxed(_call, token: u64) -> *mut u64 { boxed(Token(token)) }
+    roc_wait_folder_open(call, folder: u64, request: Bytes) -> Bytes {
+        let request = take(request);
+        list(&folders::open(call, folder, &request)?)
+    }
+    roc_wait_folder_entries(call, folder: u64, hidden: u8) -> Bytes {
+        list(&folders::entries(call, folder, hidden == 1)?)
+    }
+    roc_wait_folder_more(call, listing: u64, number: u64) -> Bytes {
+        list(&folders::more(call, listing, number)?)
+    }
+    roc_sqlite_boxed(_call, token: u64) -> *mut u64 { boxed(Token(token)) }
+    roc_task_store(call, file: u64, start: u64, len: u64, key: Bytes) -> u8 {
+        outside().keeper.job_store(call, file, start, len, take(key))
+    }
+    roc_task_stored(call, key: Bytes) -> u8 { outside().keeper.job_stored(call, take(key)) }
+    roc_task_remove_stored(call, key: Bytes) -> u8 {
+        outside().keeper.job_remove(call, take(key))
+    }
+    roc_task_asset(call, name: Bytes) -> u8 { outside().keeper.job_asset(call, take(name)) }
+    roc_wait_stored(call) -> u8 { outside().keeper.job_wait(call)? }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn roc_task_answer_stored(file: u64) -> u8 {
+    let answer = in_job(|call| {
+        let answer = outside().keeper.job_answer(call, file);
+        Ok(answer.ok_or(Failure::Contract))
+    });
+    or_fail("roc_task_answer_stored", answer)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn roc_sqlite_open(request: Bytes) -> Bytes {
+    let answer = in_job(|call| {
+        let request = take(request);
+        let answer = outside().databases.open(call, &request)?;
+        Ok(answer.map(|answer| list(&answer)).ok_or(Failure::Contract))
+    });
+    or_fail("roc_sqlite_open", answer)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn roc_sqlite_run(token: u64, request: Bytes) -> Bytes {
+    let answer = in_job(|call| {
+        let answer = sqlite::run(call, token, take(request))?;
+        Ok(answer.map(|answer| list(&answer)).ok_or(Failure::Contract))
+    });
+    or_fail("roc_sqlite_run", answer)
 }

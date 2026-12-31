@@ -27,7 +27,9 @@ pub struct Script {
     pub spec: Option<Spec>,
     /// What the application finds in local storage when it starts.
     pub storage: Vec<(String, String)>,
-    /// What worker jobs may reach outside of the application: `tcp`, `cmd`.
+    /// The environment variables that the application is given.
+    pub env: Vec<(String, String)>,
+    /// What the run may reach outside of itself: `tcp`, `cmd`, `http`.
     pub live: Vec<String>,
     pub steps: Vec<Line>,
 }
@@ -68,6 +70,8 @@ pub enum Step {
     Drag(Locator, i32, i32),
     /// Be dark, or light.
     Appearance(bool),
+    /// Do something with the world outside of the application.
+    World(World),
     /// Take an action this many times.
     Repeat(u64, Box<Self>),
     /// Print what a locator finds.
@@ -79,6 +83,63 @@ pub enum Step {
     Work(Option<&'static str>),
     /// Write what is drawn to a PNG file.
     Capture(String),
+    /// Print something of the world outside.
+    Seen(Seen),
+}
+
+/// What a step does in the place of the person's desktop, their disk, the
+/// clock and the servers. Paths are inside a folder of this run.
+#[derive(Clone, Debug, PartialEq)]
+pub enum World {
+    /// Move the clock on by milliseconds.
+    AdvanceTime(u64),
+    WriteFile(String, String),
+    RemoveFile(String),
+    /// Choose in the dialog that is open.
+    ChooseFiles(Vec<String>),
+    ChooseFolder(String),
+    ChoosePlace(String),
+    /// Close the dialog that is open without a choice.
+    CancelDialog(Dialog),
+    /// Close the window as its button does.
+    CloseWindow,
+    /// Answer the question whether to leave.
+    Leave(bool),
+    /// What a URL answers from now on.
+    Reply {
+        url: String,
+        reply: Reply,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dialog {
+    /// For files or a folder.
+    Open,
+    Save,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    Whole {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: String,
+    },
+    /// Everything that the server sends before it closes the connection.
+    Raw(String),
+    Fails(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seen {
+    /// The text in a file of this run.
+    File(String),
+    Clipboard,
+    /// What was given to another program last: a URL, or a file by its name.
+    Opened,
+    /// Whether the application has ended.
+    Ended,
 }
 
 impl Step {
@@ -98,6 +159,30 @@ impl Step {
             Self::Tree(_) => "tree",
             Self::Work(_) => "work",
             Self::Capture(_) => "capture",
+            Self::World(world) => match world {
+                World::AdvanceTime(_) => "advance-time",
+                World::WriteFile(..) => "write-file",
+                World::RemoveFile(_) => "remove-file",
+                World::ChooseFiles(_) => "files",
+                World::ChooseFolder(_) => "folder",
+                World::ChoosePlace(_) => "save-file-at",
+                World::CancelDialog(Dialog::Open) => "cancel-files",
+                World::CancelDialog(Dialog::Save) => "cancel-save-file",
+                World::CloseWindow => "close-window",
+                World::Leave(true) => "leave",
+                World::Leave(false) => "stay",
+                World::Reply { reply, .. } => match reply {
+                    Reply::Whole { .. } => "stub-http",
+                    Reply::Raw(_) => "stub-raw",
+                    Reply::Fails(_) => "fail-http",
+                },
+            },
+            Self::Seen(seen) => match seen {
+                Seen::File(_) => "read-file",
+                Seen::Clipboard => "clipboard",
+                Seen::Opened => "opened",
+                Seen::Ended => "ended",
+            },
         }
     }
 
@@ -105,7 +190,12 @@ impl Step {
     pub fn acts(&self) -> bool {
         !matches!(
             self,
-            Self::Await(_) | Self::Find(_) | Self::Tree(_) | Self::Work(_) | Self::Capture(_)
+            Self::Await(_)
+                | Self::Find(_)
+                | Self::Tree(_)
+                | Self::Work(_)
+                | Self::Capture(_)
+                | Self::Seen(_)
         )
     }
 }
@@ -161,8 +251,9 @@ impl Script {
                     size,
                 });
             }
-            ["live-effects", effect @ ("tcp" | "cmd")] => self.live.push(effect.into()),
+            ["live-effects", effect @ ("tcp" | "cmd" | "http")] => self.live.push(effect.into()),
             ["storage", key, value] => self.storage.push((key.into(), value.into())),
+            ["env", name, value] => self.env.push((name.into(), value.into())),
             [first, ref rest @ ..] => {
                 let place = first
                     .split_once(':')
@@ -244,8 +335,66 @@ fn step(fields: &[&str]) -> Result<Step, String> {
         ["work", "constant"] => Ok(Step::Work(Some("constant"))),
         ["work", "linear"] => Ok(Step::Work(Some("linear"))),
         ["capture", path] => Ok(Step::Capture(path.into())),
-        _ => Err(format!("{:?} is not a step", fields.join(" "))),
+        ["read-file", path] => Ok(Step::Seen(Seen::File(inside(path)?))),
+        ["clipboard"] => Ok(Step::Seen(Seen::Clipboard)),
+        ["opened"] => Ok(Step::Seen(Seen::Opened)),
+        ["ended"] => Ok(Step::Seen(Seen::Ended)),
+        _ => match world(fields)? {
+            Some(world) => Ok(Step::World(world)),
+            None => Err(format!("{:?} is not a step", fields.join(" "))),
+        },
     }
+}
+
+/// A path that stays inside of the run's folder.
+fn inside(path: &str) -> Result<String, String> {
+    let is_name = |name: &str| !matches!(name, "" | "." | "..");
+    if path.split('/').all(is_name) && !path.contains(['\\', ':', '\0']) {
+        Ok(path.into())
+    } else {
+        Err(format!("{path:?} is not a path in the folder of the run"))
+    }
+}
+
+fn world(fields: &[&str]) -> Result<Option<World>, String> {
+    let reply = |url: &str, reply| World::Reply {
+        url: url.into(),
+        reply,
+    };
+    Ok(Some(match *fields {
+        ["advance-time", ms] => World::AdvanceTime(count(ms)?),
+        ["write-file", path, text] => World::WriteFile(inside(path)?, text.into()),
+        ["remove-file", path] => World::RemoveFile(inside(path)?),
+        ["files", ref paths @ ..] if !paths.is_empty() => {
+            let paths = paths.iter().map(|path| inside(path));
+            World::ChooseFiles(paths.collect::<Result<_, _>>()?)
+        }
+        ["folder", path] => World::ChooseFolder(inside(path)?),
+        ["save-file-at", path] => World::ChoosePlace(inside(path)?),
+        ["cancel-files"] => World::CancelDialog(Dialog::Open),
+        ["cancel-save-file"] => World::CancelDialog(Dialog::Save),
+        ["close-window"] => World::CloseWindow,
+        ["leave"] => World::Leave(true),
+        ["stay"] => World::Leave(false),
+        ["stub-http", url, status, body, ref headers @ ..] if headers.len().is_multiple_of(2) => {
+            let headers = headers.chunks(2);
+            let whole = Reply::Whole {
+                status: status
+                    .parse()
+                    .ok()
+                    .filter(|status| (200..=999).contains(status))
+                    .ok_or_else(|| format!("{status:?} is not the status of an answer"))?,
+                headers: headers
+                    .map(|pair| (pair[0].into(), pair[1].into()))
+                    .collect(),
+                body: body.into(),
+            };
+            reply(url, whole)
+        }
+        ["stub-raw", url, text] => reply(url, Reply::Raw(text.into())),
+        ["fail-http", url, kind] => reply(url, Reply::Fails(kind.into())),
+        _ => return Ok(None),
+    }))
 }
 
 fn locator(fields: &[&str]) -> Result<Locator, String> {
@@ -538,6 +687,38 @@ mod tests {
                 (6, None, "tree")
             ]
         );
+    }
+
+    #[test]
+    fn steps_reach_the_world_outside() {
+        let script = parse("env\tNAME\tx\nlive-effects\thttp\nfiles\ta/b\tc\nclipboard").unwrap();
+        assert_eq!(script.env, [("NAME".into(), "x".into())]);
+        assert_eq!(script.live, ["http"]);
+        assert!(script.steps[0].step.acts() && !script.steps[1].step.acts());
+        let step = |line: &str| parse(line).map(|script| script.steps[0].step.clone());
+        let reply = Reply::Whole {
+            status: 200,
+            headers: vec![("A".into(), "b".into())],
+            body: "text".into(),
+        };
+        let url = "http://a.test/".to_owned();
+        assert_eq!(
+            step("stub-http\thttp://a.test/\t200\ttext\tA\tb"),
+            Ok(Step::World(World::Reply { url, reply }))
+        );
+        for bad in [
+            "files",
+            "files\t../a",
+            "folder\t/etc",
+            "write-file\ta//b\tx",
+            "read-file\t.",
+            "save-file-at\ta\\\\b",
+            "stub-http\thttp://a.test/\t100\t",
+            "stub-http\thttp://a.test/\t200\t\tA",
+            "advance-time\t-1",
+        ] {
+            assert!(step(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

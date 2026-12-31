@@ -4,14 +4,15 @@
 //! An answer is `@LINE step` and then a line after a `|` for each thing to
 //! say. `@done` ends a run whose every step was carried out.
 
-use crate::{EXIT_FAILED, EXIT_FAULT};
+use crate::run::Native;
+use crate::{EXIT_FAILED, EXIT_FAULT, world};
 use gpui::{
     AppContext, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
     ScrollEvent, Window, WindowHandle, point, px,
 };
 use roc_gui_observe::{SpecStep, SpecWork};
-use roc_gui_view::steps::{self, Found, Line, Locator, Step, escape, outline};
+use roc_gui_view::steps::{self, Found, Line, Locator, Seen, Step, World, escape, outline};
 use roc_gui_view::{AppView, semantics};
 use roc_gui_wire::tree::Key;
 use roc_gui_workers::counters::COUNTERS;
@@ -38,6 +39,7 @@ impl From<String> for Trouble {
 
 struct Driver<'a> {
     window: WindowHandle<AppView>,
+    native: &'a Native,
     cx: &'a mut AsyncApp,
     /// The counters as they were before the last action.
     mark: Counts,
@@ -49,7 +51,12 @@ struct Driver<'a> {
 type Counts = Vec<(&'static str, Option<u64>)>;
 
 /// The counters that say how much there is, not what an action did.
-const LEVELS: [&str; 3] = ["jobs-open", "job-threads", "job-allocations-open"];
+const LEVELS: [&str; 4] = [
+    "jobs-open",
+    "job-threads",
+    "job-allocations-open",
+    "requests-open",
+];
 
 /// The line of the step under way, from 1.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
@@ -64,9 +71,15 @@ pub fn stopped() {
 }
 
 /// Run every step, and answer the status to exit with.
-pub async fn run(lines: &[Line], window: WindowHandle<AppView>, cx: &mut AsyncApp) -> i32 {
+pub async fn run(
+    lines: &[Line],
+    window: WindowHandle<AppView>,
+    native: &Native,
+    cx: &mut AsyncApp,
+) -> i32 {
     let mut driver = Driver {
         window,
+        native,
         cx,
         mark: Counts::new(),
         cost: Counts::new(),
@@ -154,6 +167,12 @@ fn names(found: &Found) -> Vec<String> {
 
 impl Driver<'_> {
     async fn step(&mut self, step: &Step) -> Result<Vec<String>, Trouble> {
+        if let Step::Seen(seen) = step {
+            return self.seen(seen);
+        }
+        if self.native.has_ended() {
+            return Err("the application has ended".to_owned().into());
+        }
         if step.acts() {
             self.mark = self.counts(true)?;
         }
@@ -265,12 +284,15 @@ impl Driver<'_> {
             }
             Step::Appearance(dark) => {
                 self.window
-                    .update(self.cx, |view, window, _| {
-                        view.set_dark(Some(*dark), window)
+                    .update(self.cx, |view, window, cx| {
+                        view.set_dark(Some(*dark), window);
+                        self.native.set_dark(*dark);
+                        crate::run::deliver(self.native, view, window, cx);
                     })
                     .map_err(|error| Trouble::Defect(error.to_string()))?;
                 return self.drawn().await;
             }
+            Step::World(world) => return self.world(world).await,
             Step::Press(keystroke) => vec![
                 PlatformInput::KeyDown(KeyDownEvent {
                     keystroke: keystroke.clone(),
@@ -287,6 +309,48 @@ impl Driver<'_> {
             self.send(event)?;
         }
         self.drawn().await
+    }
+
+    /// Do something with the world outside, and give the page what it answers
+    /// at once.
+    async fn world(&mut self, world: &World) -> Result<(), Trouble> {
+        let native = self.native;
+        match world {
+            World::CloseWindow => {
+                if native.may_close() {
+                    self.cx.update(|cx| native.end(cx));
+                }
+            }
+            World::AdvanceTime(ms) => self
+                .window
+                .update(self.cx, |view, window, cx| {
+                    world::advance(native, *ms, view, window, cx);
+                })
+                .map_err(|error| Trouble::Defect(error.to_string()))?,
+            other => {
+                let outer = native.outer.as_ref().expect("a run with steps has one");
+                outer.act(other)?;
+            }
+        }
+        self.drawn().await
+    }
+
+    fn seen(&self, seen: &Seen) -> Result<Vec<String>, Trouble> {
+        if *seen == Seen::Ended {
+            return if self.native.has_ended() {
+                Ok(vec!["true".into()])
+            } else {
+                Err("the application still runs".to_owned().into())
+            };
+        }
+        let outer = self
+            .native
+            .outer
+            .as_ref()
+            .expect("a run with steps has one");
+        Ok(outer
+            .seen(seen)
+            .map_or_else(|| vec!["nothing".into()], |line| vec![line]))
     }
 
     fn send(&mut self, event: PlatformInput) -> Result<(), Trouble> {
@@ -391,6 +455,7 @@ impl Driver<'_> {
     /// Every counter since the application started. An action starts its own
     /// count of the most elements in a frame.
     fn counts(&mut self, action: bool) -> Result<Counts, Trouble> {
+        let (requests, open) = self.native.requests();
         self.look(|view, _| {
             let session = view.session().borrow();
             let totals = session.totals();
@@ -408,6 +473,8 @@ impl Driver<'_> {
                 ("allocations", allocated.map(|used| used.calls)),
                 ("allocated-bytes", allocated.map(|used| used.bytes)),
                 ("frame-elements", Some(view.made().most() as u64)),
+                ("requests", Some(requests)),
+                ("requests-open", Some(open)),
                 ("jobs", Some(COUNTERS.asked.get())),
                 ("jobs-faulted", Some(COUNTERS.faulted.get())),
                 ("jobs-open", Some(COUNTERS.open())),

@@ -5,7 +5,7 @@ import HandleWire
 import ServiceWire
 import WorkerRuntime
 
-## The worker codec for macOS. The generic CBOR codec knows only
+## The worker codec. The generic CBOR codec knows only
 ## handles and the scope the receiving instance supplies; `HandleWire`
 ## says what that scope is, for a handle of any kind.
 FileWire := [].{

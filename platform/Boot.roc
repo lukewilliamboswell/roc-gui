@@ -1,6 +1,6 @@
 import Format
 
-## Boot environment facts and declaration limits for macOS programs. Neither
+## Boot environment facts and declaration limits for programs. Neither
 ## an entry route nor the reactive store is needed to encode or decode these values.
 Boot := [].{
 

@@ -21,6 +21,7 @@ use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex, Once};
 
 /// Programs of the process, and of one job.
@@ -456,10 +457,10 @@ impl Call<'_> {
             return answer(NOT_IN_A_TASK);
         }
         let order = Order::decode(bytes, |token, start, len| self.part(token, start, len));
-        let programs = &self.attempt.central.grants.programs;
+        let grants = &self.attempt.central.grants;
         // The grant comes first, also for an order that can't be done.
         let program = Reader::new(bytes).str().unwrap_or_default();
-        if !matches!(order, Err(Bad::Malformed(_))) && !programs.contains(&program) {
+        if !matches!(order, Err(Bad::Malformed(_))) && !grants.runs(&program) {
             return answer(253);
         }
         let order = match order {
@@ -516,6 +517,16 @@ impl Call<'_> {
     }
 
     fn program(&self, token: u64) -> Option<Arc<Program>> {
+        if self
+            .attempt
+            .central
+            .grants
+            .withdrawn
+            .programs
+            .load(Ordering::Relaxed)
+        {
+            return None;
+        }
         PROGRAMS
             .with(Token(token), &self.owned(), |handle| {
                 lock(&handle.0).clone()

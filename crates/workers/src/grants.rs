@@ -1,15 +1,26 @@
 //! What the program may reach, sealed before it starts.
 
 use roc_gui_wire::reader::Reader;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The grants that jobs need. Anything else in the table belongs to other
 /// services.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Grants {
     pub workers: bool,
     pub tcp: Vec<Endpoint>,
     /// Programs that may be started, by their absolute paths.
     pub programs: Vec<String>,
+    /// What the person took back since.
+    pub withdrawn: Arc<Withdrawn>,
+}
+
+/// Grants that the person took back while the application runs.
+#[derive(Debug, Default)]
+pub struct Withdrawn {
+    pub tcp: AtomicBool,
+    pub programs: AtomicBool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,14 +69,22 @@ impl Grants {
     }
 
     pub fn allows(&self, host: &str, port: u16) -> bool {
-        self.tcp.iter().any(|endpoint| match endpoint {
-            Endpoint::Exact {
-                host: granted,
-                port: own,
-            } => granted.eq_ignore_ascii_case(host) && *own == port,
-            Endpoint::AnyHost { port: own } => *own == port,
-            Endpoint::Any => true,
-        })
+        !self.withdrawn.tcp.load(Ordering::Relaxed)
+            && self.tcp.iter().any(|endpoint| match endpoint {
+                Endpoint::Exact {
+                    host: granted,
+                    port: own,
+                } => granted.eq_ignore_ascii_case(host) && *own == port,
+                Endpoint::AnyHost { port: own } => *own == port,
+                Endpoint::Any => true,
+            })
+    }
+
+    /// Whether the program at this path may be started. Paths are compared as
+    /// they are written.
+    pub fn runs(&self, program: &str) -> bool {
+        !self.withdrawn.programs.load(Ordering::Relaxed)
+            && self.programs.iter().any(|granted| granted == program)
     }
 }
 
@@ -87,6 +106,8 @@ mod tests {
         assert!(grants.allows("A.test", 80));
         assert!(!grants.allows("a.test", 81));
         assert!(!grants.allows("b.test", 80));
+        grants.withdrawn.tcp.store(true, Ordering::Relaxed);
+        assert!(!grants.allows("a.test", 80));
         for length in 0..table.len() {
             assert!(Grants::decode(&table[..length]).is_err());
         }

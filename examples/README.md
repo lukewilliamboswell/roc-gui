@@ -27,6 +27,8 @@ directory.
 | [Animation Studio](animation-studio/) | timeline-based graphics editor | canvas interaction, timelines, and undo |
 | [Todos](todos/) | todo list | a `Signals` island in a `Tea` application, and use by keyboard |
 | [Redis Explorer](redis-explorer/) | read-only Redis client | a capability-owned TCP stream |
+| [Service check](service-check/) | one button for each service | every request to the world outside, and how each fails |
+| [No grants](no-grants/) | the same requests without a grant | refusal at the host |
 | [Observatory](observatory/) | `.rgstats` capture explorer | SQLite queries over real captures and honest evidence status |
 
 Every completed example has deterministic first-run data, semantic locators,

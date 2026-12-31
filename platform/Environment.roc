@@ -55,7 +55,7 @@ Environment := [].{
 			local_refusal: None,
 		},
 		|outcome| match outcome {
-			Answered({ tag, payload: [flag], handles: [] }) if tag == Environment.media_answer and flag <= 1 => Ok(flag == 1)
+			Answered({ tag, payload: [flag], handles: [] }) | Update({ tag, payload: [flag], handles: [] }) if tag == Environment.media_answer and flag <= 1 => Ok(flag == 1)
 			Refused => Err(Refused)
 			_ => crash "contract: media changes received a malformed result"
 		},

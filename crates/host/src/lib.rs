@@ -2,8 +2,10 @@
 //! `main` is here.
 
 mod abi;
+mod access_panel;
 #[cfg(feature = "capture")]
 mod capture;
+mod desk;
 mod drive;
 mod hosted;
 mod jobs;
@@ -12,6 +14,7 @@ mod observing;
 #[rustfmt::skip]
 mod roc_platform_abi;
 mod run;
+mod world;
 
 use roc_gui_workers::job;
 
