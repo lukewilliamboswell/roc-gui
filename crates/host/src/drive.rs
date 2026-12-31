@@ -187,6 +187,7 @@ impl Driver<'_> {
                 Ok(Vec::new())
             }
             Step::Await(at) => self.wait(at).await,
+            Step::AwaitJobs => self.wait_for_jobs().await,
             Step::Find(at) => self.look(|view, window| describe(view, window, at)),
             Step::Tree(at) => self.look(|view, window| {
                 let session = view.session().borrow();
@@ -251,6 +252,25 @@ impl Driver<'_> {
             if started.elapsed() > PATIENCE {
                 let reason = format!("{at} did not appear in {} s", PATIENCE.as_secs());
                 return Err(Trouble::Failed(reason, found));
+            }
+            self.cx.background_executor().timer(LOOK).await;
+        }
+    }
+
+    /// Wait until no job is left, and none that an answer or the frame which
+    /// shows it asks for.
+    async fn wait_for_jobs(&mut self) -> Result<Vec<String>, Trouble> {
+        let started = Instant::now();
+        loop {
+            if !self.native.works() {
+                self.drawn().await?;
+                if !self.native.works() {
+                    return Ok(Vec::new());
+                }
+            }
+            if started.elapsed() > PATIENCE {
+                let reason = format!("worker jobs still run after {} s", PATIENCE.as_secs());
+                return Err(reason.into());
             }
             self.cx.background_executor().timer(LOOK).await;
         }

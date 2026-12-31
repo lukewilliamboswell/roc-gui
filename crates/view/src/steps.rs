@@ -62,6 +62,8 @@ pub enum Step {
     Press(Keystroke),
     /// Wait until a locator finds something, as answers come in.
     Await(Locator),
+    /// Wait until every worker job has ended and the page has its answer.
+    AwaitJobs,
     /// Type text into whatever has the focus.
     Type(String),
     /// Turn the wheel over the middle of an element: pixels across and down.
@@ -153,6 +155,7 @@ impl Step {
             Self::Hover(_) => "hover",
             Self::Press(_) => "press",
             Self::Await(_) => "await",
+            Self::AwaitJobs => "await-jobs",
             Self::Type(_) => "type",
             Self::Scroll(..) => "scroll",
             Self::Drag(..) => "drag",
@@ -195,6 +198,7 @@ impl Step {
         !matches!(
             self,
             Self::Await(_)
+                | Self::AwaitJobs
                 | Self::Find(_)
                 | Self::Tree(_)
                 | Self::Work(_)
@@ -312,6 +316,7 @@ fn step(fields: &[&str]) -> Result<Step, String> {
         ["click", ref at @ ..] if !at.is_empty() => locator(at).map(Step::Click),
         ["hover", ref at @ ..] if !at.is_empty() => locator(at).map(Step::Hover),
         ["await", ref at @ ..] if !at.is_empty() => locator(at).map(Step::Await),
+        ["await-jobs"] => Ok(Step::AwaitJobs),
         ["press", keys] => Keystroke::parse_with_os(keys, OS)
             .ok()
             .filter(|keystroke| !keystroke.key.is_empty())
@@ -730,6 +735,14 @@ mod tests {
         ] {
             assert!(step(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn waiting_for_jobs_is_no_action() {
+        let step = parse("await-jobs").unwrap().steps[0].step.clone();
+        assert_eq!((step.name(), step.acts()), ("await-jobs", false));
+        assert!(parse("repeat\t2\tawait-jobs").is_err());
+        assert!(parse("await-jobs\tbutton\tSave").is_err());
     }
 
     #[test]

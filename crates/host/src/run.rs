@@ -120,6 +120,13 @@ impl Native {
         (services.asked(), services.open() as u64)
     }
 
+    /// Whether a job has not ended, or the page does not have its answer yet.
+    pub fn works(&self) -> bool {
+        // A job answers before it ends, so its end is looked at first.
+        let busy = WORKERS.with_borrow(|workers| workers.as_ref().is_some_and(|all| all.busy()));
+        busy || self.services.borrow().waits_for(requests::KINDS[0])
+    }
+
     pub fn has_ended(&self) -> bool {
         self.ended.get()
     }
