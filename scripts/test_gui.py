@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
 """Use a release's `gui` as someone without a checkout does:
 
-    python3 scripts/test_gui.py DIST VERSION TARGET
+    python3 scripts/test_gui.py DIST VERSION
 
-It takes the tool out of its archive, has two applications name the
+It installs the tool with `roc install`, has two applications name the
 release's platform by URL, and runs the tool on them from a directory that has
-nothing else. The bundle is served from this machine, as it is not published.
+nothing else. The bundles are served from this machine, as they are not
+published, and the tool goes to a home directory of its own.
 """
 import argparse
+import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 import tempfile
 import threading
 
-from build_gui import ROOT, archive_name
+from build_gui import ROOT, prefix
 
 LOOK = '(test "it draws"\n  (steps\n    (expect-visible (text "0"))\n    (screenshot "first")))\n'
 
@@ -26,22 +27,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", type=Path)
     parser.add_argument("version")
-    parser.add_argument("target")
     args = parser.parse_args()
     dist = args.dist.resolve()
-    [bundle] = dist.glob("*.tar.zst")
+    [tool] = dist.glob(prefix(args.version) + "*.tar.zst")
+    [bundle] = set(dist.glob("*.tar.zst")) - {tool}
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=dist))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory() as made:
-        run(Path(made).resolve(), dist, args.version, args.target, f"http://127.0.0.1:{server.server_port}/{bundle.name}")
+        served = f"http://127.0.0.1:{server.server_port}"
+        run(Path(made).resolve(), args.version, f"{served}/{tool.name}", f"{served}/{bundle.name}")
     server.shutdown()
 
 
-def run(made, dist, version, target, url):
-    tool, work = made / "tool", made / "work"
-    with tarfile.open(dist / archive_name(version, target)) as archive:
-        archive.extractall(tool, filter="data")
+def run(made, version, tool, url):
+    home, work = made / "home", made / "work"
+    home.mkdir()
     work.mkdir()
+    # Where Roc keeps what it installs, on each system.
+    environment = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home), "LOCALAPPDATA": str(home)}
+    for name in ("XDG_CACHE_HOME", "XDG_DATA_HOME", "ROC_CACHE_DIR"):
+        environment.pop(name, None)
+    subprocess.run(["roc", "install", "gui", tool], cwd=work, env=environment, check=True, timeout=900)
+    assert any(home.rglob("*")), "the tool went somewhere else than to the test's own home"
     # One specification runs both of them and compares what they show.
     for name in ("counter-tea", "counter-signals"):
         shutil.copytree(ROOT / "examples" / name, work / name, ignore=shutil.ignore_patterns(".gui"))
@@ -50,11 +57,10 @@ def run(made, dist, version, target, url):
         assert text.count("../../platform/main.roc") == 1
         source.write_text(text.replace("../../platform/main.roc", url), encoding="utf-8", newline="\n")
     (work / "counter-tea/specs/look.scm").write_text(LOOK, encoding="utf-8", newline="\n")
-    program = tool / ("gui.exe" if target == "x64mingw" else "gui")
 
     def gui(*given, says):
         print("gui", *given, flush=True)
-        ended = subprocess.run([program, *given], cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+        ended = subprocess.run(["roc", "run", "gui", *given], cwd=work, env=environment, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
         said = (ended.stdout + ended.stderr).decode()
         if ended.returncode or says not in said:
             raise SystemExit(f"it exited with {ended.returncode} and did not say {says!r}:\n{said}")

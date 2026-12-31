@@ -51,7 +51,11 @@ main! = |raw_args| {
 	manifest : Manifest
 	manifest = Json.parse(Path.read_utf8!("dist/release-manifest.json")?) ?? return fail!("release manifest is invalid")
 	match Env.var_str!("GITHUB_OUTPUT") {
-		Ok(path) => Path.append_utf8!(Path.utf8(path), "platform=${manifest.bundle.name}\n")
+		Ok(path) => {
+			names = Path.list!("dist")?.map_try(|entry| Path.filename(entry).map_ok(Path.display))?
+			tool = names.find_first(|name| name.starts_with("gui-") and name.ends_with(".tar.zst")) ?? return fail!("dist has no bundle of the gui tool")
+			Path.append_utf8!(Path.utf8(path), "platform=${manifest.bundle.name}\ntool=${tool}\n")
+		}
 		Err(_) => Ok({})
 	}
 }

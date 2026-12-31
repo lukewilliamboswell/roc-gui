@@ -51,6 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
       - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - id: version
         env:
@@ -151,6 +152,7 @@ jobs:
         with:
           version: ${{ needs.validate.outputs.version }}
           bundle: ${{ steps.release.outputs.platform }}
+          tool: ${{ steps.release.outputs.tool }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-candidate
@@ -208,14 +210,14 @@ jobs:
         run: blueprint run release-package -- test-archive
       - name: Use the published tool as someone without a checkout would
         env:
-          TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.validate.outputs.version }}
-        run: python3 scripts/test_gui.py dist "$VERSION" "$TARGET"
+        run: python3 scripts/test_gui.py dist "$VERSION"
       - name: Run every specification against the platform in the bundle
         run: |
-          (cd "$RUNNER_TEMP" && roc unbundle "$GITHUB_WORKSPACE"/dist/*.tar.zst)
+          bundle=$(cd dist && ls *.tar.zst | grep -v '^gui-')
+          (cd "$RUNNER_TEMP" && roc unbundle "$GITHUB_WORKSPACE/dist/$bundle")
           rm -r platform
-          mv "$RUNNER_TEMP/$(basename dist/*.tar.zst .tar.zst)" platform
+          mv "$RUNNER_TEMP/${bundle%.tar.zst}" platform
           blueprint run test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

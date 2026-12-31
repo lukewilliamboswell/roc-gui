@@ -44,6 +44,14 @@ runs it.
 
 ## Start
 
+With [Roc](https://www.roc-lang.org) on your `PATH`, install the tool from the URL in the
+[release notes](https://github.com/lukewilliamboswell/roc-gui/releases):
+
+```sh
+roc install gui "<tool-bundle-url>"
+roc run gui help
+```
+
 [Getting started](docs/getting-started.adoc) goes from nothing to a counter that runs and is
 tested. The [manual](https://lukewilliamboswell.github.io/roc-gui/) has the rest, with the
 API reference. The [examples](examples/) are whole applications to read and try.

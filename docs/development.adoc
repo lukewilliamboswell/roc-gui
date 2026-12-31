@@ -231,9 +231,10 @@ header, and `spec.json`: what each application prints when it is run.
 | `roc-gui-docs-<version>.zip`, `roc-gui-<version>.pdf`
 | The API reference and the manual.
 
-| `gui-<version>-<target>.tar.gz`
-| The `gui` tool for one system, with the licences of what it contains. Roc links all
-three on Linux, because basic-cli has a finished host for each.
+| `gui-<version>-<hash>.tar.zst`
+| The `gui` tool, for `roc install`. It holds Roc sources alone, and Roc builds them on
+the machine of whoever installs it. So one file serves every system, and there is no
+program to sign.
 
 | `gui-host-sources-<target>.tar`
 | The sources that each host was built from.

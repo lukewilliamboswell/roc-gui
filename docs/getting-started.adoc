@@ -5,32 +5,34 @@ counter with `Tea`, and then shows the same one with `Signals`.
 
 == Install
 
-. Install the latest numbered release of https://www.roc-lang.org[Roc] as `roc`.
-. Install the `blueprint` binary of the
-https://github.com/lukewilliamboswell/roc-blueprint/releases/tag/0.16.0[roc-blueprint 0.16.0 release].
-On Linux and macOS it takes the native toolchain from https://nixos.org/download[Nix], with
-flakes enabled. <<contributing>> says what Windows needs.
-. Get the platform, and build its host and the `gui` tool:
-+
+Install the latest numbered release of https://www.roc-lang.org[Roc] as `roc` on your
+`PATH`. The platform brings its prebuilt host, so Roc is all that an application needs to
+build, on Linux, macOS or Windows.
+
+Copy the URL of the tool's bundle from the
+https://github.com/lukewilliamboswell/roc-gui/releases[release notes], and install it:
+
 [source,sh]
 ----
-git clone https://github.com/lukewilliamboswell/roc-gui
-cd roc-gui
-blueprint run build -- --host-only
-roc build cli/main.roc --opt=dev --output=gui
-cd ..
+roc install gui "<tool-bundle-url>"
+roc run gui help
 ----
 
-The host is the part of every application that opens windows and talks to the system. Put
-`gui` on your `PATH`, or write `roc-gui/gui` in what follows.
+Roc checks the bundle against the hash in its name and builds the tool once. From then on
+`roc run gui` runs it in any folder. This manual writes `gui` for it, so an alias saves
+typing.
+
+To run applications, Linux needs Fontconfig and libxkbcommon from your distribution, and a
+Vulkan driver for your graphics.
 
 == Write a counter
 
-Make a folder `counter` beside `roc-gui`, with this `main.roc`:
+Make a folder `counter` with this `main.roc`. The release notes have the platform's URL
+too:
 
 [source,roc]
 ----
-app [grants, main] { pf: platform "../roc-gui/platform/main.roc" }
+app [grants, main] { pf: platform "<platform-bundle-url>" }
 
 import pf.Grants
 import pf.Tea
@@ -129,7 +131,7 @@ place that shows a cell follows it:
 
 [source,roc]
 ----
-app [grants, main] { pf: platform "../roc-gui/platform/main.roc" }
+app [grants, main] { pf: platform "<platform-bundle-url>" }
 
 import pf.App
 import pf.Grants
@@ -189,33 +191,24 @@ one specification can test both. Name the second one in `counting.scm`:
     (expect-visible (text "2"))))
 ----
 
-[#use-a-released-platform]
-== Use a released platform
+== Use the platform from a checkout
 
-An application outside of a checkout names a release by its URL. Take the URL from the
-https://github.com/lukewilliamboswell/roc-gui/releases[release page], which also says
-with which Roc the release was tested. `roc build` downloads the platform with its host:
-
-[source]
-----
-app [grants, main] { pf: platform "https://github.com/lukewilliamboswell/roc-gui/releases/download/<version>/<bundle>.tar.zst" }
-----
-
-The `gui` tool of the same release needs no checkout either. Take the archive for your
-system, `x64glibc` for Linux, `arm64mac` for macOS or `x64mingw` for Windows:
+To work on the platform itself, or to try what no release has yet, install `blueprint` as
+<<contributing>> says and build the host, which is the part of every application that
+opens windows and talks to the system:
 
 [source,sh]
 ----
-curl -LO https://github.com/lukewilliamboswell/roc-gui/releases/download/<version>/gui-<version>-<target>.tar.gz
-tar -xf gui-<version>-<target>.tar.gz
-./gui test counter
+git clone https://github.com/lukewilliamboswell/roc-gui
+cd roc-gui
+blueprint run build -- --host-only
+roc cli/main.roc test examples/counter-tea
 ----
 
-It calls `roc`, which must be on your `PATH`. `gui version` says its release. Use the tool
-and the platform of one release: an application refuses a tool that writes its steps in
-another way.
-
-Each release also has an archive of the examples, which already name it.
+An application beside the checkout names it by its path,
+`platform "../roc-gui/platform/main.roc"`, and `roc ../roc-gui/cli/main.roc` is the tool of
+the same checkout. Use the tool and the platform of one release or one checkout. An
+application refuses a tool that writes its steps in another way.
 
 == Where to go next
 

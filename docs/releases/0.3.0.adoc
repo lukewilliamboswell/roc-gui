@@ -1,0 +1,69 @@
+= roc-gui 0.3.0
+
+roc-gui is rebuilt. You write an application with `Tea` or with `Signals`, it runs on
+Linux, macOS, Windows and the web, and a `gui` tool runs, tests, records and films it.
+Applications for 0.2.0 have to be rewritten.
+
+== Use this release
+
+[source,roc]
+----
+app [grants, main] { pf: platform "{platform-url}" }
+----
+
+Download the examples ZIP for complete applications with this platform URL
+already in their headers. From an example's directory, build and run it:
+
+[source,sh]
+----
+roc build --opt=dev --output=my-app main.roc
+./my-app
+----
+
+Install the `gui` tool of this release, which runs, tests and records applications. The
+URL is that of the `gui-….tar.zst` below:
+
+[source,sh]
+----
+roc install gui "<url>"
+roc run gui help
+----
+
+The bundle supports Linux x86-64 with glibc, Apple silicon macOS, and
+Windows x86-64. On Linux, install Fontconfig and libxkbcommon from your
+distribution, and a Vulkan driver for your graphics.
+
+== Upgrade
+
+The Roc API is new, and nothing of the 0.2.0 one is left. Start from the counter in
+*Getting started*, and move your model and your functions over. `Audio`, `Hid` and
+`SystemMonitor` have no successor.
+
+== Two ways to write an application
+
+`Tea` keeps the state in one model, and `update` and `view` are functions of it. `Signals`
+keeps it in cells, and what shows a cell follows it. Both draw with the same elements and
+styles, and the examples have the same counter in each.
+
+== The application lists what it may reach
+
+An application exports `grants`: the servers, folders, programs and other things that it
+uses. What the list doesn't have is refused. An application that lists something the
+system doesn't offer, such as `Grants.tcp` on Windows or `Grants.sqlite` in a browser,
+says so and ends before its window opens.
+
+== Jobs that wait cost little
+
+`Worker` runs a job beside the window. A job that waits for a timer, a server or a program
+holds no thread, so thousands can wait at once.
+
+== Tests of the application itself
+
+`gui test` takes the steps of a specification in the application that you ship, with the
+pointer and key events that a person makes. `gui observe` records a run, and says which
+part of the work grows with the data.
+
+== The web
+
+The same application becomes a page. *On the web* in the manual says what a browser has
+no place for.

@@ -1,88 +1,68 @@
 #!/usr/bin/env python3
-"""Build the `gui` tool of a release for each system that the release supports:
+"""Bundle the `gui` tool of a release:
 
     python3 scripts/build_gui.py VERSION OUTPUT
 
-basic-cli's bundle has a finished host for every target, so Roc links all three
-here and none needs its own system. The Linux tool is static, so it runs on any
-distribution. Each goes into an archive with the licences of what it contains.
+`roc install gui URL` checks the bundle's hash and builds the tool on the
+machine that will run it, so one file serves every system and none is a
+program that somebody downloads.
 """
 import argparse
-import gzip
 import io
-import os
 from pathlib import Path
-import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-# The platform's target, and basic-cli's for the same system.
-TARGETS = {"x64glibc": "x64musl", "arm64mac": "arm64mac", "x64mingw": "x64win"}
 
 
-def archive_name(version, target):
-    return f"gui-{version}-{target}.tar.gz"
+def prefix(version):
+    """What stands before the hash. Roc reads no version with dots in a file's name."""
+    return f"gui-{version.replace('.', '_')}-"
 
 
-def sources(version, into):
-    """The committed sources, with the release's version written into them."""
-    packed = subprocess.run(["git", "archive", "HEAD", "cli", "observatory"], cwd=ROOT, check=True, capture_output=True).stdout
+def replace_one(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise SystemExit(f"{path.name} has no single place for {new!r}")
+    path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+
+def stage(version, into):
+    """The committed sources as one tree, with the release's version in them."""
+    packed = subprocess.run(["git", "archive", "HEAD", "cli", "observatory", "LICENSE"],
+                            cwd=ROOT, check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(packed)) as files:
         files.extractall(into, filter="data")
-    path = into / "cli/Version.roc"
-    text = path.read_text()
-    if text.count('release = ""') != 1:
-        raise SystemExit("cli/Version.roc has no place for the version")
-    path.write_text(text.replace('release = ""', f'release = "{version}"'))
+    tool = into / "cli"
+    # The viewer is an application of its own, and the tool does not need it.
+    shutil.rmtree(into / "observatory/viewer")
+    (into / "observatory").rename(tool / "observatory")
+    (into / "LICENSE").rename(tool / "LICENSE")
+    replace_one(tool / "main.roc", '"../observatory/main.roc"', '"observatory/main.roc"')
+    replace_one(tool / "Version.roc", 'release = ""', f'release = "{version}"')
+    return tool
 
 
-def notices():
-    """The licences of basic-cli and of what its hosts contain, from its bundle."""
-    header = (ROOT / "cli/main.roc").read_text()
-    digest = re.search(r'basic-cli/releases/download/[^/"]+/(\w+)\.tar\.zst"', header).group(1)
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    bundle = cache / "roc/packages" / digest
-    windows = bundle / "targets/x64win/licenses"
-    return {
-        "LICENSE": ROOT / "LICENSE",
-        "licenses/basic-cli-LICENSE": bundle / "LICENSE",
-        "licenses/THIRD_PARTY_LICENSES.md": bundle / "THIRD_PARTY_LICENSES.md",
-        "licenses/roc-UPL-1.0.txt": windows / "roc-UPL-1.0.txt",
-        # basic-cli keeps Rust's own notices here for all of its targets.
-        "licenses/COPYRIGHT-library.html": windows / "rust/COPYRIGHT-library.html",
-    }
+def bundle(version, output):
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as made:
+        made = Path(made)
+        tool = stage(version, made)
+        files = sorted(path.relative_to(tool).as_posix() for path in tool.rglob("*") if path.is_file())
+        files.remove("main.roc")
+        (made / "bundled").mkdir()
+        subprocess.run(["roc", "test", "main.roc"], cwd=tool, check=True)
+        subprocess.run(["roc", "bundle", "main.roc", *files, "--output-dir", made / "bundled"], cwd=tool, check=True)
+        [built] = (made / "bundled").glob("*.tar.zst")
+        return Path(shutil.copyfile(built, output / (prefix(version) + built.name)))
 
 
-def pack(output, files):
-    """Equal files make an equal archive."""
-    with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as packed, \
-            tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-        for name, path in sorted(files.items()):
-            entry = tarfile.TarInfo(name)
-            entry.size = path.stat().st_size
-            entry.mode = 0o755 if name in ("gui", "gui.exe") else 0o644
-            with path.open("rb") as content:
-                archive.addfile(entry, content)
-
-
-def main():
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    args.output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as made:
-        stage = Path(made)
-        sources(args.version, stage)
-        for target, built_for in TARGETS.items():
-            name = "gui.exe" if target == "x64mingw" else "gui"
-            program = stage / target / name
-            program.parent.mkdir()
-            subprocess.run(["roc", "build", "cli/main.roc", "--opt=speed", f"--target={built_for}", f"--output={program}"], cwd=stage, check=True)
-            pack(args.output / archive_name(args.version, target), {name: program, **notices()})
-
-
-if __name__ == "__main__":
-    main()
+    print(bundle(args.version, args.output))

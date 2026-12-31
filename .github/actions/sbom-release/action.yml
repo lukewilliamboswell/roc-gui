@@ -7,6 +7,9 @@ inputs:
   bundle:
     required: true
     description: Content-addressed filename of the platform bundle
+  tool:
+    required: true
+    description: Filename of the gui tool's bundle
 outputs:
   sha256sums:
     description: Every release file and sidecar with its SHA-256, in sha256sum's format
@@ -50,32 +53,14 @@ runs:
         author: 'Person: Luke Boswell'
         composition: .release-out/sbom/gui-host-sources-x64mingw.tar.composition.json
         url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
-    - id: gui_linux
+    - id: gui
       uses: lukewilliamboswell/roc-automation/actions/sbom-sidecars@5972e4b0211283afbe4dc159477dc81e0975ac76
       with:
-        files: dist/gui-${{ inputs.version }}-x64glibc.tar.gz
+        files: dist/${{ inputs.tool }}
         version: ${{ inputs.version }}
         target: source
         author: 'Person: Luke Boswell'
-        composition: .release-out/sbom/gui-${{ inputs.version }}-x64glibc.tar.gz.composition.json
-        url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
-    - id: gui_macos
-      uses: lukewilliamboswell/roc-automation/actions/sbom-sidecars@5972e4b0211283afbe4dc159477dc81e0975ac76
-      with:
-        files: dist/gui-${{ inputs.version }}-arm64mac.tar.gz
-        version: ${{ inputs.version }}
-        target: source
-        author: 'Person: Luke Boswell'
-        composition: .release-out/sbom/gui-${{ inputs.version }}-arm64mac.tar.gz.composition.json
-        url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
-    - id: gui_windows
-      uses: lukewilliamboswell/roc-automation/actions/sbom-sidecars@5972e4b0211283afbe4dc159477dc81e0975ac76
-      with:
-        files: dist/gui-${{ inputs.version }}-x64mingw.tar.gz
-        version: ${{ inputs.version }}
-        target: source
-        author: 'Person: Luke Boswell'
-        composition: .release-out/sbom/gui-${{ inputs.version }}-x64mingw.tar.gz.composition.json
+        composition: .release-out/sbom/${{ inputs.tool }}.composition.json
         url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
     - id: examples
       uses: lukewilliamboswell/roc-automation/actions/sbom-sidecars@5972e4b0211283afbe4dc159477dc81e0975ac76
@@ -123,9 +108,7 @@ runs:
           ${{ steps.sources_linux.outputs.assets }}
           ${{ steps.sources_macos.outputs.assets }}
           ${{ steps.sources_windows.outputs.assets }}
-          ${{ steps.gui_linux.outputs.assets }}
-          ${{ steps.gui_macos.outputs.assets }}
-          ${{ steps.gui_windows.outputs.assets }}
+          ${{ steps.gui.outputs.assets }}
           ${{ steps.examples.outputs.assets }}
           ${{ steps.manual.outputs.assets }}
           ${{ steps.docs.outputs.assets }}
