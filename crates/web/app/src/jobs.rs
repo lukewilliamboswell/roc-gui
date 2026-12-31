@@ -32,6 +32,12 @@ unsafe extern "C" {
     safe fn job_report(done: f64, total: f64);
     /// Answers 0 when all bytes were read.
     fn job_read(file: u32, start: f64, to: *mut u8, length: usize) -> u32;
+    /// Fetches a file that the application ships, by its path. Answers how
+    /// long its media type, a zero byte and its bytes are together, -1 when
+    /// there is no such file, or -2 when it could not be fetched.
+    fn job_asset(path: *const u8, length: usize) -> f64;
+    /// Writes what the last fetch brought.
+    fn job_take_asset(to: *mut u8);
     fn job_say(text: *const u8, length: usize);
 }
 
@@ -110,6 +116,9 @@ pub struct Job {
     held: Vec<Held>,
     asked: Option<Asked>,
     read: Vec<u8>,
+    /// The path of an asset that is asked for, and then what came.
+    path: Vec<u8>,
+    asset: Option<File>,
     built: u64,
 }
 
@@ -312,6 +321,8 @@ pub fn run(order: &[u8]) -> Vec<u8> {
         held: files,
         asked: None,
         read: Vec::new(),
+        path: Vec::new(),
+        asset: None,
         built: 0,
     }));
     // SAFETY: the lists are fresh and move into Roc. The answers are ours.
@@ -510,6 +521,24 @@ impl Job {
         0
     }
 
+    pub fn ask_asset(&mut self, path: Vec<u8>) -> u8 {
+        self.path = path;
+        0
+    }
+
+    /// Put the asset behind a fresh handle. Answers 3 when it could not be
+    /// fetched.
+    pub fn take_asset(&mut self, token: u64) -> u8 {
+        let Some(asset) = self.asset.take() else {
+            return 3;
+        };
+        match self.at(token) {
+            Some(held @ Held::Nothing) => *held = Held::File(asset),
+            _ => fail(Failure::Internal),
+        }
+        0
+    }
+
     pub fn take_read(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.read)
     }
@@ -621,6 +650,42 @@ fn digest(file: &File, before: Option<(u64, Option<u64>)>) -> Option<Vec<u8>> {
         }
     }
     Some(hash.finalize().to_vec())
+}
+
+/// Fetch the asset that was asked for. A path that leads to none is a mistake
+/// in the application.
+pub fn wait_asset() -> u8 {
+    if is_preparing() {
+        return NOT_IN_A_TASK;
+    }
+    let path = with(|job| std::mem::take(&mut job.path));
+    // SAFETY: the path lives for this call, which only reads it.
+    let length = unsafe { job_asset(path.as_ptr(), path.len()) };
+    let path = String::from_utf8_lossy(&path);
+    if length == -1. {
+        say(&format!("the asset {path:?} does not exist"));
+        fail(Failure::Contract);
+    }
+    if length < 0. {
+        return 0;
+    }
+    let mut bytes = vec![0; length as usize];
+    // SAFETY: the bytes are ours to fill, and as many as were announced.
+    unsafe { job_take_asset(bytes.as_mut_ptr()) };
+    let end = bytes.iter().position(|&byte| byte == 0).unwrap_or_default();
+    let mime = String::from_utf8_lossy(&bytes[..end]).into_owned();
+    bytes.drain(..=end);
+    let len = bytes.len() as u64;
+    let asset = File {
+        name: path.rsplit('/').next().unwrap_or_default().to_owned(),
+        mime,
+        source: Source::Built(Rc::new(bytes)),
+        size: len,
+        start: 0,
+        len,
+    };
+    with(|job| job.asset = Some(asset));
+    0
 }
 
 /// Do what was asked for.

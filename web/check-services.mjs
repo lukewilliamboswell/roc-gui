@@ -76,6 +76,8 @@ class Page {
 
   /** Click a button with the mouse, and expect the words. */
   async press(name, words) {
+    // The answer before may have moved the buttons, once it is drawn.
+    await this.browser.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))");
     const [x, y, width, height] = await this.browser.evaluate(`Array.from(rocGui.place("button", ${JSON.stringify(name)}))`);
     await this.browser.click(x + width / 2, y + height / 2);
     if (words) await this.says(words);
@@ -211,8 +213,8 @@ async function given(page) {
   if (method !== "POST" || body !== "first" || headers["content-type"] !== "text/plain") {
     throw new Error(`the server got ${method} ${headers["content-type"]} ${body}`);
   }
-  await page.press("Open the file", "Not done: NotSaved");
-  await page.press("Show the file", "Not done: NotSaved");
+  await page.press("Open the file", "Not done: Unavailable");
+  await page.press("Show the file", "Not done: Unavailable");
   // The answers' bodies are let go of, and the chosen file is held.
   await page.choose([file("notes.txt", "first")], "Chose 1 and refused 0");
   const open = await page.browser.evaluate("rocGui.handles()");
@@ -222,10 +224,22 @@ async function given(page) {
   await page.press("Read", "notes.txt can't be read: Unreadable");
 }
 
+/** The application's own files, for the page and for a job. */
+async function assets(page) {
+  const { browser } = page;
+  await page.press("Asset", "Have the shipped words.txt");
+  await page.press("Read", "words.txt: one");
+  await page.press("Asset in a job", 'The job read words.txt, text/plain: Ok(');
+  await browser.send("Network.enable");
+  await browser.send("Network.setBlockedURLs", { urls: ["*/assets/*"] });
+  await page.press("Asset", "Not done: Unavailable");
+  await browser.send("Network.setBlockedURLs", { urls: [] });
+}
+
 /** What a browser does not offer is said to be unavailable. */
 async function refused(page) {
   await page.choose([file("kept.txt", "kept")], "Chose 1 and refused 0");
-  for (const name of ["Store", "Stored", "Remove", "Remember", "Remembered", "Forget the file", "Asset", "Save a copy"]) {
+  for (const name of ["Store", "Stored", "Remove", "Remember", "Remembered", "Forget the file", "Save a copy"]) {
     await page.press("Draft", "The draft is a draft");
     await page.press(name, "Not done: Unavailable");
   }
@@ -271,8 +285,8 @@ for (const name of readdirSync(site)) {
 writeFileSync(join(without, "job.mjs"), `delete WebAssembly.Suspending;\n${readFileSync(join(site, "job.mjs"))}`);
 
 const RUNS = [
-  ["everything", site, false, [facts, time, web, desktop, given, refused, counting, leaving]],
-  ["jobs that sleep in an isolated page", without, true, [counting, given]],
+  ["everything", site, false, [facts, time, web, desktop, given, assets, refused, counting, leaving]],
+  ["jobs that sleep in an isolated page", without, true, [counting, given, assets]],
   [
     "jobs that can't wait",
     without,

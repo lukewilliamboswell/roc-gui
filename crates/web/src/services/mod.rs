@@ -4,6 +4,7 @@
 //! of them. Only what carries a request out is the browser's own, in
 //! `web/edges.mjs` and `web/jobs.mjs`.
 
+mod assets;
 mod desktop;
 mod digests;
 pub mod files;
@@ -99,6 +100,14 @@ pub fn open(
             access: access.clone(),
             edges: edges.clone(),
             outbox: outbox.clone(),
+        }),
+    );
+    services.add(
+        &assets::KINDS,
+        Rc::new(assets::Assets {
+            edges: edges.clone(),
+            outbox: outbox.clone(),
+            open: Rc::default(),
         }),
     );
     services.add(

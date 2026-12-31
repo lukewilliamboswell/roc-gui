@@ -1,6 +1,6 @@
 //! Files of a page are those that the person picks and those that answers and
-//! jobs bring. Folders, places to save to, files that stay between launches,
-//! files beside the application and news of changes are unavailable.
+//! jobs bring, and those that the application ships. Folders, places to save
+//! to, files that stay between launches and news of changes are unavailable.
 //!
 //! The answer is the one of a desktop whose disk or dialogs are not there.
 
@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// These ask for files of the person, and so for the grant.
 const FILES: [u16; 6] = [60, 65, 66, 205, 206, 207];
 /// These ask for files of the application.
-const OWN: [u16; 4] = [61, 62, 63, 204];
+const OWN: [u16; 3] = [61, 62, 63];
 
 pub fn kinds() -> Vec<u16> {
     [&FILES[..], &OWN].concat()

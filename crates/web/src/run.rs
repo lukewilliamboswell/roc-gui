@@ -517,3 +517,9 @@ pub fn start(
         services,
     })
 }
+
+/// The media type that a file's name says, or nothing.
+#[wasm_bindgen(js_name = mediaType)]
+pub fn media_type(name: &str) -> String {
+    roc_gui_services::page_files::mime(name)
+}
