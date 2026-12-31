@@ -78,13 +78,9 @@ impl Ledger {
     /// (the answer rule: an attempt publishes at its next hosted effect
     /// and once its answer has been read). Answers how many were retired.
     pub fn publish(&mut self) -> usize {
-        let mut published = 0;
-        for &slot in &self.entries {
-            if self.heap.publish(slot) {
-                published += 1;
-            }
-        }
-        published
+        let before = self.entries.len();
+        self.entries.retain(|&slot| !self.heap.publish(slot));
+        before - self.entries.len()
     }
 
     /// The owner has ended (stop, finish, eviction, a request that ends):

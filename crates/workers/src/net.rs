@@ -82,3 +82,14 @@ fn configured(roots: RootCertStore) -> Arc<ClientConfig> {
         .with_no_client_auth();
     Arc::new(config)
 }
+
+/// Let a write that nobody reads any more fail, instead of ending the
+/// application. Call it before anything else. Programs that a job starts have
+/// the signal again.
+pub fn survive_broken_pipes() {
+    #[cfg(unix)]
+    // SAFETY: ignoring a signal runs nothing.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN)
+    };
+}

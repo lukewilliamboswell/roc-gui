@@ -52,8 +52,6 @@ pub struct Heap {
     retire: SlotStack,
     /// Drops of page slots not yet published.
     page_dropped: AtomicI64,
-    /// Drops of job slots not yet published.
-    job_dropped: AtomicI64,
     signal: Arc<dyn ReaperSignal>,
 }
 
@@ -64,7 +62,6 @@ impl Heap {
             kinds: (0..256).map(|_| OnceLock::new()).collect(),
             retire: SlotStack::new(),
             page_dropped: AtomicI64::new(0),
-            job_dropped: AtomicI64::new(0),
             signal,
         }
     }
@@ -115,19 +112,13 @@ impl Heap {
                 Ordering::Acquire,
             ) {
                 Ok(_) => {
-                    self.dropped_counter(flags).fetch_add(1, Ordering::AcqRel);
+                    if flags & PAGE != 0 {
+                        self.page_dropped.fetch_add(1, Ordering::AcqRel);
+                    }
                     return Ok(dropped);
                 }
                 Err(now) => word = now,
             }
-        }
-    }
-
-    fn dropped_counter(&self, flags: u8) -> &AtomicI64 {
-        if flags & PAGE != 0 {
-            &self.page_dropped
-        } else {
-            &self.job_dropped
         }
     }
 
@@ -154,9 +145,8 @@ impl Heap {
         {
             return false;
         }
-        if cell::flags(word) & DROPPED != 0 {
-            self.dropped_counter(cell::flags(word))
-                .fetch_sub(1, Ordering::AcqRel);
+        if cell::flags(word) & (PAGE | DROPPED) == PAGE | DROPPED {
+            self.page_dropped.fetch_sub(1, Ordering::AcqRel);
         }
         if self.retire.push(cell, kind, index) {
             self.signal.notify();
@@ -182,11 +172,6 @@ impl Heap {
                 return true;
             }
         }
-    }
-
-    /// Whether any job attempt has a dropped box it has not yet published.
-    pub fn job_drops_pending(&self) -> bool {
-        self.job_dropped.load(Ordering::Acquire) > 0
     }
 
     /// The engine's batch has been applied: publish every page drop since

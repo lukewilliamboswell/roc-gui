@@ -111,7 +111,7 @@ impl Updates {
         let emitted = {
             let mut state = lock(&self.state);
             let emitted = state.delivery.emit(update);
-            if emitted != Emit::TooLarge {
+            if matches!(emitted, Emit::Queued | Emit::Held) {
                 self.pace.offer(&mut state.turn, self.clone());
             }
             emitted
@@ -162,11 +162,20 @@ impl Updates {
         if let Some(answer) = self.next() {
             self.pace.outbox.send(answer);
         }
+        self.close();
     }
 
-    /// Nobody reads any more.
+    /// Nobody reads any more. A job that waits for its reader goes on, and what
+    /// it says from now on is dropped.
     pub(crate) fn close(&self) {
-        lock(&self.state).delivery.close();
+        let producer = {
+            let mut state = lock(&self.state);
+            state.delivery.close();
+            state.producer.take()
+        };
+        if let Some(producer) = producer {
+            producer.wake();
+        }
     }
 }
 

@@ -183,18 +183,39 @@ impl Pool {
         self.shared.lock().jobs.len()
     }
 
+    /// Jobs that quitting waits for and that have not ended.
+    pub fn must_finish(&self) -> usize {
+        let state = self.shared.lock();
+        let jobs = state.jobs.values();
+        jobs.filter(|entry| entry.finish_on_quit).count()
+    }
+
+    /// Stop every job but those that quitting waits for.
+    pub fn stop_others(&self) {
+        self.stop_where(|entry| !entry.finish_on_quit);
+    }
+
+    /// Stop every job.
+    pub fn stop_all(&self) {
+        self.stop_where(|_| true);
+    }
+
+    fn stop_where(&self, is_over: impl Fn(&Entry) -> bool) {
+        let ids: Vec<u32> = {
+            let state = self.shared.lock();
+            let over = state.jobs.iter().filter(|(_, entry)| is_over(entry));
+            over.map(|(&id, _)| id).collect()
+        };
+        for id in ids {
+            self.shared.stop(id, Scheduler::stop);
+        }
+    }
+
     /// Stop every job but those that quitting waits for, and wait until all
     /// have ended.
     pub fn close(&self) {
-        let stopping: Vec<u32> = {
-            let mut state = self.shared.lock();
-            state.closed = true;
-            let ends = state.jobs.iter().filter(|(_, entry)| !entry.finish_on_quit);
-            ends.map(|(&id, _)| id).collect()
-        };
-        for id in stopping {
-            self.shared.stop(id, Scheduler::stop);
-        }
+        self.shared.lock().closed = true;
+        self.stop_others();
         let mut state = self.shared.lock();
         while !state.jobs.is_empty() {
             state = wait(&self.shared.empty, state);

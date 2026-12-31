@@ -6,7 +6,6 @@
 //! and one thread then destroys the resource.
 
 use crate::lock;
-use roc_gui_handles::guard::Dropped;
 use roc_gui_handles::heap::Heap;
 use roc_gui_handles::memory::{
     CommitFailed, RESERVATION_BYTES, SLOT_BYTES, SlotMemory, locate, slot_offset,
@@ -212,7 +211,10 @@ pub fn drop_box(address: usize) {
     let offset = address.wrapping_sub(BASE.load(Ordering::Relaxed));
     let slot = locate(offset).expect("Roc frees a handle at its start");
     match heap().drop_box(slot.0, slot.1) {
-        Ok(Dropped::Retired { .. } | Dropped::Deferred | Dropped::SlotOnly | Dropped::Kept) => {}
+        #[cfg(not(target_family = "wasm"))]
+        Ok(_) => crate::job::dropped_handle(),
+        #[cfg(target_family = "wasm")]
+        Ok(_) => {}
         Err(error) => panic!(
             "Roc freed a handle of kind {} twice: it is {:?}",
             slot.0.0, error.state

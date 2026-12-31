@@ -365,8 +365,9 @@ impl Call<'_> {
         }
         let shared = Shared::default();
         let handle = Handle(shared.clone());
-        let Some(token) = self.attempt.instance.mint(&CONNECTIONS, handle) else {
-            return Ok(Ok(numbered(68, MOST.into())));
+        let token = match self.attempt.mint(&CONNECTIONS, handle)? {
+            Ok(token) => token,
+            Err(limit) => return Ok(Ok(numbered(68, limit.into()))),
         };
         let refused = connect(&shared, &request, at)?;
         Ok(Ok(match refused {
