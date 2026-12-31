@@ -617,8 +617,9 @@ impl<'a> Draw<'a> {
                 shared.say(key, "pointer", word, window, cx);
             }));
         }
+        let focus = extras.ring.as_ref().map(|ring| ring.focus.clone());
         let child = match pressed {
-            Some(pressed) => self.grip((key, 0), extras.cursor, pressed, element),
+            Some(pressed) => self.grip((key, 0), focus, extras.cursor, pressed, element),
             None => element.into_any_element(),
         };
         Frame {
@@ -634,6 +635,7 @@ impl<'a> Draw<'a> {
     pub fn grip(
         &self,
         id: GripId,
+        focus: Option<FocusHandle>,
         cursor: Option<CursorStyle>,
         pressed: Pressed,
         child: impl IntoElement,
@@ -641,6 +643,7 @@ impl<'a> Draw<'a> {
         Grip {
             id,
             shared: self.shared.clone(),
+            focus,
             cursor,
             pressed,
             child: child.into_any_element(),

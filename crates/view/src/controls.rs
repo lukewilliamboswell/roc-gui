@@ -485,13 +485,11 @@ impl Draw<'_> {
             ask(window, cx)
         });
         let pressed = Rc::new(move |press: Press, window: &mut Window, cx: &mut App| {
-            match (press.phase, &focus) {
-                (Phase::Down, Some(focus)) => window.focus(focus, cx),
-                (Phase::Up, _) if press.over => act(window, cx),
-                _ => {}
+            if press.phase == Phase::Up && press.over {
+                act(window, cx);
             }
         });
-        let grip = self.grip((row, 0), None, pressed, element);
+        let grip = self.grip((row, 0), focus, None, pressed, element);
         Frame::plain(row, self.shared, grip)
     }
 
@@ -574,7 +572,7 @@ impl Draw<'_> {
                         shared.say(key, "close", Say::Word(word.clone()), window, cx);
                     }
                 });
-                self.grip((tab, 1), Some(CursorStyle::PointingHand), pressed, cross)
+                self.grip((tab, 1), None, Some(CursorStyle::PointingHand), pressed, cross)
             });
             let mut face = div()
                 .id(ElementId::Integer(tab as u64))
