@@ -125,7 +125,16 @@ async function counter(browser, shoot) {
 
   await browser.click(...(await middle(browser, "button", "Reset")));
   await shows(browser, 0);
-  await heard(browser, "after Reset");
+  // The button has disabled itself, so the focus is on none, and the
+  // program's own keys still work.
+  if ((await heard(browser, "after Reset")).includes("focused=true")) throw new Error("a disabled button has the focus");
+  await browser.press("ArrowUp", { keyCode: 38 });
+  await shows(browser, 1);
+  await act(browser, "click", "button", "Reset");
+  await shows(browser, 0);
+  if ((await heard(browser, "after a click on Reset")).includes("focused=true")) throw new Error("a disabled button has the focus");
+  await browser.press("ArrowDown", { keyCode: 40 });
+  await shows(browser, -1);
   return { tree: initial };
 }
 

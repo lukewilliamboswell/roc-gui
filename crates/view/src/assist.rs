@@ -328,10 +328,11 @@ impl AppView {
         match (ask, tag) {
             (Ask::Focus, _) => {}
             (Ask::Set(text), "gui-text-field" | "gui-text-area") => {
-                let editor = self.shared.editors.borrow().get(&key).cloned();
-                if let Some(editor) = editor {
-                    editor.update(cx, |editor, cx| editor.replace(&text, window, cx));
-                }
+                let editor = {
+                    let session = self.shared.session.borrow();
+                    self.shared.editor(key, session.tree().node(key), cx)
+                };
+                editor.update(cx, |editor, cx| editor.replace(&text, window, cx));
             }
             // The controls reach the view by its handle, which is in use here.
             (ask, _) => {
