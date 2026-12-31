@@ -865,6 +865,11 @@ fn start(options: Options, ending: &Rc<Ending>, cx: &mut App) {
     NATIVE.set(Some(native.clone()));
     let size = options.script.as_ref().and_then(|script| script.window);
     let opening = open(id, session, native.clone(), size, options.headless, cx);
+    if cfg!(target_os = "macos") && !options.headless {
+        // A program that a terminal starts opens behind it, and macOS draws no
+        // window that is covered.
+        cx.activate(true);
+    }
     access_panel::install(native.clone(), cx);
     if cfg!(target_os = "linux") {
         // The other desktops have a dialog of their own.

@@ -685,18 +685,35 @@ impl Driver<'_> {
 
     async fn frame(&mut self) -> Result<(), Trouble> {
         let (sent, received) = async_channel::bounded(1);
+        // It must not keep the channel open once the window is gone.
+        let late = sent.downgrade();
         self.look(|_, window| {
             window.on_next_frame(move |window, _| {
                 // The callbacks run before their frame is drawn.
                 window.on_next_frame(move |_, _| {
-                    let _ = sent.try_send(());
+                    let _ = sent.try_send(true);
                 });
             });
         })?;
-        received
-            .recv()
-            .await
-            .map_err(|_| Trouble::Defect("the window closed before the steps ended".into()))
+        // A system may draw no window that nobody can see.
+        let executor = self.cx.background_executor().clone();
+        let patience = executor.timer(PATIENCE);
+        let _limit = executor.spawn(async move {
+            patience.await;
+            if let Some(late) = late.upgrade() {
+                let _ = late.try_send(false);
+            }
+        });
+        match received.recv().await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Trouble::Defect(format!(
+                "the window was not drawn for {} s; it may be covered, or the screen locked",
+                PATIENCE.as_secs()
+            ))),
+            Err(_) => Err(Trouble::Defect(
+                "the window closed before the steps ended".into(),
+            )),
+        }
     }
 
     fn look<T>(&mut self, look: impl FnOnce(&AppView, &mut Window) -> T) -> Result<T, Trouble> {
