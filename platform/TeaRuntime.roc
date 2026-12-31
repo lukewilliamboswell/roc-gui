@@ -7,6 +7,7 @@ import FileInternal
 import FileWire
 import Format
 import GivenInternal
+import IdIndex
 import Input
 import Layout
 import Program
@@ -134,7 +135,7 @@ TeaRuntime := [].{
 		islands : Dict(U32, LiveIsland(msg)),
 		pending_island_bytes : List(U8),
 		active_subs : List(ActiveSub(msg)),
-		pending_fx : List(PendingFx(msg)),
+		pending_fx : Requests(msg),
 		queued_cmds : List(Cmd(msg)),
 		guard_on : Bool,
 		dirty : Bool,
@@ -492,11 +493,17 @@ ActiveSub(msg) : {
 }
 
 PendingFx(msg) : {
-	req_id : U64,
 	latest_key : [NoKey, Key(Str)],
 	delivery : [OneShot, Parts, Subscription, OneShotWithProgress],
 	on_progress : [NoProgress, OnProgress(TeaRuntime.ProgressInfo -> msg)],
 	on_result : EngineHost.ServiceOutcome -> Try(msg, [Ignore]),
+}
+
+## The requests that wait for an answer, by their ids, and the ids of those that
+## `latest` started, by a hash of their keys. Keys that share a hash share a list.
+Requests(msg) : {
+	open : IdIndex(Box(PendingFx(msg))),
+	keyed : IdIndex(List({ key : Str, req_id : U64 })),
 }
 
 Counters : {
@@ -893,7 +900,7 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 		[init_cmd].concat(extra_cmds)
 	}
 	{ counters: c2_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, media: c2_md, worker_names: c2_wn, .. } = tx2
-	(model2, enc1, next_req1, pending1, init_changed) = run_cmds(spec, checked, worker_names, model1, { bytes: bytes2, counters: c2_ctrs }, c2_fm, 1, [], all_cmds)
+	(model2, enc1, next_req1, pending1, init_changed) = run_cmds(spec, checked, worker_names, model1, { bytes: bytes2, counters: c2_ctrs }, c2_fm, 1, no_requests({}), all_cmds)
 	{ bytes: b2_after, counters: c2_after_ctrs } = enc1
 	tx2_after : DiffTx
 	tx2_after = { counters: c2_after_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, has_emitted: Bool.False, media: c2_md, worker_names: c2_wn }
@@ -1166,8 +1173,10 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 		Err(MalformedAnswer) => return state
 	}
 	{ model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, counters } = state
-	match take_pending_fx(pending_fx, req_id, ended) {
-		Found(entry, remaining_fx) => {
+	match pending_fx.open.get(req_id) {
+		Ok(held) => {
+			entry = Box.unbox(held)
+			remaining_fx = if (ended) drop_request(pending_fx, req_id, entry.latest_key) else pending_fx
 			(is_progress, res_msg) = match (ended, entry.delivery, entry.on_progress) {
 				(Bool.False, OneShot, OnProgress(on_p)) | (Bool.False, OneShotWithProgress, OnProgress(on_p)) =>
 					match decode_transfer_progress(frame) {
@@ -1198,7 +1207,7 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 				Err(Ignore) => { model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx: remaining_fx, queued_cmds, guard_on, dirty, counters: counters1 }
 			}
 		}
-		Missing => {
+		Err(Missing) => {
 			counters1 = { ..counters, fx_delivered: counters.fx_delivered + 1 }
 			match take_active_sub(active_subs, req_id, ended) {
 				Found(entry, remaining_subs) =>
@@ -2537,7 +2546,7 @@ has_any_key_vnode = |items| {
 
 # --- Commands, Subscriptions & Ref resolution ---
 
-run_cmds : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Encoder, Dict(Str, U32), U64, List(PendingFx(msg)), List(TeaRuntime.Cmd(msg)) -> (model, Encoder, U64, List(PendingFx(msg)), Bool)
+run_cmds : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Encoder, Dict(Str, U32), U64, Requests(msg), List(TeaRuntime.Cmd(msg)) -> (model, Encoder, U64, Requests(msg), Bool)
 run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, start_req, start_pending, cmds| {
 	var $model = start_model
 	var $enc = start_enc
@@ -2599,13 +2608,16 @@ run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, star
 							$req = req_id + 1
 							handle_tokens = send_req.data.handles.map(|h| h.token())
 							$enc = emit_service_fx($enc, req_id, send_req.data.kind, send_req.progress_ms, handle_tokens, send_req.data.payload)
-							$pending = $pending.append({
+							$pending = add_request(
+								$pending,
 								req_id,
-								latest_key: send_req.key,
-								delivery: send_req.data.policy.delivery,
-								on_progress: send_req.on_progress,
-								on_result: send_req.on_result,
-							})
+								{
+									latest_key: send_req.key,
+									delivery: send_req.data.policy.delivery,
+									on_progress: send_req.on_progress,
+									on_result: send_req.on_result,
+								},
+							)
 						}
 					}
 				}
@@ -2632,22 +2644,56 @@ push_cmds_reversed = |stack, items| {
 	$out
 }
 
-cancel_by_key : Encoder, List(PendingFx(msg)), Str -> (Encoder, List(PendingFx(msg)))
-cancel_by_key = |enc, pending, target_key| {
-	var $enc = enc
-	var $kept = List.with_capacity(pending.len())
-	for entry in pending {
-		match entry.latest_key {
-			Key(k) if k == target_key => {
-				$enc = emit_cancel($enc, entry.req_id)
-			}
-			_ => {
-				$kept = $kept.append(entry)
-			}
+no_requests : {} -> Requests(msg)
+no_requests = |_| { open: IdIndex.empty(), keyed: IdIndex.empty() }
+
+## Cancel the live request that `latest` started under this key.
+cancel_by_key : Encoder, Requests(msg), Str -> (Encoder, Requests(msg))
+cancel_by_key = |enc, pending, key| match find_keyed(pending, key) {
+	Ok(req_id) => (emit_cancel(enc, req_id), drop_request(pending, req_id, Key(key)))
+	Err(NotFound) => (enc, pending)
+}
+
+find_keyed : Requests(msg), Str -> Try(U64, [NotFound])
+find_keyed = |{ keyed, .. }, key| {
+	for entry in keyed.get(hash_key(key)) ?? [] {
+		if entry.key == key {
+			return Ok(entry.req_id)
 		}
 	}
-	($enc, $kept)
+	Err(NotFound)
 }
+
+## `run_cmds` cancels the request before with the same key first, so a key has
+## at most one.
+add_request : Requests(msg), U64, PendingFx(msg) -> Requests(msg)
+add_request = |{ open, keyed }, req_id, entry| {
+	open: open.insert({ key: req_id, value: Box.box(entry) }),
+	keyed: match entry.latest_key {
+		NoKey => keyed
+		Key(key) => {
+			hash = hash_key(key)
+			keyed.insert({ key: hash, value: (keyed.get(hash) ?? []).append({ key, req_id }) })
+		}
+	},
+}
+
+drop_request : Requests(msg), U64, [NoKey, Key(Str)] -> Requests(msg)
+drop_request = |{ open, keyed }, req_id, latest_key| {
+	open: open.remove(req_id),
+	keyed: match latest_key {
+		NoKey => keyed
+		Key(key) => {
+			hash = hash_key(key)
+			others = (keyed.get(hash) ?? []).keep_if(|entry| entry.req_id != req_id)
+			if (others.is_empty()) keyed.remove(hash) else keyed.insert({ key: hash, value: others })
+		}
+	},
+}
+
+## FNV-1a. A tree index does well with any hash; equal ones only share a list.
+hash_key : Str -> U64
+hash_key = |key| key.to_utf8().fold(0xcbf29ce484222325, |hash, byte| hash.bitwise_xor(byte.to_u64()).times_wrap(0x100000001b3))
 
 emit_effect_command : Encoder, List(Str), List(Str), Dict(Str, U32), Effect.Command -> Encoder
 emit_effect_command = |enc, media, worker_names, focus_map, cmd| match cmd {
@@ -2781,26 +2827,6 @@ find_active_sub_by_key = |subs, key| {
 		$i = $i + 1
 	}
 	Err(NotFound)
-}
-
-take_pending_fx : List(PendingFx(msg)), U64, Bool -> [Found(PendingFx(msg), List(PendingFx(msg))), Missing]
-take_pending_fx = |pending, req_id, is_last| {
-	var $i = 0.U64
-	while $i < pending.len() {
-		match pending.get($i) {
-			Ok(entry) if entry.req_id == req_id => {
-				rest = if is_last {
-					pending.take_first($i).concat(pending.drop_first($i + 1))
-				} else {
-					pending
-				}
-				return Found(entry, rest)
-			}
-			_ => {}
-		}
-		$i = $i + 1
-	}
-	Missing
 }
 
 take_active_sub : List(ActiveSub(msg)), U64, Bool -> [Found(ActiveSub(msg), List(ActiveSub(msg))), Missing]
@@ -3657,7 +3683,7 @@ expect {
 		and s1.counters.fx_cancelled == 1
 		and s1.counters.fx_issued == 2
 		and s2.counters.fx_cancelled == 2
-		and s2.pending_fx.is_empty()
+		and s2.pending_fx.open.len() == 0
 }
 
 ## `send_with_progress` decodes non-final tag-26 progress frames without retiring the request.
@@ -3713,9 +3739,9 @@ expect {
 	c2 = (d.collect)(s1, 1, final_record, [])
 	(s2, _b2, _w2) = (d.settle)(c2, b1, w1)
 	Box.unbox(s1.model) == "50/100"
-		and s1.pending_fx.len() == 1
+		and s1.pending_fx.open.len() == 1
 		and Box.unbox(s2.model) == "done:ok"
-		and s2.pending_fx.is_empty()
+		and s2.pending_fx.open.len() == 0
 }
 
 ## `Sub` diffing + `GuardLeave` (emits GUARD 25 only when effective Bool changes) +
