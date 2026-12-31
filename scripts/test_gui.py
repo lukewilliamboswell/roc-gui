@@ -3,8 +3,8 @@
 
     python3 scripts/test_gui.py DIST VERSION TARGET
 
-It takes the tool out of its archive, writes an application that names the
-release's platform by URL, and runs the tool on it from a directory that has
+It takes the tool out of its archive, has two applications name the
+release's platform by URL, and runs the tool on them from a directory that has
 nothing else. The bundle is served from this machine, as it is not published.
 """
 import argparse
@@ -42,12 +42,14 @@ def run(made, dist, version, target, url):
     with tarfile.open(dist / archive_name(version, target)) as archive:
         archive.extractall(tool, filter="data")
     work.mkdir()
-    shutil.copytree(ROOT / "examples/counter-tea", work / "counter", ignore=shutil.ignore_patterns(".gui"))
-    source = work / "counter/main.roc"
-    text = source.read_text(encoding="utf-8")
-    assert text.count("../../platform/main.roc") == 1
-    source.write_text(text.replace("../../platform/main.roc", url), encoding="utf-8", newline="\n")
-    (work / "counter/specs/look.scm").write_text(LOOK, encoding="utf-8", newline="\n")
+    # One specification runs both of them and compares what they show.
+    for name in ("counter-tea", "counter-signals"):
+        shutil.copytree(ROOT / "examples" / name, work / name, ignore=shutil.ignore_patterns(".gui"))
+        source = work / name / "main.roc"
+        text = source.read_text(encoding="utf-8")
+        assert text.count("../../platform/main.roc") == 1
+        source.write_text(text.replace("../../platform/main.roc", url), encoding="utf-8", newline="\n")
+    (work / "counter-tea/specs/look.scm").write_text(LOOK, encoding="utf-8", newline="\n")
     program = tool / ("gui.exe" if target == "x64mingw" else "gui")
 
     def gui(*given, says):
@@ -59,17 +61,16 @@ def run(made, dist, version, target, url):
 
     gui("version", says=f"gui {version}, of the roc-gui {version} release")
     gui("help", says="gui test [APP …]")
-    gui("test", "counter", says="0 failed")
+    gui("test", "counter-tea", says="0 failed")
     [picture] = (work / ".gui/shots").rglob("first.png")
     assert picture.read_bytes().startswith(b"\x89PNG"), "the screenshot is not a PNG file"
-    gui("build", "counter", "--output", "made", says="")
-    gui("observe", "record", "counter", "--spec", "growth", says="")
-    captures = [str(path.relative_to(work)) for path in sorted((work / ".gui/captures").rglob("*.db"), key=lambda path: path.stat().st_mtime)]
-    assert len(captures) == 3, f"three sizes made {captures}"
-    gui("observe", "query", captures[0], says="")
-    gui("observe", "query", captures[0], "turns", says="")
-    gui("observe", "compare", *captures[:2], says="")
-    gui("observe", "growth", *captures, says="")
+    gui("build", "counter-tea", "--output", "made", says="made")
+    gui("observe", "record", "counter-tea", "--spec", "growth", says="growth@64")
+    captures = [f".gui/captures/1/counter-tea/growth@{size}.db" for size in (4, 16, 64)]
+    gui("observe", "query", captures[0], says="turns")
+    gui("observe", "query", captures[0], "turns", says="event")
+    gui("observe", "compare", *captures[:2], says="turns")
+    gui("observe", "growth", *captures, says="turns")
 
 
 if __name__ == "__main__":
