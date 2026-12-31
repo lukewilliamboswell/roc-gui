@@ -2,11 +2,15 @@
 //! on the other, and the only route between them.
 
 use crate::Result;
-use crate::batch::{self, Applied, Effect, NAMES, OPCODES};
+use crate::batch::{self, Applied, Effect, NAMES, OPCODES, Stage};
 use crate::event;
 use crate::tree::{Changes, Key, Kind, Tree};
 use roc_gui_observe::{self as observe, Recorder};
 use std::collections::VecDeque;
+
+/// The most deferred tasks that wait at once. A program has one, and so has
+/// each `Signals` island in a Tea program.
+const MAX_OPPORTUNITIES: usize = 4096;
 
 /// The compiled application. Natively this calls Roc; on the web it calls
 /// the application's own module. Each call answers one command batch.
@@ -129,6 +133,8 @@ impl Session {
         self.program.allocations()
     }
 
+    /// The nodes to draw. It is empty once a batch was refused, because the
+    /// half of the batch before the defect is no state of the application.
     pub fn tree(&self) -> &Tree {
         &self.tree
     }
@@ -140,6 +146,19 @@ impl Session {
     /// Why the session stopped taking events, if it did.
     pub fn fault(&self) -> Option<&str> {
         self.fault.as_deref()
+    }
+
+    /// Stop for good, because the application asked for something that has
+    /// no meaning. Its tree and every effect that waits are dropped, and each
+    /// later call answers the same reason.
+    pub fn stop(&mut self, reason: &str) {
+        if self.fault.is_none() {
+            self.fault = Some(reason.to_owned());
+        }
+        self.tree.abandon();
+        self.effects.clear();
+        self.opportunities.clear();
+        self.tick = None;
     }
 
     /// What changed since the last call, for the view to redraw. The view
@@ -193,6 +212,7 @@ impl Session {
         name: &str,
         payload: impl FnOnce(u8) -> Vec<u8>,
     ) -> Result<bool> {
+        self.healthy()?;
         let Some((node, listener)) = self.tree.event(key, name) else {
             return Ok(false);
         };
@@ -262,6 +282,7 @@ impl Session {
 
     /// Run the oldest deferred task. Answers whether there was one.
     pub fn run_opportunity(&mut self) -> Result<bool> {
+        self.healthy()?;
         let Some(generation) = self.opportunities.pop_front() else {
             return Ok(false);
         };
@@ -299,14 +320,22 @@ impl Session {
         });
         let batch = run(&mut *self.program);
         let ran = self.recorder.now();
-        let applied = match self.program.fault() {
-            Some(reason) => Err(reason),
-            None => batch::apply(&mut self.tree, &batch),
-        };
-        let applied = match applied {
+        if let Some(reason) = self.program.fault() {
+            // The last batch was whole, so the tree stays to be looked at.
+            self.fault = Some(reason.clone());
+            self.effects.clear();
+            self.opportunities.clear();
+            return Err(reason);
+        }
+        let applied = batch::apply(&mut self.tree, &batch).and_then(|applied| {
+            self.place_in_startup(call.kind, applied.stage)?;
+            self.defer(&applied)?;
+            Ok(applied)
+        });
+        let mut applied = match applied {
             Ok(applied) => applied,
             Err(error) => {
-                self.fault = Some(error.clone());
+                self.stop(&error);
                 return Err(error);
             }
         };
@@ -343,23 +372,55 @@ impl Session {
             });
             self.record_batch(id, end_ns, &call, &applied);
         }
-        let mut acknowledge = false;
-        for effect in applied.effects {
-            match effect {
-                Effect::StartupAck => acknowledge = true,
-                Effect::Opportunity {
-                    run: true,
-                    generation,
-                } => self.opportunities.push_back(generation),
-                Effect::Opportunity {
-                    run: false,
-                    generation,
-                } => self.opportunities.retain(|&other| other != generation),
-                other => self.effects.push_back(other),
-            }
-        }
-        if acknowledge {
+        self.effects
+            .extend(applied.effects.drain(..).filter(|effect| {
+                // `defer` has these.
+                !matches!(effect, Effect::Opportunity { .. })
+            }));
+        if applied.stage == Stage::Cold {
             self.route("startup-ack", event::PRIVATE_NODE, 0, &event::startup_ack())?;
+        }
+        Ok(())
+    }
+
+    /// A first page from a catalogue is acknowledged once, and nothing else
+    /// takes part in that.
+    fn place_in_startup(&self, call: &str, stage: Stage) -> Result<()> {
+        match (call, stage) {
+            ("mount", Stage::Ordinary | Stage::Cold) | ("startup-ack", Stage::Complete) => Ok(()),
+            ("startup-ack", _) => {
+                Err("the program did not complete the start that was acknowledged".into())
+            }
+            (_, Stage::Ordinary) => Ok(()),
+            _ => Err("the program starts again after it was mounted".into()),
+        }
+    }
+
+    /// Queue and cancel the deferred tasks that a batch names.
+    fn defer(&mut self, applied: &Applied) -> Result<()> {
+        for effect in &applied.effects {
+            let &Effect::Opportunity { run, generation } = effect else {
+                continue;
+            };
+            let at = self
+                .opportunities
+                .iter()
+                .position(|&other| other == generation);
+            match (run, at) {
+                (true, None) if self.opportunities.len() < MAX_OPPORTUNITIES => {
+                    self.opportunities.push_back(generation)
+                }
+                (true, None) => return Err("too many deferred tasks wait".into()),
+                (true, Some(_)) => {
+                    return Err(format!("deferred task {generation} is asked for twice"));
+                }
+                (false, Some(at)) => {
+                    self.opportunities.remove(at);
+                }
+                (false, None) => {
+                    return Err(format!("deferred task {generation} does not wait"));
+                }
+            }
         }
         Ok(())
     }
@@ -561,7 +622,181 @@ mod tests {
         assert_eq!(session.event(1, 1, &[]), Err("it stopped".into()));
         assert_eq!(session.fault(), Some("it stopped"));
         assert_eq!(session.totals().turns, 1);
+        assert!(session.run_opportunity().is_err());
         assert!(session.handles(1, 1, &[], &[]).is_err());
         assert!(session.answers([(1, &[][..], &[][..])]).is_err());
+    }
+
+    /// Records each call beside the batches that it answers.
+    struct Heard {
+        batches: Prepared,
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Program for Heard {
+        fn mount(&mut self, _: &[u8]) -> Vec<u8> {
+            self.batches.next()
+        }
+        fn event(&mut self, node: u32, handler: u32, payload: &[u8]) -> Vec<u8> {
+            let call = format!("event {node} {handler} {payload:?}");
+            self.calls.lock().unwrap().push(call);
+            self.batches.next()
+        }
+        fn handles(&mut self, node: u32, handler: u32, record: &[u8], held: &[u64]) -> Vec<u8> {
+            let call = format!("handles {node} {handler} {record:?} {held:?}");
+            self.calls.lock().unwrap().push(call);
+            self.batches.next()
+        }
+        fn collect(&mut self, id: u64, record: &[u8], held: &[u64]) {
+            let call = format!("answer {id} {record:?} {held:?}");
+            self.calls.lock().unwrap().push(call);
+        }
+        fn settle(&mut self) -> Vec<u8> {
+            self.batches.next()
+        }
+    }
+
+    fn heard<const N: usize>(batches: [&[u8]; N]) -> (Result<Session>, Arc<Mutex<Vec<String>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let program = Heard {
+            batches: Prepared(batches.map(<[u8]>::to_vec).into()),
+            calls: calls.clone(),
+        };
+        (Session::mount(Box::new(program), &[]), calls)
+    }
+
+    /// The first page and the answer to its acknowledgement, as the engine's
+    /// own test expects them of its driver.
+    const COLD: &[u8] = &[
+        0, 28, 0, 0, 0, 0, 0, 10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, b'c', b'o', b'l',
+        b'd', 29,
+    ];
+
+    #[test]
+    fn a_first_page_from_a_catalogue_is_acknowledged_once() {
+        let (session, calls) = heard([COLD, &[0, 30]]);
+        let session = session.unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["event 4294967295 0 [254]"]);
+        assert_eq!(session.totals().turns, 2);
+        assert_eq!(session.tree().len(), 2);
+        assert!(session.effects.is_empty());
+
+        // The acknowledgement must complete the start.
+        for answer in [&[][..], &[0, 37, 0, 0, 0, 0], COLD] {
+            assert!(heard([COLD, answer]).0.is_err());
+        }
+        // A start that was not begun can't complete.
+        assert!(heard([&[0, 30]]).0.is_err());
+        for later in [COLD, &[0, 30]] {
+            let mut session = heard([&[], later]).0.unwrap();
+            assert!(session.event(1, 1, &[]).is_err());
+        }
+    }
+
+    fn opportunity(run: u8, generation: u8) -> Vec<u8> {
+        vec![31, run, generation, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    /// The commands are those that the engine's `ready_arm` test expects.
+    #[test]
+    fn deferred_tasks_run_in_order_unless_they_are_cancelled() {
+        let mut mount = vec![0];
+        for (run, generation) in [(1, 1), (0, 1), (1, 2), (1, 9)] {
+            mount.extend(opportunity(run, generation));
+        }
+        let (session, calls) = heard([&mount, &[], &[]]);
+        let mut session = session.unwrap();
+        assert!(session.take_effects().is_empty());
+        assert_eq!(session.run_opportunity(), Ok(true));
+        assert_eq!(session.run_opportunity(), Ok(true));
+        assert_eq!(session.run_opportunity(), Ok(false));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                "event 4294967295 0 [255, 2, 0, 0, 0, 0, 0, 0, 0]",
+                "event 4294967295 0 [255, 9, 0, 0, 0, 0, 0, 0, 0]"
+            ]
+        );
+        let twice = [vec![0], opportunity(1, 1), opportunity(1, 1)].concat();
+        assert!(heard([&twice]).0.is_err());
+        let unknown = [vec![0], opportunity(0, 1)].concat();
+        assert!(heard([&unknown]).0.is_err());
+    }
+
+    #[test]
+    fn handles_reach_the_program_in_order() {
+        let (session, calls) = heard([&[], &[], &[]]);
+        let mut session = session.unwrap();
+        session
+            .handles(4, 7, &event::files(&[], 2), &[9, 8])
+            .unwrap();
+        let answer = event::answer(true, 75, 1, &[]);
+        session.answers([(3, &answer[..], &[6_u64][..])]).unwrap();
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                "handles 4 7 [0, 0, 0, 0, 2, 0, 0, 0] [9, 8]",
+                "answer 3 [32, 1, 75, 0, 1, 0, 0, 0, 0, 0, 0, 0] [6]"
+            ]
+        );
+    }
+
+    /// A batch that breaks off after it changed the tree, moved a node and
+    /// asked for effects leaves none of that to be read.
+    #[test]
+    fn a_refused_batch_leaves_nothing_to_draw_or_perform() {
+        use crate::build::Commands;
+        let mut mount = vec![0];
+        let mut commands = Commands::new();
+        commands
+            .element(1, 0, 0, "row")
+            .listen(1, 3, "press")
+            .text(2, 1, 0, "one")
+            .text(3, 1, 0, "two");
+        mount.extend(commands.bytes());
+        mount.extend([37, 1, 0, 0, 0, b'a']);
+        mount.extend(opportunity(1, 1));
+        let mut half = vec![0];
+        let mut commands = Commands::new();
+        commands.move_before(3, 2).set_text(2, "new").remove(3);
+        half.extend(commands.bytes());
+        half.extend([37, 1, 0, 0, 0, b'b', 99]);
+
+        let mut session = heard([&mount, &half]).0.unwrap();
+        let row = session.tree().key(1).unwrap();
+        assert_eq!(session.tree().len(), 4);
+        let reason = session
+            .deliver(row, "press", |_| Vec::new())
+            .expect_err("99 is no opcode");
+        assert_eq!(session.fault(), Some(&*reason));
+
+        assert_eq!(session.tree().len(), 1);
+        assert!(session.tree().is_empty() && session.tree().key(1).is_none());
+        // A view may still ask for a key that it has drawn.
+        let gone = session.tree().node(row);
+        assert!(matches!(gone.kind, Kind::Comment) && gone.children.is_empty());
+        assert_eq!(session.tree().caption(row), "");
+        assert!(session.take_effects().is_empty());
+        assert_eq!(session.take_changes(), Changes::default());
+        assert_eq!(session.totals().turns, 1);
+        for answer in [
+            session.deliver(row, "press", |_| Vec::new()),
+            session.run_opportunity(),
+            session.event(1, 3, &[]).map(|()| true),
+            session.handles(1, 3, &[], &[]).map(|()| true),
+            session.answers([]).map(|()| true),
+        ] {
+            assert_eq!(answer, Err(reason.clone()));
+        }
+    }
+
+    #[test]
+    fn a_view_that_refuses_the_tree_stops_the_session() {
+        let mut session = heard([&[0, 37, 0, 0, 0, 0]]).0.unwrap();
+        session.stop("no such element");
+        session.stop("something later");
+        assert_eq!(session.fault(), Some("no such element"));
+        assert!(session.take_effects().is_empty());
+        assert_eq!(session.event(1, 1, &[]), Err("no such element".into()));
     }
 }

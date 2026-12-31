@@ -50,7 +50,8 @@ batch's buffers back on each call, so a settled application reuses them.
 == Batches
 
 A batch is one byte of flags and then commands. Every number is little-endian.
-Flag 1 marks a batch that holds one page transition.
+Flag 1 marks a batch whose last command is a page transition, `TRANSITION`. No
+other batch holds one.
 
 Commands are those of protocol 28 of `roc-signals`, whose `design.md` specifies
 them in Appendix B. The platform adds one:
@@ -65,9 +66,120 @@ them in Appendix B. The platform adds one:
 effect when there is no such listener.
 |===
 
+The JavaScript runtime of `roc-signals` keeps a page, and the host keeps a tree
+of its own, so some commands mean less here:
+
+* An element has a plain name. Its namespace is 0 and its prefix is empty. An
+attribute is in namespace 0, or in the XML namespace 3. The container of a
+template or a row is always 0.
+* A property is kept as the attribute that it sets: 1 `value`, 2 `checked`, 3
+`pointer-zone`, 4 `keymap-down` and 5 `keymap-up`. The other properties belong
+to a browser and are refused.
+* A row may give one of its elements a bound name, as a target for `REF`. Bound
+names and node ids share one pool, and `0xffffffff` is in neither.
+
+=== Where a node goes
+
+A command that places a node names a parent and a node to go before. The node to
+go before decides when it isn't 0, because the engine may then leave the parent
+as 0. With both 0, the node goes last in the root.
+
 A node id names a slot, and the application may use a slot again after it
 removes the node. The host therefore gives each node its own key, which it never
 uses twice. Focus, layout and accessibility follow the key.
+
+`REMOVE` ends a node and all below it. `RELEASE` keeps the node and its id, and
+only stops it, and the elements of its row, from hearing the window's keys.
+
+=== Rows
+
+A template is a small tree with holes. `INST` makes a row from it. A template
+may be defined again, and the rows that are made already keep the old one. The values for the holes follow in the order that the template lists
+them, and each hole is of one kind: text, attribute, property, listener, node
+id or bound name. The host reads and checks a whole row before it adds any of it.
+
+=== Limits
+
+[cols="2,1",options="header"]
+|===
+| What | Most
+
+| Nodes in the tree | 1,048,576
+| Depth of the tree, with its rows | 256
+| Bytes of templates that all rows repeat | 256 MiB
+| Deferred tasks that wait | 4,096
+| Request ids and tickets | 1 to 2^53^ - 1
+|===
+
+A count in a batch is checked against the bytes that are left before the host
+sets aside any memory for it.
+
+== Listeners
+
+`LISTEN` names an event, a payload kind and policy bits. A listener that asks
+for what its event can't give is refused.
+
+[cols="1,1,3,4",options="header"]
+|===
+| Kind | Name | Events | Payload
+
+| 0 | Tap | Any except keys | None is needed. `Tea` uses this kind.
+| 1 | Text | Any except keys | The text, without a length
+| 2 | Files | `change`, `drop`, `paste`
+| `count:u32 refused:u32`, then `size:u64 name:str mime:str` for a file or
+`name:str` for a folder. The handles are beside it, in the same order.
+| 3 | Pointer | `pointerdown`, `pointermove`, `pointerup`, `pointercancel`
+| `id:u32 device:u8 button:u8 buttons:u16 modifiers:u8 primary:u8 zone:u8`. When
+`zone` is 1, `x:u16 y:u16 name:str` follow, in ten-thousandths of the zone.
+| 4 | Key | `keydown`, `keyup`
+| `flags:u8 key:str code:str`, then the chord that matched: `modifiers:u8
+key:str`
+| 5 | Bool | `change`, `close`, `toggle` | `on:u8`
+| 6 | Scroll | `scroll` | `top:u32 left:u32`
+| 7 | Size | `size` | `width:u32 height:u32`
+| 8 | Seen | `seen` | `in-view:u8 thousandths:u16`
+| 9 | Paste | `paste` | 0 and the text, or 1 alone when it is too large
+| 10 | Click | `click`
+| `modifiers:u8 link:u8`. When `link` is 1, `href:str target:str download:u8`
+follow.
+|===
+
+Modifiers are 1 Control, 2 Alt, 4 Shift and 8 Command or Windows. A key's flags
+add 16 for a repeat and 32 during composition, and a chord adds 16 for the
+platform's primary modifier. The pointer alone counts 1 Shift, 2 Control, 4 Alt
+and 8 Command.
+
+[cols="1,1,3,3",options="header"]
+|===
+| Policy | Name | Meaning | Allowed for
+
+| 1 | Prevent | Leave out what the host would do itself | Kinds 0 to 3, 5, 9, 10
+| 2 | Stop | Don't offer the event to elements above | The same, and keys
+| 4 | Capture | Keep the pointer until it is released | `pointerdown`
+| 8 | Paced | Only the newest report counts | `pointermove`. Scroll, size and
+seen must have it.
+| 16 | Document | Hear the keys of the whole window | Keys
+| 32 | Ahead | Count an element as seen one screen early | Seen
+| 64 | Edited | The application takes the sent text as the value | Text
+|===
+
+A key listener needs a keymap in `keymap-down` or `keymap-up`, which says what it
+hears and whether that key is kept from the host.
+
+== Requests and answers
+
+`SERVICE_FX` starts a request. `SERVICE_WAIT` gives one a ticket instead, to be
+sent later by `SERVICE_SEND` or forgotten by `SERVICE_DROP`. `CANCEL`
+ends a request, and `SERVICE_CMD` wants no answer.
+
+An answer is `32:u8 last:u8 tag:u16 handles:u32 length:u32 body`. The one with
+`last` set closes the request. A request that gives a number of milliseconds, 16
+or more, may also be told of its progress: tag 26 with `last` 0 and the body
+`direction:u8 done:u64 known:u8 total:u64`, where 1 is upload and 2 is download.
+
+The host passes all answers that have arrived in one turn, through
+`roc_engine_collect` for each and `roc_engine_settle` once, so that the view is
+made once.
 
 == Errors
 
@@ -76,8 +188,19 @@ event or style value stops the application with a sentence that names it. It is
 never skipped, because a control that ignores part of its description would
 mislead the person using it.
 
-The process exits with 70 after such a defect, with 1 when a specification
-fails, and with 2 when its arguments can't be used.
+A command that is refused changes nothing, but the commands before it in the
+batch are applied already. What is left is no tree that the application
+described. The session therefore ends: it empties the tree, drops the effects
+and deferred tasks that waited, and answers every later call with the same
+sentence. The same happens when the view refuses a value. A key that the view
+still holds then names an empty node.
+
+When the application itself crashes, no batch arrives. The last tree is whole
+and stays readable, but the session has ended.
+
+A desktop process prints the sentence and exits with 70. It exits with 1 when a
+specification fails, and with 2 when its arguments can't be used. A page in a
+browser shows the sentence and takes no more events.
 
 == Startup
 
@@ -97,9 +220,33 @@ with boot sections. A section is `tag:u8 length:u32 body`, and sections ascend.
 | 7 | Time | 14 | Startup profile
 |===
 
+The location is a path with its query and fragment, not a whole address. There
+are 1 to 16 languages of at most 64 bytes.
+
 An application sees only the storage keys and environment variables that it
 declares. A run that is driven by steps gets fixed facts, so that it repeats
 exactly.
+
+A snapshot, which an application asks for while it runs, holds sections 1 to 11.
+Environment variables, the root and the profile are fixed at the start.
+
+=== A catalogue of first pages
+
+An application may declare a fixed list of first pages, by path. It then starts
+in three steps:
+
+. The host mounts it with neutral facts, and with the path in section 14. The
+first batch starts with `STARTUP`, ends with `STARTUP_ACK` and holds the page.
+. The host sends the event `[254]` to node `0xffffffff`. The application answers
+with a batch that ends with `STARTUP_COMPLETE`.
+. The application takes events from then on, and may ask for a snapshot of the
+real facts.
+
+=== Deferred tasks
+
+`OPPORTUNITY` asks the host to call back when it has time, or takes that back.
+The host sends `[255]` and the task's `generation:u64` to node `0xffffffff`, one
+task a turn, oldest first.
 
 [#vocabulary]
 == The vocabulary
