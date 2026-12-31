@@ -33,6 +33,8 @@ pub struct List {
     reveal: Option<String>,
     /// The rows drawn last time, as a first index and an end.
     pub seen: Rc<Cell<(usize, usize)>>,
+    /// Those rows. Another order can put others at the same indices.
+    pub drawn: Vec<Key>,
     /// The page that the program was asked for last.
     asked: Option<(usize, usize)>,
     goal: Option<(Goal, u8)>,
@@ -54,6 +56,7 @@ impl List {
             index: HashMap::new(),
             reveal: None,
             seen: Rc::default(),
+            drawn: Vec::new(),
             asked: None,
             goal: None,
         };

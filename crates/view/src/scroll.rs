@@ -337,10 +337,8 @@ impl Draw<'_> {
         let after = canvas(
             move |_, window, cx| {
                 let now = drew.get();
-                let before = seen.replace(now);
-                if before != now {
-                    shared.hide_rows(key, before, now);
-                }
+                seen.set(now);
+                shared.hide_rows(key, now);
                 window.defer(cx, move |window, cx| {
                     let _ = shared
                         .app

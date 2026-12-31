@@ -204,3 +204,47 @@ fn the_text_of_a_new_field_can_be_selected() {
     bench.type_text("x");
     assert_eq!(bench.attr(3, "value").unwrap(), "x");
 }
+
+#[test]
+fn redo_ends_when_the_program_changes_the_text() {
+    let mut bench = Bench::new(&field("gui-text-field", "", 0), |_, handler, text| {
+        let mut out = Commands::new();
+        match handler {
+            7 => out.attr(2, "value", Some(std::str::from_utf8(text).unwrap())),
+            _ => out.attr(2, "value", Some("é")),
+        };
+        out
+    });
+    bench.press("tab");
+    bench.type_text("one two");
+    bench.press("ctrl-z");
+    assert_eq!(value(&mut bench), "one");
+    bench.press("enter");
+    assert_eq!(value(&mut bench), "é");
+    bench.press("ctrl-shift-z");
+    assert_eq!(value(&mut bench), "é");
+}
+
+#[test]
+fn a_press_between_a_turn_and_its_frame_lands_in_the_new_text() {
+    let mut page = field("gui-text-area", "a long line of text", 0);
+    page.element(3, 1, 0, "gui-button").listen(3, 9, "click");
+    for clicks in 1..=3 {
+        for across in [12., 20., 100.] {
+            let mut bench = Bench::new(&page, |_, handler, text| {
+                let mut out = Commands::new();
+                match handler {
+                    9 => out.attr(2, "value", Some("éé")),
+                    _ => out.attr(2, "value", Some(std::str::from_utf8(text).unwrap())),
+                };
+                out
+            });
+            let bounds = bench.place(2).unwrap();
+            let at = point(bounds.left() + px(across), bounds.top() + px(14.));
+            bench.press_after(3, 9, at, clicks);
+            bench.up(at);
+            bench.type_text("a");
+            assert!(value(&mut bench).contains('a'));
+        }
+    }
+}

@@ -425,6 +425,8 @@ pub enum Float {
 /// An element that takes no room in the layout around it. Wrap it in
 /// `deferred` to draw it above the rest.
 pub struct Floating {
+    /// Whose panel or dialog it is.
+    pub key: Key,
     pub to: Float,
     pub shared: Rc<Shared>,
     pub child: AnyElement,
@@ -506,6 +508,10 @@ impl Element for Floating {
                 )
             }
         };
+        let floats = &self.shared.floats;
+        floats
+            .borrow_mut()
+            .insert(self.key, Bounds::new(origin, own));
         self.child.prepaint_at(origin, window, cx);
     }
 

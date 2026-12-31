@@ -68,6 +68,12 @@ pub struct Held {
     scroll: (f32, f32),
 }
 
+/// The editor as it was before an input method began to compose.
+struct Before {
+    text: String,
+    selection: Range<usize>,
+}
+
 pub struct Editor {
     key: Key,
     shared: Rc<Shared>,
@@ -82,6 +88,8 @@ pub struct Editor {
     reversed: bool,
     /// What an input method is still composing.
     marked: Option<Range<usize>>,
+    /// What to go back to while it does. All that it composes is one change.
+    before: Option<Before>,
     undo: Vec<Change>,
     redo: Vec<Change>,
     laid: Option<Laid>,
@@ -107,6 +115,7 @@ impl Editor {
             selection: text.len()..text.len(),
             reversed: false,
             marked: None,
+            before: None,
             undo: Vec::new(),
             redo: Vec::new(),
             laid: None,
@@ -146,22 +155,13 @@ impl Editor {
     /// Show the text that the program wants. The caret keeps its place in the
     /// part that did not change.
     pub fn show(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text == text {
+        // The program has not heard of what is being composed, and may be
+        // telling of something else.
+        if self.text == text || self.before.as_ref().is_some_and(|old| old.text == text) {
             return;
         }
-        let same = |a: &mut dyn Iterator<Item = (char, char)>| {
-            a.take_while(|(a, b)| a == b)
-                .map(|(a, _)| a.len_utf8())
-                .sum::<usize>()
-        };
-        let head = same(&mut self.text.chars().zip(text.chars()));
-        let tail = same(
-            &mut self.text[head..]
-                .chars()
-                .rev()
-                .zip(text[head..].chars().rev()),
-        );
-        let (old_end, new_end) = (self.text.len() - tail, text.len() - tail);
+        self.finish_composing();
+        let (head, old_end, new_end) = difference(&self.text, text);
         let place = |at: usize| {
             if at <= head {
                 at
@@ -175,7 +175,6 @@ impl Editor {
         if !self.amend(head..old_end, &text[head..new_end], &after) {
             self.change(head..old_end, &text[head..new_end], after);
         }
-        self.marked = None;
         self.follow = false;
         window.notify_text_input_changed(&self.focus);
         cx.notify();
@@ -198,6 +197,8 @@ impl Editor {
         if last.new == last.old {
             self.undo.pop();
         }
+        // What was undone belongs to a text that is no more.
+        self.redo.clear();
         self.text.replace_range(range, new);
         self.selection = after.clone();
         self.reversed = false;
@@ -292,7 +293,24 @@ impl Editor {
         }
     }
 
+    /// End what an input method composes, and record it as one change.
+    fn finish_composing(&mut self) {
+        self.marked = None;
+        let Some(before) = self.before.take() else {
+            return;
+        };
+        let text = std::mem::replace(&mut self.text, before.text);
+        let after = std::mem::replace(&mut self.selection, before.selection);
+        if self.text == text {
+            self.selection = after;
+        } else {
+            let (start, old_end, new_end) = difference(&self.text, &text);
+            self.change(start..old_end, &text[start..new_end], after);
+        }
+    }
+
     fn step_history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_composing();
         let from = if back { &mut self.undo } else { &mut self.redo };
         let Some(change) = from.pop() else {
             return;
@@ -336,7 +354,13 @@ impl Editor {
             return;
         }
         let end = range.start + new.len();
-        self.change(range, &new, end..end);
+        if self.before.is_some() {
+            self.text.replace_range(range, &new);
+            self.selection = end..end;
+            self.finish_composing();
+        } else {
+            self.change(range, &new, end..end);
+        }
         self.edited(window, cx);
     }
 
@@ -422,7 +446,9 @@ impl Editor {
             .unwrap_or(&laid.lines[0]);
         let inside = point(spot.x.max(px(0.)), spot.y - laid.height * line.row as f32);
         let (Ok(at) | Err(at)) = line.shaped.closest_index_for_position(inside, laid.height);
-        line.start + at.min(line.shaped.len())
+        // A turn can have changed the text since it was laid out.
+        self.text
+            .floor_char_boundary(line.start + at.min(line.shaped.len()))
     }
 
     /// Where the caret is after moving up or down by `rows`.
@@ -793,6 +819,19 @@ impl Editor {
 
 const CARET: Pixels = px(1.5);
 
+/// Where `new` starts to differ from `old`, and where that ends in each.
+fn difference(old: &str, new: &str) -> (usize, usize, usize) {
+    let same = |pairs: &mut dyn Iterator<Item = (char, char)>| {
+        pairs
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum::<usize>()
+    };
+    let head = same(&mut old.chars().zip(new.chars()));
+    let tail = same(&mut old[head..].chars().rev().zip(new[head..].chars().rev()));
+    (head, old.len() - tail, new.len() - tail)
+}
+
 fn runs(text: &str, start: usize, look: &Look, marked: Option<&Range<usize>>) -> Vec<TextRun> {
     let run = |len: usize, underlined: bool| TextRun {
         len,
@@ -850,7 +889,8 @@ impl EntityInputHandler for Editor {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.take().is_some() {
+        if self.marked.is_some() {
+            self.finish_composing();
             self.edited(window, cx);
         }
     }
@@ -866,9 +906,11 @@ impl EntityInputHandler for Editor {
             .map(|range| self.range_at_utf16(&range))
             .or(self.marked.clone())
             .unwrap_or(self.selection.clone());
-        let composed = self.marked.take().is_some();
-        self.insert(range.clone(), text, window, cx);
-        if composed && text.is_empty() && range.is_empty() {
+        self.marked = None;
+        self.insert(range, text, window, cx);
+        if self.before.is_some() {
+            // There was nothing to insert.
+            self.finish_composing();
             self.edited(window, cx);
         }
     }
@@ -890,7 +932,17 @@ impl EntityInputHandler for Editor {
             .unwrap_or(self.selection.clone());
         let start = range.start;
         let end = start + text.len();
-        self.change(range, text, end..end);
+        if self.before.is_none() {
+            self.before = Some(Before {
+                text: self.text.clone(),
+                selection: self.selection.clone(),
+            });
+        }
+        self.text.replace_range(range, text);
+        self.selection = end..end;
+        self.reversed = false;
+        self.column = None;
+        self.follow = true;
         self.marked = (!text.is_empty()).then_some(start..end);
         if let Some(selected) = selected {
             let base = self.to_utf16(start);
@@ -899,6 +951,7 @@ impl EntityInputHandler for Editor {
                 .range_at_utf16(&(base + selected.start.min(most)..base + selected.end.min(most)));
         }
         if self.marked.is_none() {
+            self.finish_composing();
             self.edited(window, cx);
             return;
         }
@@ -1207,6 +1260,23 @@ mod tests {
             editor.replace_text_in_range(Some(1..3), "🚀", window, cx);
             let caret = editor.selected_text_range(false, window, cx).unwrap();
             assert_eq!((editor.text(), caret.range), ("a🚀b", 3..3));
+        });
+        // All that was composed is undone at once.
+        step(&|editor, window, cx| editor.step_history(true, window, cx));
+        step(&|editor, window, cx| {
+            assert_eq!(editor.text(), "a日本b");
+            editor.step_history(true, window, cx);
+        });
+        step(&|editor, _, _| assert_eq!(editor.text(), "ab"));
+        // The program has not heard of it, and may tell of something else.
+        step(&|editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, "に", None, window, cx);
+            editor.show("ab", window, cx);
+            assert!(editor.is_composing());
+            assert!(editor.text().contains('に'));
+            editor.show("other", window, cx);
+            assert!(!editor.is_composing());
+            assert_eq!(editor.text(), "other");
         });
     }
 }

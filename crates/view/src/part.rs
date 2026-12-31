@@ -76,6 +76,8 @@ pub struct Shared {
     /// Where the scrollbars are that show.
     pub bars: RefCell<HashMap<GripId, Bounds<Pixels>>>,
     pub lists: RefCell<HashMap<Key, List>>,
+    /// Where the open panels and dialogs are.
+    pub floats: RefCell<HashMap<Key, Bounds<Pixels>>>,
     pub editors: RefCell<HashMap<Key, Entity<Editor>>>,
     /// Decoded pictures, or `None` for bytes that are no picture.
     pub images: RefCell<HashMap<Key, Option<Arc<RenderImage>>>>,
@@ -144,6 +146,18 @@ impl Shared {
             .borrow()
             .get(&key)
             .is_some_and(|place| place.bounds.contains(&position))
+    }
+
+    /// Whether something that is open inside `key` floats over `position`.
+    pub fn floats_in(&self, key: Key, position: Point<Pixels>) -> bool {
+        let session = self.session.borrow();
+        let tree = session.tree();
+        self.floats.borrow().iter().any(|(&float, bounds)| {
+            bounds.contains(&position)
+                && tree.contains(float)
+                && std::iter::successors(tree.parent(float), |&at| tree.parent(at))
+                    .any(|around| around == key)
+        })
     }
 
     /// The chosen row of the menu or select at `key`, if it is open.
@@ -285,6 +299,7 @@ impl Shared {
         self.barred.borrow_mut().remove(&key);
         self.bars.borrow_mut().retain(|&(of, _), _| of != key);
         self.lists.borrow_mut().remove(&key);
+        self.floats.borrow_mut().remove(&key);
         self.editors.borrow_mut().remove(&key);
         self.images.borrow_mut().remove(&key);
         self.sizes.borrow_mut().remove(&key);
@@ -308,24 +323,29 @@ impl Shared {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
             places.remove(&key);
+            self.floats.borrow_mut().remove(&key);
             pending.extend(tree.node(key).children.iter());
         }
     }
 
-    /// The list at `key` drew rows `before` and now draws `now`.
-    pub fn hide_rows(&self, key: Key, before: (usize, usize), now: (usize, usize)) {
+    /// The list at `key` has drawn the rows `now`, a first index and an end.
+    pub fn hide_rows(&self, key: Key, now: (usize, usize)) {
         let session = self.session.borrow();
         let tree = session.tree();
         let gone = {
-            let lists = self.lists.borrow();
-            let Some(list) = lists.get(&key) else {
+            let mut lists = self.lists.borrow_mut();
+            let Some(list) = lists.get_mut(&key) else {
                 return;
             };
-            (before.0..before.1)
-                .filter(|&at| at < now.0 || at >= now.1)
+            let now = (now.0..now.1)
                 .filter_map(|at| list.row(at))
-                .filter(|&row| tree.contains(row))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            if list.drawn == now {
+                return;
+            }
+            let mut gone = std::mem::replace(&mut list.drawn, now);
+            gone.retain(|row| tree.contains(*row) && !list.drawn.contains(row));
+            gone
         };
         for row in gone {
             self.hide(tree, row);
