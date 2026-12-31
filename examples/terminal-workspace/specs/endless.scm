@@ -4,7 +4,10 @@
     (type "yes")
     (press "Enter")
     (await (within (list "Output of Terminal 1") (text "y")))
+    (expect-work (jobs-open = 1))
+    ; The page draws and hears each letter between the updates.
     (type "echo after")
+    (expect-work (turns <= 100))
     (press "Escape")
     (expect-visible (text "Stopped."))
     (press "Enter")

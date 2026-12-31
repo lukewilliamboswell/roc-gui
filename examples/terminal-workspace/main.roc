@@ -32,7 +32,10 @@ Pane(st) : {
 	back : Signals.Cell(st, U64),
 	wanted : Signals.Cell(st, Str),
 	follows : Signals.Cell(st, Bool),
-	window : Signals.Cell(st, Input.Window),
+
+	## The rows that the list has. New output puts it at the newest ones at once.
+	## Asked by the list, they would come when others are the newest already.
+	window : Signals.Cell(st, [Newest, At(Input.Window)]),
 }
 
 pane_cells = || {
@@ -44,11 +47,8 @@ pane_cells = || {
 	back: Signals.cell(0),
 	wanted: Signals.cell(""),
 	follows: Signals.cell(Bool.True),
-	window: Signals.cell(first_rows),
+	window: Signals.cell(Newest),
 }.Signals.Cells
-
-first_rows : Input.Window
-first_rows = { start: 0, count: 60 }
 
 store = Signals.store(
 	Window.Window,
@@ -117,7 +117,7 @@ run = |which, { typed, job, cwd, past, .. }| {
 		ready = [pane.typed.set(""), pane.back.set(0), pane.past.set(remembered), pane.wanted.set("")]
 		ready.concat(
 			if line == "clear" {
-				[pane.screen.set(Screen.empty), pane.window.set(first_rows)]
+				[pane.screen.set(Screen.empty), pane.window.set(Newest)]
 			} else {
 				[pane.screen.update(|screen| Screen.add(screen, [{ kind: Asked, text: line }])), pane.job.set(Running({ line, cwd }))]
 			},
@@ -195,7 +195,7 @@ view =
 
 clear = |which| {
 	pane = of(which)
-	[pane.screen.set(Screen.empty), pane.window.set(first_rows), cells.commands.post(Focus(name(which)))]
+	[pane.screen.set(Screen.empty), pane.window.set(Newest), cells.commands.post(Focus(name(which)))]
 }
 
 ## The job of a terminal. It stops when the terminal has another one or none.
@@ -208,10 +208,11 @@ follow_job = |which| {
 			Running(asked) => [Shell.run.ask(asked)]
 			Idle => []
 		},
-		Signals.react(
-			|_, frame| match frame {
+		Signals.react_by(
+			pane.follows.signal(),
+			|follows, _, frame| match frame {
 				Ok(Updates(pieces)) => pieces.fold(
-					[],
+					if (follows) [pane.window.set(Newest)] else [],
 					|writes, piece| writes.concat(
 						match piece {
 							Lines(lines) => [add(lines.map(|text| { kind: Said, text }))]
@@ -238,7 +239,7 @@ ending = |end| match end {
 	Signal(code) => "Ended by signal ${code.to_str()}."
 }
 
-shown = |pane| { screen: pane.screen.signal(), wanted: pane.wanted.signal() }.Signal.map(|{ screen, wanted }| Screen.find(screen, wanted))
+shown = |pane| { screen: pane.screen.signal(), wanted: pane.wanted.signal(), window: pane.window.signal() }.Signal.map(|{ screen, wanted, window }| Screen.page(screen, wanted, window))
 
 terminal = |which| {
 	pane = of(which)
@@ -253,7 +254,7 @@ terminal = |which| {
 					Ui.text(is_running.map(|yes| if (yes) "Running…" else ""), { style: Look.note }),
 					Ui.text_field(
 						pane.wanted.signal(),
-						{ label: say("Find in ${name(which)}"), placeholder: say("Find"), ref: say("find ${name(which)}"), on_input: Signals.handle(|wanted| [pane.wanted.set(wanted), pane.window.set(first_rows), cells.active.set(which)]), style: { width: Px(120) } },
+						{ label: say("Find in ${name(which)}"), placeholder: say("Find"), ref: say("find ${name(which)}"), on_input: Signals.handle(|wanted| [pane.wanted.set(wanted), pane.window.set(Newest), cells.active.set(which)]), style: { width: Px(120) } },
 					),
 					Ui.checkbox(say("Follow"), { label: say("Follow the output of ${name(which)}"), checked: pane.follows.signal(), on_change: Signals.handle(|yes| [pane.follows.set(yes)]), tooltip: say("Go to the newest line when one comes") }),
 				].concat(
@@ -271,15 +272,15 @@ terminal = |which| {
 			Ui.list(
 				{
 					label: say("Output of ${name(which)}"),
-					page: { all: shown(pane), window: pane.window.signal() }.Signal.map(|{ all, window }| Page({ start: window.start.min(all.len()), count: all.len() })),
-					on_window: Handled(Signals.handle(|window| [pane.window.set(window)])),
+					page: shown(pane).map(|{ start: from, count, .. }| Page({ start: from, count })),
+					on_window: Handled(Signals.handle(|window| [pane.window.set(At(window))])),
 					row_height: 21,
-					reveal: { all: shown(pane), follows: pane.follows.signal() }.Signal.map(|{ all, follows }| if (follows and !all.is_empty()) Row(all.len() - 1) else Nowhere),
+					reveal: { page: shown(pane), follows: pane.follows.signal() }.Signal.map(|{ page, follows }| if (follows and page.count > 0) Row(page.count - 1) else Nowhere),
 					style: { grow: Bool.True, gap: 0, padding: 10 },
 				},
 				[
 					Signals.each(
-						{ all: shown(pane), window: pane.window.signal() }.Signal.map(|{ all, window }| Signals.Rows.distinct(all.sublist({ start: window.start, len: window.count }), |{ number, .. }| number.to_str())),
+						shown(pane).map(|{ rows, .. }| Signals.Rows.distinct(rows, |{ number, .. }| number.to_str())),
 						|row| Ui.text(
 							row.item().map(|{ line, .. }| if (line.kind == Asked) "$ ${line.text}" else line.text),
 							{ restyle: Follows(row.item().map(|{ line, .. }| face(line.kind))) },
