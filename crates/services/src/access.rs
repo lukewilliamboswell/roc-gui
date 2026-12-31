@@ -141,6 +141,11 @@ impl Access {
         self.jobs.workers
     }
 
+    /// The servers that the grants list.
+    pub fn origins(&self) -> &[Origin] {
+        self.origins.as_deref().unwrap_or_default()
+    }
+
     pub fn origin(&self, origin: &Origin) -> bool {
         let has = |origins: &Vec<Origin>| origins.contains(origin);
         self.origins.as_ref().is_some_and(has) && !self.taken.http.load(Ordering::Relaxed)

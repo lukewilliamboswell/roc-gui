@@ -15,6 +15,7 @@
 //! - [`storage`], [`stored`]: what the application keeps between launches.
 //! - [`page_files`]: the files that the page holds, on the wire.
 //! - [`environment`], [`timers`]: facts of the surroundings, and time.
+//! - [`sampled_zone`]: the time zone of a host that tells one offset at a time.
 //! - [`given`], [`folders`], [`watch`], [`digests`]: files of the person.
 //! - [`desktop`]: the clipboard, and opening links and files.
 //! - [`http`]: requests to web servers.
@@ -25,6 +26,7 @@ pub mod access;
 pub mod http;
 pub mod media;
 pub mod page_files;
+pub mod sampled_zone;
 pub mod storage;
 
 #[cfg(not(target_family = "wasm"))]

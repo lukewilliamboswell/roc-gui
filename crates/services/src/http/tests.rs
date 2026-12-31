@@ -653,7 +653,7 @@ fn steps_speak_for_servers_down_to_the_bytes() {
 
 #[test]
 fn files_have_plain_names() {
-    use super::exchange::name_of;
+    use super::request::name_of;
     assert_eq!(name_of("http://a.test/"), "download");
     assert_eq!(name_of("http://a.test/%2e%2e%2f"), ".._");
     assert_eq!(name_of("http://a.test/a/%00"), "_");

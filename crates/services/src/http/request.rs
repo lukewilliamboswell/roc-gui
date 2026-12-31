@@ -168,6 +168,27 @@ impl Request {
             .any(|(given, _)| given.eq_ignore_ascii_case(name))
     }
 
+    /// What to call the answer's body.
+    pub fn name(&self) -> String {
+        name(&self.target.url)
+    }
+
+    /// The media type of a file that is sent without one in a header.
+    pub fn mime(&self) -> Option<String> {
+        let Body::File(part) = &self.body else {
+            return None;
+        };
+        let mime = &part.data.mime;
+        let is_fine = !mime.is_empty() && is_value(mime);
+        (!self.has("Content-Type")).then(|| {
+            if is_fine {
+                mime.clone()
+            } else {
+                "application/octet-stream".into()
+            }
+        })
+    }
+
     /// Everything before the body.
     pub fn head(&self) -> Vec<u8> {
         let mut out = format!(
@@ -196,19 +217,8 @@ impl Request {
                 line(name, value);
             }
         }
-        if let Body::File(part) = &self.body
-            && !self.has("Content-Type")
-        {
-            let mime = &part.data.mime;
-            let is_fine = !mime.is_empty() && is_value(mime);
-            line(
-                "Content-Type",
-                if is_fine {
-                    mime
-                } else {
-                    "application/octet-stream"
-                },
-            );
+        if let Some(mime) = self.mime() {
+            line("Content-Type", &mime);
         }
         let takes_none = ["GET", "HEAD"].contains(&self.method.as_str());
         if self.body.length() > 0 || !takes_none {
@@ -241,4 +251,49 @@ impl Request {
         }
         next
     }
+}
+
+/// The longest name of an answer's file.
+const MOST_NAME: usize = 200;
+
+/// What to call the answer's file: the last name of the URL's path.
+fn name(url: &Url) -> String {
+    let last = url.path_segments().and_then(|mut names| names.next_back());
+    let mut bytes = Vec::new();
+    let mut rest = last.unwrap_or_default().as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let hex = |byte: Option<&u8>| char::from(*byte?).to_digit(16);
+        match (byte, hex(after.first()), hex(after.get(1))) {
+            (b'%', Some(high), Some(low)) => {
+                bytes.push((high * 16 + low) as u8);
+                rest = &after[2..];
+            }
+            _ => {
+                bytes.push(byte);
+                rest = after;
+            }
+        }
+    }
+    let name = String::from_utf8_lossy(&bytes);
+    let mut name: String = name
+        .chars()
+        .map(|char| match char {
+            '/' | '\\' | ':' => '_',
+            char if char.is_control() => '_',
+            char => char,
+        })
+        .collect();
+    while name.len() > MOST_NAME {
+        name.pop();
+    }
+    if name.trim_matches('.').is_empty() {
+        "download".into()
+    } else {
+        name
+    }
+}
+
+#[cfg(test)]
+pub(super) fn name_of(url: &str) -> String {
+    name(&Url::parse(url).unwrap())
 }

@@ -311,7 +311,8 @@ pub fn exclusive(kind: u8, most: u32, most_for_one: u32) -> KindSpec {
 /// Resources that are open: for each kind that has any, its number and how
 /// many.
 pub fn open() -> Vec<(u8, u32)> {
-    if BASE.load(Ordering::Relaxed) == 0 {
+    // A page's module reserves no addresses, so its base is always 0.
+    if cfg!(not(target_family = "wasm")) && BASE.load(Ordering::Relaxed) == 0 {
         return Vec::new();
     }
     heap()
