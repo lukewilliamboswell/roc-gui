@@ -14,13 +14,21 @@ pub struct Entry {
 }
 
 /// Decode `(p|k)(a|o)(C|-)(A|-)(S|-)(M|-)(P|-)<len>:<key>` entries. A final
-/// `a*` or `o*` hears every key.
+/// `a*` or `o*` hears every key and prevents nothing.
 pub fn decode(text: &str) -> Result<Vec<Entry>> {
     let bad = || format!("malformed keymap {text:?}");
     let mut out = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {
         let head = rest.as_bytes();
+        if matches!(rest, "a*" | "o*") {
+            out.push(Entry {
+                prevent: false,
+                outside_text: rest == "o*",
+                chord: None,
+            });
+            break;
+        }
         let prevent = match head[0] {
             b'p' => true,
             b'k' => false,
@@ -31,17 +39,6 @@ pub fn decode(text: &str) -> Result<Vec<Entry>> {
             Some(b'o') => true,
             _ => return Err(bad()),
         };
-        if head.get(2) == Some(&b'*') {
-            if head.len() != 3 {
-                return Err(bad());
-            }
-            out.push(Entry {
-                prevent,
-                outside_text,
-                chord: None,
-            });
-            break;
-        }
         let mut flags = [false; 5];
         for (index, (flag, letter)) in flags.iter_mut().zip(*b"CASMP").enumerate() {
             *flag = match head.get(2 + index) {
@@ -80,7 +77,8 @@ pub fn decode(text: &str) -> Result<Vec<Entry>> {
 }
 
 /// Whether `chord` is this key press. `primary` stands for Command on macOS
-/// and Control elsewhere.
+/// and Control elsewhere. A letter matches in either case, and a symbol with
+/// or without Shift, since keyboards differ in which symbols need it.
 pub fn hears(chord: &Chord, key: &str, pressed: Modifiers, macos: bool) -> bool {
     let mut wanted = chord.modifiers;
     if chord.primary {
@@ -90,7 +88,21 @@ pub fn hears(chord: &Chord, key: &str, pressed: Modifiers, macos: bool) -> bool 
             wanted.ctrl = true;
         }
     }
-    !chord.key.is_empty() && wanted == pressed && chord.key == key
+    let mut held = pressed;
+    if is_symbol(key) {
+        wanted.shift = false;
+        held.shift = false;
+    }
+    let same = chord.key == key || chord.key.len() == 1 && chord.key.eq_ignore_ascii_case(key);
+    !chord.key.is_empty() && wanted == held && same
+}
+
+fn is_symbol(key: &str) -> bool {
+    let mut chars = key.chars();
+    let (Some(only), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    !only.is_alphanumeric() && !only.is_whitespace() && !only.is_control()
 }
 
 #[cfg(test)]
@@ -99,7 +111,7 @@ mod tests {
 
     #[test]
     fn entries_decode_and_primary_follows_the_platform() {
-        let map = decode("pa----P1:lkoC-S--6:Escapepa*").unwrap();
+        let map = decode("pa----P1:lkoC-S--6:Escapea*").unwrap();
         assert_eq!(map.len(), 3);
         let save = map[0].chord.as_ref().unwrap();
         let ctrl = Modifiers {
@@ -128,8 +140,68 @@ mod tests {
             "pa*x",
             "pa-----1é",
             "pa-----:",
+            "pa-----18446744073709551616:a",
+            "a*a*",
+            "a*pa-----1:a",
+            "pa*",
+            "a",
         ] {
             assert!(decode(bad).is_err(), "{bad}");
         }
+    }
+
+    /// The strings that the engine's own tests expect of its encoder.
+    #[test]
+    fn the_engines_encodings_decode() {
+        let keys = |text| -> Vec<_> {
+            let keep = |entry: Entry| {
+                let key = entry.chord.map(|chord| (chord.key, chord.modifiers.ctrl));
+                (entry.prevent, entry.outside_text, key)
+            };
+            decode(text).unwrap().into_iter().map(keep).collect()
+        };
+        assert_eq!(
+            keys("poC----1:kkaC----1:ka*"),
+            [
+                (true, true, Some(("k".into(), true))),
+                (false, false, Some(("k".into(), true))),
+                (false, false, None),
+            ]
+        );
+        assert_eq!(
+            keys("pa-----0:a*"),
+            [
+                (true, false, Some((String::new(), false))),
+                (false, false, None)
+            ]
+        );
+        assert!(!decode("ka-----0:").unwrap().iter().any(|entry| {
+            hears(
+                entry.chord.as_ref().unwrap(),
+                "",
+                Modifiers::default(),
+                false,
+            )
+        }));
+        assert_eq!(keys("o*"), [(false, true, None)]);
+        let shifted = decode("ka--S-P1:b").unwrap()[0].chord.clone().unwrap();
+        assert!(shifted.primary && shifted.modifiers.shift && !shifted.modifiers.ctrl);
+    }
+
+    #[test]
+    fn letters_fold_case_and_symbols_ignore_shift() {
+        let chord = |text| decode(text).unwrap()[0].chord.clone().unwrap();
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let none = Modifiers::default();
+        assert!(hears(&chord("pa--S--1:x"), "X", shift, false));
+        assert!(!hears(&chord("pa-----1:x"), "X", shift, false));
+        assert!(hears(&chord("pa-----1:?"), "?", shift, false));
+        assert!(hears(&chord("pa--S--1:?"), "?", none, false));
+        assert!(!hears(&chord("pa-----6:Escape"), "Escape", shift, false));
+        assert!(!hears(&chord("pa-----6:Escape"), "escape", none, false));
+        assert!(!hears(&chord("pa-----1:1"), "1", shift, false));
     }
 }
