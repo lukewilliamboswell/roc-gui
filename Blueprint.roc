@@ -4,6 +4,7 @@
 #     blueprint run build                  # the host and every application
 #     blueprint run test                   # every application's specifications
 #     blueprint run test -- examples/todos # one application's
+#     blueprint run example todos          # an example, again after each change
 #     blueprint run test-rust              # the tests of the host's crates
 #     blueprint run lint                   # rustfmt and Clippy
 #     blueprint run observe -- query FILE  # record, query and compare captures
@@ -96,6 +97,7 @@ config = [
 	Task("lint", [Use("dev"), Run(["roc-stable", "scripts/lint.roc"])]),
 	Task("build", [Use("dev"), Run(["roc-stable", "scripts/build.roc"])]),
 	Task("test", [Use("scripts"), Run(["roc-stable", "scripts/test_apps.roc"])]),
+	Task("example", [Use("scripts"), Run(["roc-stable", "scripts/example.roc"])]),
 	Task("test-rust", [Use("dev"), Run(["python3", "scripts/run_cargo.py", "test", "--locked", "--workspace", "--exclude", "roc-gui-web", "--exclude", "roc-gui-web-app"])]),
 	Task("observe", [Use("scripts"), Run(["roc", "cli/main.roc", "observe"])]),
 	Task("web", [Use("web"), Run(["roc-stable", "scripts/web.roc"])]),

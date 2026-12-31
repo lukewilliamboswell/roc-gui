@@ -28,6 +28,10 @@ the host without optimization and `--host-only` leaves the applications out.
 | Runs every application's specifications through the production host. After
 `--`, name the applications to run and pass options such as `--window`.
 
+| `blueprint run example NAME`
+| Opens an application of `examples/`, and opens it again after each change to it. Without
+a name it lists them.
+
 | `blueprint run test-rust`
 | Runs the tests of the host's crates.
 
