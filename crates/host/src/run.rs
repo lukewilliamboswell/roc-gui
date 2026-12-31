@@ -218,6 +218,7 @@ impl Host for Native {
         observing::log("fault", reason);
         eprintln!("roc-gui: {reason}");
         self.services.borrow_mut().close();
+        save();
         end_jobs();
         observing::stop("faulted");
     }
@@ -263,6 +264,17 @@ impl Host for Native {
 thread_local! {
     /// The jobs, for whatever ends the application on the page's thread.
     static WORKERS: RefCell<Option<Rc<Workers>>> = const { RefCell::new(None) };
+    /// What the application keeps, for the same.
+    static NATIVE: RefCell<Option<Rc<Native>>> = const { RefCell::new(None) };
+}
+
+/// Wait until the disk has what the application gave it to keep.
+pub fn save() {
+    if let Some(native) = NATIVE.take()
+        && !native.outside.settle(PATIENCE)
+    {
+        roc_gui_observe::notice("the disk took too long, so something may not be saved");
+    }
 }
 
 /// Stop the jobs and wait for their end, so that no program of theirs goes on
@@ -595,51 +607,84 @@ pub fn main() -> i32 {
             return EXIT_USAGE;
         }
     }
-    let status = Rc::new(Cell::new(0));
-    // How a recording ends that no step and no fault decided.
-    let state = Rc::new(Cell::new("complete"));
-    let kept: Rc<RefCell<Option<Rc<Native>>>> = Rc::default();
+    let ending = Rc::new(Ending::default());
     let application = if options.headless {
         gpui_platform::headless()
     } else {
         gpui_platform::application()
     };
-    {
-        let (status, state, kept) = (status.clone(), state.clone(), kept.clone());
-        application.run(move |cx| start(options, &status, &state, &kept, cx));
-    }
-    if let Some(native) = kept.take()
-        && !native.outside.settle(PATIENCE)
-    {
-        roc_gui_observe::notice("the disk took too long, so something may not be saved");
-    }
-    if let Err(left) = close() {
-        roc_gui_observe::notice(&left);
-        if status.get() == 0 {
-            status.set(EXIT_FAULT);
+    let started = ending.clone();
+    application.run(move |cx| start(options, &started, cx));
+    ending.finish()
+}
+
+/// How the run ends.
+struct Ending {
+    /// What to exit with.
+    status: Cell<i32>,
+    /// How a recording ends that no step and no fault decided.
+    state: Cell<&'static str>,
+    is_finished: Cell<bool>,
+}
+
+impl Default for Ending {
+    fn default() -> Self {
+        Self {
+            status: Cell::new(0),
+            state: Cell::new("complete"),
+            is_finished: Cell::new(false),
         }
     }
-    let ended = match status.get() {
-        0 => "complete",
-        EXIT_FAILED => "failed",
-        EXIT_USAGE => state.get(),
-        _ => "faulted",
-    };
-    if observing::finish(ended) {
-        status.get()
-    } else {
-        EXIT_FAULT
+}
+
+impl Ending {
+    /// Save, end the jobs and close the recording, once. Answers the status to
+    /// exit with.
+    fn finish(&self) -> i32 {
+        if self.is_finished.replace(true) {
+            return self.status.get();
+        }
+        save();
+        if let Err(left) = close() {
+            roc_gui_observe::notice(&left);
+            if self.status.get() == 0 {
+                self.status.set(EXIT_FAULT);
+            }
+        }
+        let ended = match self.status.get() {
+            0 => "complete",
+            EXIT_FAILED => "failed",
+            EXIT_USAGE => self.state.get(),
+            _ => "faulted",
+        };
+        if !observing::finish(ended) {
+            self.status.set(EXIT_FAULT);
+        }
+        self.status.get()
+    }
+
+    /// Finish when GPUI quits. On macOS nothing of the process runs after that,
+    /// and Windows does the same when the person logs off.
+    fn finish_at_quit(self: &Rc<Self>, cx: &App) {
+        let ending = self.clone();
+        cx.on_app_quit(move |_| {
+            let ending = ending.clone();
+            // GPUI polls this once the windows are gone, and so is the page. It
+            // has no wait inside, so GPUI's time limit does not cut it off.
+            async move {
+                let status = ending.finish();
+                if cfg!(target_os = "macos") {
+                    std::process::exit(status);
+                }
+            }
+        })
+        .detach();
     }
 }
 
 /// Mount the application and open its window.
-fn start(
-    options: Options,
-    status: &Rc<Cell<i32>>,
-    state: &Rc<Cell<&'static str>>,
-    kept: &Rc<RefCell<Option<Rc<Native>>>>,
-    cx: &mut App,
-) {
+fn start(options: Options, ending: &Rc<Ending>, cx: &mut App) {
+    ending.finish_at_quit(cx);
     let mounted = match mount(&options, is_dark(cx.window_appearance())) {
         Ok(mounted) => mounted,
         Err(refused) => {
@@ -648,8 +693,8 @@ fn start(
                 Refused::Defect(message) => (message, EXIT_FAULT),
             };
             eprintln!("roc-gui: {message}");
-            state.set("unusable");
-            status.set(code);
+            ending.state.set("unusable");
+            ending.status.set(code);
             return cx.quit();
         }
     };
@@ -663,20 +708,20 @@ fn start(
     } = mounted;
     let session = Rc::new(RefCell::new(session));
     let native = Rc::new(native);
-    *kept.borrow_mut() = Some(native.clone());
+    NATIVE.set(Some(native.clone()));
     let opening = open(id, session, native.clone(), cx);
     access_panel::install(native.clone(), cx);
     if cfg!(target_os = "linux") {
         // The other desktops have a dialog of their own.
         prompt::install(cx);
     }
-    let result = status.clone();
+    let ending = ending.clone();
     cx.spawn(async move |cx| {
         let window = match opening.await {
             Ok(window) => window,
             Err(error) => {
                 eprintln!("roc-gui: can't open a window: {error:#}");
-                result.set(EXIT_FAULT);
+                ending.status.set(EXIT_FAULT);
                 return cx.update(|cx| cx.quit());
             }
         };
@@ -726,7 +771,8 @@ fn start(
         let Some(script) = options.script else {
             return;
         };
-        result.set(drive::run(&script.steps, window, &native, cx).await);
+        let status = drive::run(&script.steps, window, &native, cx).await;
+        ending.status.set(status);
         cx.update(|cx| cx.quit());
     })
     .detach();

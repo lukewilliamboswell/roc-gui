@@ -40,6 +40,7 @@ fn stop(reason: &str) -> ! {
     roc_gui_wire::session::crashed(Some(abi::allocations()));
     observing::log("crash", reason);
     eprintln!("{reason}");
+    run::save();
     run::end_jobs();
     observing::stop("crashed")
 }
