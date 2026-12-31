@@ -15,8 +15,10 @@ const MAX_MEDIA_QUERY_BYTES: usize = 256;
 const MAX_ZONE_DAYS: u16 = 7305;
 const MAX_ZONE_OFFSETS: usize = 128;
 const MAX_ZONE_NAME_BYTES: usize = 64;
-const MAX_LANGUAGES: usize = 16;
-const MAX_LANGUAGE_BYTES: usize = 64;
+/// How many preferred languages a program takes.
+pub const MAX_LANGUAGES: usize = 16;
+/// The longest language tag it takes.
+pub const MAX_LANGUAGE_BYTES: usize = 64;
 const MAX_ENTRY_PATHS: u32 = 4096;
 const MAX_ENTRY_PATH_BYTES: usize = 2048;
 
