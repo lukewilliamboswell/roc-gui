@@ -28,12 +28,18 @@ Spec := [].{
 		Click(Loc, Times),
 		Hover(Loc),
 		Press(Str, Times),
+		Type(Str),
+		Scroll(Loc, I64, I64),
+		Drag(Loc, I64, I64),
+		Appearance([Dark, Light]),
 		Screenshot(Str),
 		ExpectVisible(Loc),
 		ExpectAbsent(Loc),
 		ExpectCount(Loc, U64),
 		ExpectText(Loc, Str),
+		ExpectValue(Loc, Str),
 		ExpectDisabled(Loc, Bool),
+		ExpectExpanded(Loc, Bool),
 		ExpectFocused(Loc),
 		ExpectTree(Loc, Tree),
 		ExpectWork(List(Rule)),
@@ -226,6 +232,11 @@ step = |sexp| {
 		("click", [at, .. as rest]) => Click(locator(at)?, times(rest, pos)?)
 		("hover", [at]) => Hover(locator(at)?)
 		("press", [Text(chord, at), .. as rest]) => Press(keystroke(chord).map_err(|message| { pos: at, message })?, times(rest, pos)?)
+		("type", [Text(text, _)]) if !text.is_empty() => Type(text)
+		("scroll", [at, Int(across, _), Int(down, _)]) => Scroll(locator(at)?, across, down)
+		("drag", [at, Int(across, _), Int(down, _)]) => Drag(locator(at)?, across, down)
+		("appearance", [Sym("dark", _)]) => Appearance(Dark)
+		("appearance", [Sym("light", _)]) => Appearance(Light)
 		("screenshot", [Text(name, at)]) => if (is_file_stem(name)) Screenshot(name) else return Err({ pos: at, message: "a screenshot's name has letters, digits, - and _, and is not \"failure\"" })
 		("expect-visible", [at]) => ExpectVisible(locator(at)?)
 		("expect-absent", [at]) => ExpectAbsent(locator(at)?)
@@ -233,6 +244,9 @@ step = |sexp| {
 		("expect-text", [at, Text(text, _)]) => ExpectText(locator(at)?, text)
 		("expect-disabled", [at, Sym("true", _)]) => ExpectDisabled(locator(at)?, Bool.True)
 		("expect-disabled", [at, Sym("false", _)]) => ExpectDisabled(locator(at)?, Bool.False)
+		("expect-value", [at, Text(text, _)]) => ExpectValue(locator(at)?, text)
+		("expect-expanded", [at, Sym("true", _)]) => ExpectExpanded(locator(at)?, Bool.True)
+		("expect-expanded", [at, Sym("false", _)]) => ExpectExpanded(locator(at)?, Bool.False)
 		("expect-focused", [at]) => ExpectFocused(locator(at)?)
 		("expect-dump", [want]) => ExpectTree([], tree(want, sexp))
 		("expect-tree", [at, want]) => ExpectTree(locator(at)?, tree(want, sexp))
@@ -252,11 +266,17 @@ forms = [
 	"(click LOCATOR) or (click LOCATOR :times N)",
 	"(hover LOCATOR)",
 	"(press \"KEYS\") or (press \"KEYS\" :times N)",
+	"(type \"TEXT\")",
+	"(scroll LOCATOR ACROSS DOWN)",
+	"(drag LOCATOR ACROSS DOWN)",
+	"(appearance dark) or (appearance light)",
 	"(screenshot \"NAME\")",
 	"(expect-visible LOCATOR)",
 	"(expect-absent LOCATOR)",
 	"(expect-count LOCATOR N)",
 	"(expect-text LOCATOR \"TEXT\")",
+	"(expect-value LOCATOR \"TEXT\")",
+	"(expect-expanded LOCATOR true) or (expect-expanded LOCATOR false)",
 	"(expect-disabled LOCATOR true) or (expect-disabled LOCATOR false)",
 	"(expect-focused LOCATOR)",
 	"(expect-dump TREE)",
@@ -389,8 +409,13 @@ lowered = |op, size, shots| {
 		Click(at, often) => repeated(often, ["click"].concat(parts(at)))
 		Hover(at) => ["hover"].concat(parts(at))
 		Press(chord, often) => repeated(often, ["press", chord])
+		Type(text) => ["type", text]
+		Scroll(at, across, down) => ["scroll", across.to_str(), down.to_str()].concat(parts(at))
+		Drag(at, across, down) => ["drag", across.to_str(), down.to_str()].concat(parts(at))
+		Appearance(Dark) => ["appearance", "dark"]
+		Appearance(Light) => ["appearance", "light"]
 		Screenshot(name) => ["capture", "${shots}/${name}.png"]
-		ExpectVisible(at) | ExpectAbsent(at) | ExpectCount(at, _) | ExpectText(at, _) | ExpectDisabled(at, _) | ExpectFocused(at) => ["find"].concat(parts(at))
+		ExpectVisible(at) | ExpectAbsent(at) | ExpectCount(at, _) | ExpectText(at, _) | ExpectValue(at, _) | ExpectExpanded(at, _) | ExpectDisabled(at, _) | ExpectFocused(at) => ["find"].concat(parts(at))
 		ExpectTree(at, _) => ["tree"].concat(parts(at))
 		ExpectWork(_) => ["work"]
 		ExpectGrowth(Constant) => ["work", "constant"]
@@ -436,6 +461,9 @@ expect in_steps("(click (within (group \"A\\tB\") (button 2)) :times 3)") == "re
 expect in_steps("(expect-text (text \"1\" 2) \"1\")") == "find\ttext#2\t1"
 expect in_steps("(press \"ctrl+shift+ArrowUp\")") == "press\tctrl-shift-up"
 expect in_steps("(press \"primary++\")") == "press\tsecondary-+"
+expect in_steps("(type \"a\\tb\")") == "type\ta\\tb"
+expect in_steps("(scroll (list) 0 -40) (drag (slider \"Size\") 30 0)") == "scroll\t0\t-40\tlist*\t|1:40\tdrag\t30\t0\tslider\tSize"
+expect in_steps("(appearance blue)").contains("write this step as (appearance dark) or (appearance light)")
 expect in_steps("(expect-tree (row) _)") == "tree\trow*\t"
 expect in_steps("(screenshot \"first\")") == "capture\tout/first.png"
 expect in_steps("(expect-work (turns = 1) (commands <= 4))") == "work"

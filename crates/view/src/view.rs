@@ -192,6 +192,20 @@ impl AppView {
         self.shared.places.borrow().get(&key).copied()
     }
 
+    /// Where a person takes hold of `key` to drag it: a split by its divider,
+    /// and anything else anywhere.
+    pub fn handle(&self, key: Key) -> Option<Bounds<Pixels>> {
+        let place = self.place(key)?.bounds;
+        let handles = self.shared.handles.borrow();
+        Some(handles.get(&key).copied().unwrap_or(place))
+    }
+
+    /// Whether typing goes into a text field.
+    pub fn takes_text(&self, window: &Window) -> bool {
+        self.focused(window)
+            .is_some_and(|key| self.shared.editors.borrow().contains_key(&key))
+    }
+
     /// The node that holds keyboard focus.
     pub fn focused(&self, window: &Window) -> Option<Key> {
         self.shared.focused(window)

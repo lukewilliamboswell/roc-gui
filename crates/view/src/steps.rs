@@ -56,6 +56,14 @@ pub enum Step {
     Hover(Locator),
     /// Press and release a key, as GPUI writes keystrokes: `ctrl-s`.
     Press(Keystroke),
+    /// Type text into whatever has the focus.
+    Type(String),
+    /// Turn the wheel over the middle of an element: pixels across and down.
+    Scroll(Locator, i32, i32),
+    /// Take hold of an element and let it go this far across and down.
+    Drag(Locator, i32, i32),
+    /// Be dark, or light.
+    Appearance(bool),
     /// Take an action this many times.
     Repeat(u64, Box<Self>),
     /// Print what a locator finds.
@@ -76,6 +84,10 @@ impl Step {
             Self::Click(_) => "click",
             Self::Hover(_) => "hover",
             Self::Press(_) => "press",
+            Self::Type(_) => "type",
+            Self::Scroll(..) => "scroll",
+            Self::Drag(..) => "drag",
+            Self::Appearance(_) => "appearance",
             Self::Repeat(_, step) => step.name(),
             Self::Find(_) => "find",
             Self::Tree(_) => "tree",
@@ -86,9 +98,9 @@ impl Step {
 
     /// Whether the step acts on the application, rather than looks at it.
     pub fn acts(&self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::Click(_) | Self::Hover(_) | Self::Press(_) | Self::Repeat(..)
+            Self::Find(_) | Self::Tree(_) | Self::Work(_) | Self::Capture(_)
         )
     }
 }
@@ -189,6 +201,11 @@ fn count(text: &str) -> Result<u64, String> {
     text.parse().map_err(|_| format!("{text:?} is not a count"))
 }
 
+fn pixels(text: &str) -> Result<i32, String> {
+    text.parse()
+        .map_err(|_| format!("{text:?} is not a distance in pixels"))
+}
+
 fn step(fields: &[&str]) -> Result<Step, String> {
     match *fields {
         ["click", ref at @ ..] if !at.is_empty() => locator(at).map(Step::Click),
@@ -198,6 +215,15 @@ fn step(fields: &[&str]) -> Result<Step, String> {
             .filter(|keystroke| !keystroke.key.is_empty())
             .map(Step::Press)
             .ok_or_else(|| format!("{keys:?} is not a keystroke")),
+        ["type", text] if !text.is_empty() => Ok(Step::Type(text.into())),
+        ["scroll", across, down, ref at @ ..] if !at.is_empty() => {
+            Ok(Step::Scroll(locator(at)?, pixels(across)?, pixels(down)?))
+        }
+        ["drag", across, down, ref at @ ..] if !at.is_empty() => {
+            Ok(Step::Drag(locator(at)?, pixels(across)?, pixels(down)?))
+        }
+        ["appearance", "dark"] => Ok(Step::Appearance(true)),
+        ["appearance", "light"] => Ok(Step::Appearance(false)),
         ["repeat", times, ref action @ ..] => {
             let action = step(action)?;
             if !action.acts() || matches!(action, Step::Repeat(..)) {
@@ -514,6 +540,12 @@ mod tests {
                 .reason
                 .contains("can't be repeated")
         );
+        assert!(
+            reason("drag\tfar\t0\tbutton\tA")
+                .reason
+                .contains("not a distance")
+        );
+        assert!(reason("type\t").reason.contains("is not a step"));
         assert!(reason("work\tcubic").reason.contains("is not a step"));
     }
 

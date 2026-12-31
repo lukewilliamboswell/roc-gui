@@ -6,8 +6,9 @@
 
 use crate::{EXIT_FAILED, EXIT_FAULT};
 use gpui::{
-    AppContext, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window, WindowHandle, point,
+    AppContext, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, Window, WindowHandle, point, px,
 };
 use roc_gui_observe::{SpecStep, SpecWork};
 use roc_gui_view::steps::{self, Found, Line, Locator, Step, escape, outline};
@@ -214,25 +215,34 @@ impl Driver<'_> {
         let events = match action {
             Step::Click(at) => {
                 let position = self.middle(at)?;
-                let modifiers = Modifiers::default();
+                vec![moved(position, false), down(position), up(position)]
+            }
+            Step::Hover(at) => vec![moved(self.middle(at)?, false)],
+            Step::Type(text) => return self.type_text(text).await,
+            Step::Scroll(at, across, down) => {
+                let position = self.middle(at)?;
                 vec![
-                    moved(position),
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button: MouseButton::Left,
+                    moved(position, false),
+                    PlatformInput::Scroll(ScrollEvent {
                         position,
-                        modifiers,
-                        click_count: 1,
-                        first_mouse: false,
-                    }),
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position,
-                        modifiers,
-                        click_count: 1,
+                        delta: ScrollDelta::Pixels(point(px(-*across as f32), px(-*down as f32))),
+                        ..Default::default()
                     }),
                 ]
             }
-            Step::Hover(at) => vec![moved(self.middle(at)?)],
+            Step::Drag(at, across, down) => {
+                return self
+                    .drag(at, point(px(*across as f32), px(*down as f32)))
+                    .await;
+            }
+            Step::Appearance(dark) => {
+                self.window
+                    .update(self.cx, |view, window, _| {
+                        view.set_dark(Some(*dark), window)
+                    })
+                    .map_err(|error| Trouble::Defect(error.to_string()))?;
+                return self.drawn().await;
+            }
             Step::Press(keystroke) => vec![
                 PlatformInput::KeyDown(KeyDownEvent {
                     keystroke: keystroke.clone(),
@@ -246,14 +256,53 @@ impl Driver<'_> {
             _ => unreachable!("only actions act"),
         };
         for event in events {
-            // The view is not borrowed meanwhile, because its handlers
-            // borrow it.
+            self.send(event)?;
+        }
+        self.drawn().await
+    }
+
+    fn send(&mut self, event: PlatformInput) -> Result<(), Trouble> {
+        // The view is not borrowed meanwhile, because its handlers borrow it.
+        self.cx
+            .update_window(self.window.into(), |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .map_err(|error| Trouble::Defect(error.to_string()))
+    }
+
+    /// Type a letter at a time, each as a key press that a field may take.
+    async fn type_text(&mut self, text: &str) -> Result<(), Trouble> {
+        for letter in text.chars() {
+            if !self.look(|view, window| view.takes_text(window))? {
+                return Err("nothing that takes text has the focus".to_owned().into());
+            }
+            let keystroke = Keystroke {
+                key: letter.to_lowercase().to_string(),
+                key_char: Some(letter.to_string()),
+                ..Default::default()
+            };
             self.cx
                 .update_window(self.window.into(), |_, window, cx| {
-                    window.dispatch_event(event, cx);
+                    window.dispatch_keystroke(keystroke, cx);
                 })
                 .map_err(|error| Trouble::Defect(error.to_string()))?;
+            self.drawn().await?;
         }
+        Ok(())
+    }
+
+    /// Press, move in a few steps as a hand does, and let go.
+    async fn drag(&mut self, at: &Locator, by: Point<Pixels>) -> Result<(), Trouble> {
+        const MOVES: usize = 4;
+        let from = self.middle(at)?;
+        self.send(moved(from, false))?;
+        self.send(down(from))?;
+        for step in 1..=MOVES {
+            self.drawn().await?;
+            self.send(moved(from + by * (step as f32 / MOVES as f32), true))?;
+        }
+        self.drawn().await?;
+        self.send(up(from + by))?;
         self.drawn().await
     }
 
@@ -325,10 +374,29 @@ impl Driver<'_> {
     }
 }
 
-fn moved(position: Point<Pixels>) -> PlatformInput {
+fn down(position: Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
+fn up(position: Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+fn moved(position: Point<Pixels>, pressed: bool) -> PlatformInput {
     PlatformInput::MouseMove(MouseMoveEvent {
         position,
-        pressed_button: None,
+        pressed_button: pressed.then_some(MouseButton::Left),
         modifiers: Modifiers::default(),
     })
 }
@@ -339,7 +407,7 @@ fn shown(view: &AppView, window: &Window, key: Key) -> Option<Bounds<Pixels>> {
         origin: point(Pixels::ZERO, Pixels::ZERO),
         size: window.viewport_size(),
     };
-    let seen = view.place(key)?.bounds.intersect(&inside);
+    let seen = view.handle(key)?.intersect(&inside);
     (seen.size.width > Pixels::ZERO && seen.size.height > Pixels::ZERO).then_some(seen)
 }
 
@@ -356,6 +424,12 @@ fn describe(view: &AppView, window: &Window, at: &Locator) -> Vec<String> {
             format!("shown {}", shown(view, window, key).is_some()),
             format!("focused {}", view.focused(window) == Some(key)),
         ]);
+    }
+    if let [key] = found.keys[..] {
+        let value = semantics::value(tree.node(key));
+        answer.extend(value.map(|value| format!("value {}", escape(value))));
+        let expanded = view.expanded(key, window);
+        answer.extend(expanded.map(|open| format!("expanded {open}")));
     }
     answer.extend(names(&found));
     answer
