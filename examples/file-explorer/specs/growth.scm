@@ -14,7 +14,9 @@
     (await (textbox "Start of the file"))
     (expect-growth constant)
     (press "ArrowDown")
-    (await (textbox "Start of the file"))
+    ; The last file has a textbox of that name too.
+    (await-jobs)
+    (expect-visible (textbox "Start of the file"))
     (expect-growth constant)
     (press "primary+f")
     (type "note-1.")

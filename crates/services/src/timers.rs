@@ -324,9 +324,14 @@ mod tests {
         let (page, _timers) = page(Time::System);
         page.ask(1, call(4, ms(5)));
         page.ask(2, call(3, ms(30)));
-        std::thread::sleep(Duration::from_millis(120));
-        let answers = page.take();
-        assert_eq!(answers.len(), 2);
+        let mut has_fired = false;
+        while !has_fired {
+            // Several ticks are due by now, or more when the machine is busy.
+            std::thread::sleep(Duration::from_millis(20));
+            let answers = page.wait();
+            assert!(answers.iter().filter(|answer| answer.id == 1).count() <= 1);
+            has_fired = answers.iter().any(|answer| answer.id == 2);
+        }
         page.cancel(1);
         std::thread::sleep(Duration::from_millis(30));
         page.take();

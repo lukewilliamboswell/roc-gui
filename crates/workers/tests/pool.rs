@@ -331,11 +331,14 @@ fn a_job_waits_for_a_pipe_and_for_a_blocking_call() {
     let (reader, mut writer) = std::io::pipe().unwrap();
     let read = Arc::new(Mutex::new(Vec::new()));
     let result = read.clone();
+    let (gave_up, has_given_up) = mpsc::channel();
+    let gave_up = Mutex::new(gave_up);
     let (work, ends) = task(move || {
         job::call(|_| {
             let soon = clock::after(Duration::from_millis(5));
             let early = wait_for(&[(reader.as_fd(), Ready::Read)], Some(soon))?.unwrap();
             assert_eq!(early, job::WakeCause::Deadline);
+            gave_up.lock().unwrap().send(()).unwrap();
             let ready = wait_for(&[(reader.as_fd(), Ready::Read)], None)?.unwrap();
             assert_eq!(ready, job::WakeCause::Ready);
             let mut bytes = [0; 5];
@@ -350,7 +353,7 @@ fn a_job_waits_for_a_pipe_and_for_a_blocking_call() {
         .unwrap();
     });
     pool.ask(Terms::default(), work);
-    std::thread::sleep(Duration::from_millis(30));
+    has_given_up.recv().unwrap();
     writer.write_all(b"hello").unwrap();
     assert_eq!(next(&ends), Ended::Returned);
     assert_eq!(*read.lock().unwrap(), b"hello");
