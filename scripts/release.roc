@@ -1,47 +1,60 @@
 #!/usr/bin/env roc-stable
 app [main!] {
-	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	roc: "nightly-2026-11-20-3b29392",
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
+	roc: "0.1.0",
 }
 
-import cli.Env
 import cli.Cmd
+import cli.Env
 import cli.OsStr
 import cli.Path
 import cli.Stderr
 
-## Build the final release once from sealed native hosts, then prepare the
-## immutable semantic suite, documentation, notes and per-artifact SBOM inputs.
 Manifest : { bundle : { name : Str } }
 
+## Build what a release publishes, once, from the hosts that this run built:
+##
+##     blueprint run release-build -- VERSION HOSTS CACHE
+##
+## Everything to publish goes to dist/. The notes and what describes the files
+## for their SBOMs go to .release-out/.
 main! = |raw_args| {
-	(version, output, hosts, cache) = match raw_args.map(OsStr.display) {
-		[a, b, c, d] => (a, b, c, d)
-		_ => return fail!("usage: blueprint run release-build -- VERSION OUTPUT HOSTS CACHE")
+	(version, hosts, cache) = match raw_args.map(OsStr.display) {
+		[a, b, c] => (a, b, c)
+		_ => return fail!("usage: blueprint run release-build -- VERSION HOSTS CACHE")
 	}
 	if Cmd.new("git").args(["diff", "--quiet", "HEAD"]).run!()?.status != Exited(0) {
 		return fail!("release assembly requires clean committed sources")
 	}
+	# This step alone asks GitHub for something, so it alone has a token.
 	Cmd.new("python3").args(["scripts/verify_release_attestations.py", "link-inputs.lock.json", "--cache", OsStr.from_str(cache)]).call!()?
-	run!("python3", ["scripts/bundle_platform.py", "--link-inputs", "link-inputs.lock.json", "--hosts", hosts, "--output", output, "--cache", cache, "--stage-native"])?
-	run!("blueprint", ["run", "bootstrap"])?
-	describer = "${cache}/suite-describer"
-	run!("roc", ["build", "--no-cache", "--opt=dev", "--output=${describer}", "examples/counter/main.roc"])?
-	run!("blueprint", ["run", "release-suite", "--", version, "${output}/release-manifest.json", output, describer])?
+	run!("python3", ["scripts/bundle_platform.py", "--hosts", hosts, "--output", ".release-out/platform", "--cache", cache, "--stage-native"])?
+
+	# The examples, the API reference and the notes, beside the bundle.
+	run!("release-package", ["test-examples"])?
+	run!("release-package", ["build", version, "--platform-bundle", ".release-out/platform"])?
+	Path.rename!("dist/release-notes.md", ".release-out/release-notes.md")?
+	for entry in Path.list!(".release-out/platform")? {
+		name = Path.filename(entry)?.display()
+		if !name.ends_with(".tar.zst") {
+			Path.copy!(entry, Path.utf8("dist/${name}"))?
+		}
+	}
+
 	run!("blueprint", ["run", "docs", "--", "--docs-version", version])?
 	run!("python3", ["scripts/check_docs.py"])?
-	run!("python3", ["scripts/document_archive.py", version, output])?
+	Path.copy!(".docs-out/roc-gui.pdf", Path.utf8("dist/roc-gui-${version}.pdf"))?
+
+	run!("roc-stable", ["scripts/sbom_composition.roc", version, "dist", hosts, cache, ".release-out/sbom"])?
 	manifest : Manifest
-	manifest = Json.parse(Path.read_utf8!(Path.utf8("${output}/release-manifest.json"))?) ?? return fail!("release manifest is invalid")
-	run!("blueprint", ["run", "release-notes", "--", version, manifest.bundle.name, "${cache}/release-notes.md"])?
-	run!("blueprint", ["run", "sbom-composition", "--", version, output, hosts, cache, "${cache}/sbom-compositions"])?
+	manifest = Json.parse(Path.read_utf8!("dist/release-manifest.json")?) ?? return fail!("release manifest is invalid")
 	match Env.var_str!("GITHUB_OUTPUT") {
-		Ok(path) => Path.append_utf8!(Path.utf8(path), "bundle=${manifest.bundle.name}\n")
+		Ok(path) => Path.append_utf8!(Path.utf8(path), "platform=${manifest.bundle.name}\n")
 		Err(_) => Ok({})
 	}
 }
 
-run! = |program, args| Cmd.new(OsStr.from_str(program)).clear_envs().envs(Env.dict!().keep_if(|(name, _)| !["GH_TOKEN", "GITHUB_TOKEN"].contains(name.display()))).env("ROC_GUI_SKIP_HOST_BUILD", "1").env("ROC_GUI_APP_COMPILER", "roc").args(args.map(OsStr.from_str)).call!()
+run! = |program, args| Cmd.new(OsStr.from_str(program)).clear_envs().envs(Env.dict!().keep_if(|(name, _)| !["GH_TOKEN", "GITHUB_TOKEN"].contains(name.display()))).env("RP_CASE_TIMEOUT_MS", "300000").args(args.map(OsStr.from_str)).call!()
 
 fail! = |message| {
 	Stderr.line!(message)?

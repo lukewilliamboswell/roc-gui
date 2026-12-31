@@ -1,0 +1,283 @@
+{
+  "apps": [
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Animation StudioAdd rectangleAdd ellipseUndoRedoLayers (2)Title cardAccentInspectorTitle cardKindRectanglePosition80, 70Size240 × 120Keyframes0Keyframes in document: 0−10Play+10Add keyframeFrame 0 of 120Ready\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/animation-studio/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/clipboard-history/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Counter0−Reset+\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/counter-signals/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Counter0−Reset+\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/counter-tea/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/database-browser/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/file-explorer/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text ControlsTextContainersDrawingPressDisabledBoldReport4 pagesI agreeAlways onWirelessVolume40AppleBananaCherryAppleBananaCherryRenameArchiveRemove…DetailsA popover floats beside its anchor.I agree here tooHintThis one shows on hover and on focus.Nothing has happened yet.\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/gallery-signals/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text ControlsTextContainersDrawingPressDisabledBoldReport4 pagesI agreeAlways onWirelessVolume40AppleBananaCherryAppleBananaCherryRenameArchiveRemove…DetailsA popover floats beside its anchor.I agree here tooHintThis one shows on hover and on focus.Nothing has happened yet.\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/gallery-tea/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/http-workbench/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/image-library/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps",
+            "--assets",
+            "assets"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text asset words.txtChooseChoose a folderSaveWatchRememberCopyOpenShowOpen a siteFetchUploadDatabase\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/no-grants/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/observatory/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/redis-explorer/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps",
+            "--assets",
+            "assets"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Nothing yetStarted for nobody, lightKeep a noteRead the noteForget the noteDraftRefreshWait a secondTickFetchFetch moreFetch elsewhereFetch badlyUploadStopCopyOpen the siteWrite a mailOpen badlyOpen the fileShow the fileUnsavedQuitQuit nowChoose filesChoose a folderSave a copyReadDigestWatchStoreStoredRemoveRememberRememberedForget the fileAssetCheck the serviceAsk the systemListEscapeDatabaseOpen as databaseStore in a job\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/service-check/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/settings-center/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/terminal-workspace/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text 3 open. Commas separate several todos.AllOpenDoneWater the plantsEditRemoveReturn the booksEditRemoveCall the garageEditRemove3 of 3 openRemove done\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/todos/main.roc"
+    }
+  ],
+  "dependencies": [],
+  "release": "working-tree",
+  "schema_version": 1
+}

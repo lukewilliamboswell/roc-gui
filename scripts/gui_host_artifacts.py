@@ -9,8 +9,8 @@ import shutil
 
 from dependency_archive import write_archive
 from dependency_artifacts import unpack_verified
+from link_input_artifacts import install
 from host_notice_payload import NOTICE_FILES, SOURCE_KIND, validate_notices, validate_sources
-from toolchain import app_platform_span, replace_platform
 
 ROOT = Path(__file__).resolve().parents[1]
 from host_build_identity import HOST_FILES, source_fingerprint
@@ -72,15 +72,8 @@ def validate_publication_notices(tree, source_tree=None, root=ROOT):
     validate_sources(source_tree, manifest, data, host, (root / "Cargo.lock").read_bytes())
 
 
-def stage_candidate_dependencies(target, destination, root=ROOT):
-    """Stage the reviewed link inputs used by the production platform."""
-    link_lock = root / "link-inputs.lock.json"
-    from link_input_artifacts import install
-    return install(target, destination, link_lock)
-
-
 def check_candidate(archive, target, roc, root=ROOT, source_companion=None):
-    """Run the counter specification using the exact extracted native host."""
+    """Run the counter's specifications using the exact extracted native host."""
     native = {("Linux", "x86_64"): "x64glibc", ("Darwin", "arm64"): "arm64mac",
               ("Windows", "AMD64"): "x64mingw"}
     import platform as system_platform
@@ -109,22 +102,11 @@ def check_candidate(archive, target, roc, root=ROOT, source_companion=None):
         # macOS interface generation inventories the actual host archive, and
         # the unified installer must coexist with it just as it does in the
         # production target directory.
-        stage_candidate_dependencies(target, target_directory, root)
-        app = stage / "counter"
-        shutil.copytree(root / "examples/counter", app)
-        source = app / "main.roc"
-        text = source.read_text()
-        # The staged app sits one directory shallower than in the checkout, so
-        # its header must be repointed. Parsing the header rather than matching
-        # a literal keeps this honest if the example's formatting changes.
-        if app_platform_span(text) is None:
-            raise ValueError("counter platform declaration changed")
-        source.write_text(replace_platform(text, "../platform/main.roc"))
-        executable = stage / "counter-app"
-        subprocess.run([roc, "build", "--no-cache", f"--target={target}", "--opt=dev",
-                        f"--output={executable}", str(source)], cwd=stage, check=True, timeout=180)
-        subprocess.run([str(executable), "--host-run-spec", str(app / "specs/counting.scm")],
-                       cwd=stage, check=True, timeout=60)
+        install(target, target_directory, root / "link-inputs.lock.json")
+        # In the checkout's layout, so that its platform is the staged one.
+        shutil.copytree(root / "examples/counter-tea", stage / "examples/counter-tea")
+        subprocess.run([roc, str(root / "cli/main.roc"), "test", "examples/counter-tea"],
+                       cwd=stage, check=True, timeout=600)
 
 
 if __name__ == "__main__":

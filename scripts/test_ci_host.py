@@ -27,10 +27,10 @@ class CiHostTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.artifact = self.base / "artifact"
-        ci_host.seal("built", self.artifact, self.producer)
+        ci_host.seal(self.artifact, self.producer)
 
     def test_a_sealed_host_is_admitted_byte_for_byte(self):
-        self.assertEqual(ci_host.admit(self.artifact, self.consumer), "built")
+        ci_host.admit(self.artifact, self.consumer)
         admitted = self.consumer / "platform/targets/x64glibc"
         self.assertEqual((admitted / "libhost.a").read_bytes(), b"host")
         self.assertEqual(ci_host.inventory(admitted),

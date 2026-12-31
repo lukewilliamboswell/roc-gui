@@ -5,7 +5,6 @@ External inputs and `libhost.a` are built by independent CI producers, published
 as content-addressed release assets with signed provenance, and admitted
 through reviewed locks that record their exact identities, hashes, and sizes.
 
-- FreeType: see `third_party/licenses/freetype/`.
 - glibc and admitted Linux sources: see `third_party/licenses/glibc/`.
 - LLVM libunwind and its Zig distribution: see `third_party/licenses/unwind/`.
 - xkbcommon: see `third_party/licenses/xkbcommon/`.

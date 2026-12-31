@@ -38,13 +38,12 @@ def check_candidate(archive, source, output, compiler):
     library_dir = candidate / "targets/x64glibc"
     # Only the probe's private runtime search tree needs a SONAME symlink. The
     # distributable archive contains regular files and has no filesystem links.
-    for name in ("libxkbcommon", "libxkbcommon-x11"):
-        (library_dir / (name + ".so.0")).symlink_to(name + ".so")
+    (library_dir / "libxkbcommon.so.0").symlink_to("libxkbcommon.so")
     executable = output / "xkbcommon-probe"
     subprocess.run([
         *compiler, "-I" + str(source / "include"),
         str(ROOT / "test/dependencies/xkbcommon.c"),
-        str(library_dir / "libxkbcommon.so"), str(library_dir / "libxkbcommon-x11.so"),
+        str(library_dir / "libxkbcommon.so"),
         "-Wl,-rpath," + str(library_dir), "-o", str(executable),
     ], check=True, timeout=60)
     environment = os.environ.copy()
@@ -79,17 +78,13 @@ def inside_builder(source_archive, output):
     subprocess.run([*meson, "setup", str(build), str(source),
                     "--cross-file=" + str(machine),
                     *recipe["meson_options"]], check=True, timeout=120)
-    libraries = ("libxkbcommon", "libxkbcommon-x11")
-    sonames = [name + ".so.0.13.2" for name in libraries]
-    subprocess.run(["ninja", "-C", str(build), "-j2", *sonames], check=True, timeout=900)
+    library = "libxkbcommon.so.0.13.2"
+    subprocess.run(["ninja", "-C", str(build), "-j2", library], check=True, timeout=900)
     installed = Path.cwd() / "installed"
     subprocess.run([*meson, "install", "-C", str(build), "--no-rebuild",
                     "--destdir", str(installed)], check=True, timeout=60)
-    for soname in sonames:
-        nix_link_inputs.portable_library(installed / "usr/lib" / soname)
-    files = {"targets/x64glibc/" + name + ".so":
-             (installed / "usr/lib" / soname).read_bytes()
-             for name, soname in zip(libraries, sonames)}
+    nix_link_inputs.portable_library(installed / "usr/lib" / library)
+    files = {"targets/x64glibc/libxkbcommon.so": (installed / "usr/lib" / library).read_bytes()}
     files["licenses/xkbcommon/LICENSE"] = (source / "LICENSE").read_bytes()
     files.update(nix_link_inputs.sources("xkbcommon"))
     files["sources/xkbcommon/source.tar.gz"] = source_archive.read_bytes()

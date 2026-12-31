@@ -11,9 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_glibc
-import release_dependencies
-from test_native_archive_fixture import current_native
-from dependency_archive import digest, write_archive
+from dependency_archive import digest
 
 
 class GlibcDependencyTests(unittest.TestCase):
@@ -91,30 +89,6 @@ class GlibcDependencyTests(unittest.TestCase):
             self.assertEqual(digest((build_glibc.ROOT / "dependencies/glibc" / name).read_bytes()), identity["sha256"])
             self.assertIn("/adc218676eef25575469234709c2d87185ca223a/LICENSES/", identity["url"])
 
-    def test_publication_requires_sources_and_records_the_glibc_signer(self):
-        policy = release_dependencies.KINDS["glibc"]
-        files = {"targets/x64glibc/" + name: b"generated input" for name in policy["files"]}
-        files.update({"licenses/glibc/" + name: b"notice" for name in policy["licenses"]})
-        files.update({name: b"corresponding source" for name in policy["extra_files"]})
-        metadata, files = current_native("glibc", files)
-        environment = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-                       "GITHUB_REPOSITORY": release_dependencies.REPOSITORY, "GITHUB_SHA": "a" * 40}
-        for missing in (None, "sources/glibc/source.tar.xz", *("licenses/glibc/" + name for name in policy["licenses"])):
-            with self.subTest(missing=missing):
-                directory = self.root / ("complete" if missing is None else Path(missing).name)
-                payload = {name: data for name, data in files.items() if name != missing}
-                write_archive(directory / "glibc-x64glibc.tar", metadata, payload)
-                with patch.object(release_dependencies.subprocess, "check_output", return_value="a" * 40), patch.object(
-                        release_dependencies, "verify_archive"):
-                    if missing:
-                        with self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
-                            release_dependencies.prepare(directory, "deps-glibc-1", environment, "glibc")
-                        self.assertFalse((directory / "dependencies.lock.json").exists())
-                    else:
-                        release_dependencies.prepare(directory, "deps-glibc-1", environment, "glibc")
-                        lock = json.loads((directory / "dependencies.lock.json").read_text())
-                        self.assertTrue(lock["artifacts"]["glibc-x64glibc"]["signer_workflow"].endswith(
-                            "/.github/workflows/glibc-dependencies.yml"))
 
 
 if __name__ == "__main__":

@@ -50,7 +50,7 @@ def unavailable(triple: str) -> str | None:
     if triple.endswith("apple-darwin") and platform.system() != "Darwin":
         return "SDK-dependent macOS checks run on a Mac; Apple SDKs are not provisioned on this host"
     if triple.endswith("linux-gnu") and platform.system() != "Linux":
-        return "Wayland and ALSA build scripts need the target's pkg-config files"
+        return "Wayland build scripts need the target's pkg-config files"
     return None
 
 
