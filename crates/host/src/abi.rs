@@ -27,6 +27,11 @@ thread_local! {
     };
 }
 
+/// What Roc has allocated on this thread so far.
+pub fn allocations() -> Allocations {
+    USED.get()
+}
+
 fn allocated(bytes: usize) {
     let mut used = USED.get();
     used.calls += 1;
@@ -376,7 +381,7 @@ impl Program for Engine {
     }
 
     fn allocations(&self) -> Option<Allocations> {
-        Some(USED.get())
+        Some(allocations())
     }
 }
 

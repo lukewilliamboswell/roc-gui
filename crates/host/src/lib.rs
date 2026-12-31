@@ -36,6 +36,7 @@ fn report(kind: &'static str, text: &str) {
 
 /// End the process on a crash in the application.
 fn stop(reason: &str) -> ! {
+    roc_gui_wire::session::crashed(Some(abi::allocations()));
     observing::log("crash", reason);
     eprintln!("{reason}");
     run::end_jobs();

@@ -5,7 +5,7 @@
 //! says what each column means.
 
 /// `observatory/Pack.roc` reads captures of this version only.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// One value of a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,13 +147,16 @@ tables! {
         handler: Option<u64>,
         start_ns: u64,
         end_ns: u64,
+        /// `complete`, or what cut it short, which also ended its tick:
+        /// `crashed` in the application, or `faulted` on its commands.
+        outcome: &'static str,
         /// The part spent inside the application.
         roc_ns: u64,
-        /// The part spent on its commands.
-        apply_ns: u64,
+        /// The part spent on its commands. A crash leaves none to apply.
+        apply_ns: Option<u64>,
         payload_bytes: u64,
-        commands: u64,
-        command_bytes: u64,
+        commands: Option<u64>,
+        command_bytes: Option<u64>,
         /// Allocator calls and bytes on the page's thread during the turn.
         alloc_calls: Option<u64>,
         alloc_bytes: Option<u64>,

@@ -12,8 +12,9 @@ LEFT JOIN (SELECT SUM(roc_ns) AS roc_ns, SUM(apply_ns) AS apply_ns FROM turns WH
 LEFT JOIN (SELECT SUM(end_ns - start_ns) AS ns FROM syncs WHERE tick_id = ?1) AS s
 WHERE t.id = ?1;
 
--- 2. Its turns, with what each allocated on the page's thread.
-SELECT id AS turn, kind, element, event, ROUND(roc_ns / 1e6, 3) AS application_ms, payload_bytes,
+-- 2. Its turns, with what each allocated on the page's thread. One that
+--    `crashed` has no commands, and its tick no sync.
+SELECT id AS turn, kind, element, event, outcome, ROUND(roc_ns / 1e6, 3) AS application_ms, payload_bytes,
        commands, command_bytes, alloc_calls, alloc_bytes, alloc_bytes - free_bytes AS kept_bytes
 FROM turns WHERE tick_id = ?1 ORDER BY id;
 
