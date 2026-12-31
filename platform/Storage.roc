@@ -2,8 +2,10 @@ import engine.EngineHost
 import Effect
 import ServiceWire
 
-## Small key-value preferences persisted in `UserDefaults` (`Local`) or kept
-## for the current process (`Session`).
+## Small key-value preferences that stay between launches (`Local`) or until the
+## app ends (`Session`). An app declares each key before it starts. A value has at most
+## 1 MiB (1,048,576 bytes of UTF-8). To write a key that is not declared, or a longer value,
+## is a mistake in the app and stops it.
 Storage := [].{
 
 	## Which store a write or removal targets.

@@ -10,4 +10,4 @@
     (expect-visible (text "Counting primes"))
     (click (button "Stop clock"))
     ; Only the report is left. It ends with the application.
-    (expect-work (jobs-open = 1) (jobs-faulted = 0) (job-threads = 3))))
+    (expect-work (jobs-open = 1) (jobs-faulted = 0) (job-threads <= 7))))

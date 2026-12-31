@@ -230,7 +230,8 @@ command! = |run, options| {
 			["--record", full.display()]
 		}
 	}
-	args = ["--steps"].concat(if (options.window) [] else ["--headless"]).concat(recorded)
+	assets = App.assets!(run.build.found)
+	args = ["--steps"].concat(assets).concat(if (options.window) [] else ["--headless"]).concat(recorded)
 	Ok(
 		Cmd.new(OsStr.from_str(run.build.program))
 			.args(args.map(OsStr.from_str))

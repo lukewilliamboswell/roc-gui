@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/observe", "crates/wire", "crates/view", "crates/handles", "crates/reactor", "crates/scheduler", "crates/workers", "crates/host", "crates/web", "crates/web/app"]
+members = ["crates/observe", "crates/wire", "crates/view", "crates/handles", "crates/reactor", "crates/scheduler", "crates/workers", "crates/services", "crates/host", "crates/web", "crates/web/app"]
 resolver = "3"
 
 [workspace.package]
@@ -19,6 +19,7 @@ roc-gui-scheduler = { path = "crates/scheduler" }
 roc-gui-observe = { path = "crates/observe" }
 roc-gui-view = { path = "crates/view" }
 roc-gui-workers = { path = "crates/workers" }
+roc-gui-services = { path = "crates/services" }
 roc-gui-wire = { path = "crates/wire" }
 
 # Both patches are the ones GPUI's README asks Linux applications to carry.

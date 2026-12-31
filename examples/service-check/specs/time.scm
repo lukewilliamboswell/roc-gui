@@ -1,0 +1,15 @@
+(test "timers follow the clock of the run"
+  (steps
+    (click (button "Wait a second"))
+    (advance-time 999)
+    (expect-visible (text "Waiting"))
+    (advance-time 1)
+    (expect-visible (text "It rang at 1000"))
+    (click (button "Tick"))
+    (advance-time 1750)
+    (expect-visible (text "3 ticks"))
+    (expect-work (turns = 3) (requests = 0) (requests-open = 2))
+    (click (button "Tick"))
+    (advance-time 5000)
+    (expect-visible (text "3 ticks"))
+    (expect-work (turns = 0) (requests-open = 1))))

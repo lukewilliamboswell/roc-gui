@@ -33,6 +33,7 @@ pub mod heap;
 #[cfg(unix)]
 mod incoming;
 pub mod job;
+pub mod net;
 pub mod pool;
 mod preempt;
 pub mod reactor;
