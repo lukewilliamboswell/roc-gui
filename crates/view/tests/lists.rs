@@ -193,3 +193,28 @@ fn the_program_goes_with_its_window() {
     cx.run_until_parked();
     assert_eq!(std::rc::Rc::strong_count(&heard), 1);
 }
+
+#[test]
+fn a_shortcut_has_a_key_before_the_list_scrolls() {
+    let mut mount = page(0, 40);
+    mount
+        .element(90, 1, 0, "gui-shortcut")
+        .prop(90, 4, "pa-----9:ArrowDown")
+        .listen_with(90, 40, "keydown", roc_gui_wire::event::kind::KEY, 16);
+    let mut bench = Bench::new(&mount, rows());
+    let heard = |bench: &Bench| {
+        let heard = bench.heard.borrow();
+        heard.iter().filter(|(_, id, _)| *id == 40).count()
+    };
+    for row_or_list in [2, 101] {
+        bench.press("tab");
+        assert_eq!(bench.focused(), Some(row_or_list));
+        let before = heard(&bench);
+        bench.press("down");
+        assert_eq!(heard(&bench), before + 1);
+        assert_eq!(seen(&mut bench)[0], (0, 0.));
+    }
+    bench.press("up");
+    bench.press("pagedown");
+    assert!(seen(&mut bench)[0].0 > 5);
+}
