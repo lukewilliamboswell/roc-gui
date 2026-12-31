@@ -42,6 +42,30 @@ Pack := [].{
 	unknown : Str
 	unknown = "-"
 
+	## What stands in the place of the rows when there are none.
+	nothing : Str
+	nothing = "nothing was recorded"
+
+	## What a table shows, from left to right and from top to bottom.
+	texts : Table -> List(Str)
+	texts = |{ title, note, columns, rows }| [title].concat(if (note.is_empty()) [] else [note]).concat(if (rows.is_empty()) [Pack.nothing] else columns.concat(rows.join()))
+
+	## A number that is not whole, as `sqlite3` writes it.
+	real : F64 -> Str
+	real = |x| {
+		text = x.to_str()
+		if (text.contains(".") or text.contains("e")) text else "${text}.0"
+	}
+
+	## Why a file with this schema version can't be read, if it can't.
+	readable : Str -> Try({}, Str)
+	readable = |version|
+		if version == Pack.schema_version {
+			Ok({})
+		} else {
+			Err("it has schema version ${version}, and this version reads ${Pack.schema_version}; record it again")
+		}
+
 	all : List(Query)
 	all = files.map(|(name, text)| read(name, text))
 
@@ -52,8 +76,9 @@ Pack := [].{
 	needs_id : Str -> Bool
 	needs_id = |name| name == "tick" or name == "frame"
 
+	## `overview` is the two queries to begin with, as one.
 	find : Str -> Query
-	find = |name| match files.find_first(|(known, _)| known == name) {
+	find = |name| if (name == "overview") overview else match files.find_first(|(known, _)| known == name) {
 		Ok((_, text)) => read(name, text)
 		Err(_) => crash "the pack has no query ${name}"
 	}
@@ -89,6 +114,12 @@ files = [
 	("tick", tick_sql),
 	("frame", frame_sql),
 ]
+
+overview : Pack.Query
+overview = {
+	health = read("health", health_sql)
+	{ name: "overview", question: health.question, statements: health.statements.concat(read("summary", summary_sql).statements) }
+}
 
 read : Str, Str -> Pack.Query
 read = |name, text| {
@@ -132,3 +163,7 @@ expect Pack.find("moments").statements.map(|{ holes, .. }| holes) == [5]
 expect Pack.find("summary").statements.map(|{ title, .. }| title) == ["Durations", "Amounts"]
 expect Pack.find("frame").statements.first().map_ok(|{ title, note, .. }| (title, note)) == Ok(("The frame", "other_ms is what its stages do not hold, such as solving the layout."))
 expect Pack.is_number([["1.5", "a"], ["-", "2"]], 0) and !Pack.is_number([["1.5", "a"]], 1)
+expect [12.0, 0.5, -3.25].map(Pack.real) == ["12.0", "0.5", "-3.25"]
+expect Pack.texts({ title: "T", note: "", columns: ["a"], rows: [["1"], ["-"]] }) == ["T", "a", "1", "-"]
+expect Pack.texts({ title: "T", note: "n", columns: ["a"], rows: [] }) == ["T", "n", Pack.nothing]
+expect Pack.find("overview").statements.len() == Pack.find("health").statements.len() + 2

@@ -16,8 +16,7 @@ Reading := [].{
 		check!(capture)?
 		match wanted {
 			Overview => {
-				print!(ask!(capture, "health", "")?)?
-				print!(ask!(capture, "summary", "")?)?
+				print!(ask!(capture, "overview", "")?)?
 				Stdout.line!("Ask for more with `gui observe query ${capture} QUERY`: ${Str.join_with(Pack.names, ", ")}")?
 			}
 			Named({ name, id }) => {
@@ -67,8 +66,8 @@ Reading := [].{
 		match (name, captures) {
 			("compare", [before, after]) => Ok(Compare.tables(sides!(before)?, sides!(after)?))
 			("compare", _) => Err(App.unusable("a comparison needs two captures"))
-			("growth", [_, _, ..]) => grown!(captures).map_ok(|{ table, .. }| [table])
-			(_, [capture]) if Pack.names.contains(name) => ask!(capture, name, id)
+			("growth", _) => grown!(captures).map_ok(|{ table, .. }| [table])
+			(_, [capture]) if name == "overview" or Pack.names.contains(name) => ask!(capture, name, id)
 			_ => Err(App.unusable("there is no query ${name} of ${captures.len().to_str()} captures"))
 		}
 
@@ -139,8 +138,7 @@ check! = |capture| {
 		return Err(App.unusable("there is no capture ${capture}"))
 	}
 	match Reading.sqlite!(capture, ["-readonly", "-list"], "${Pack.version_sql};") {
-		Ok(version) if version.trim() == Pack.schema_version => Ok({})
-		Ok(version) => Err(App.unusable("${capture} has schema version ${version.trim()}, and this tool reads ${Pack.schema_version}; record it again"))
+		Ok(version) => Pack.readable(version.trim()).map_err(|why| App.unusable("${capture} can't be read: ${why}"))
 		Err(Stop({ message, .. })) if message.contains("no such table") or message.contains("not a database") => Err(App.unusable("${capture} is not a capture"))
 		Err(other) => Err(other)
 	}
@@ -160,7 +158,7 @@ shown : Pack.Table -> Str
 shown = |{ title, note, columns, rows }| {
 	head = if (note.is_empty()) title else "${title}: ${note}"
 	if rows.is_empty() {
-		return "${head}\n  nothing was recorded"
+		return "${head}\n  ${Pack.nothing}"
 	}
 	wide = |text| text.to_utf8().count_if(|byte| byte < 128 or byte >= 192)
 	lines = [columns].concat(rows)

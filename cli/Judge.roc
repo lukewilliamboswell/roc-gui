@@ -199,6 +199,13 @@ met = |op, lines| {
 			got = Sexp.read(Str.join_with(lines, "\n")) ? |_| "the host printed a tree that can't be read"
 			Sexp.matches(want, got).map_err(|message| "${message} (to accept what it shows now, run the test with --update)")
 		}
+		ExpectQuery(at, { texts, least, .. }) => {
+			if reason(lines).starts_with("count ") {
+				return one(at)
+			}
+			got = Sexp.read(Str.join_with(lines, "\n")) ? |_| "the host printed a tree that can't be read"
+			answers(texts, shown_texts(got), least)
+		}
 		ExpectWork(rules) => {
 			broken = rules.keep_if(
 				|{ counter, bound, count: limit }| {
@@ -231,13 +238,79 @@ met = |op, lines| {
 	}
 }
 
+## The texts in a tree, without the values of its attributes.
+shown_texts : Sexp -> List(Str)
+shown_texts = |tree|
+	match tree {
+		Text(text, _) => [text]
+		Form(items, _) => {
+			var $texts = []
+			var $value = Bool.False
+			for item in items.drop_first(1) {
+				is_key = match item {
+					Sym(word, _) => word.starts_with(":")
+					_ => Bool.False
+				}
+				if !$value and !is_key {
+					$texts = $texts.concat(shown_texts(item))
+				}
+				$value = is_key
+			}
+			$texts
+		}
+		_ => []
+	}
+
+## Whether an element shows what a query answers. With `Part` it shows at least
+## so many texts, which follow each other in the answer without a gap.
+answers : List(Str), List(Str), [Whole, Part(U64)] -> Try({}, Str)
+answers = |want, saw, least| {
+	agreed = |start| List.map2(want.drop_first(start), saw, |a, b| a == b).fold({ on: Bool.True, count: 0.U64 }, |state, same| if (state.on and same) { ..state, count: state.count + 1 } else { ..state, on: Bool.False }).count
+	starts = match least {
+		Whole => [0]
+		Part(_) => want.map_with_index(|text, at| (text, at)).keep_if(|(text, _)| Ok(text) == saw.first()).map(|(_, at)| at)
+	}
+	best = starts.fold(
+		{ start: 0, count: 0.U64 },
+		|found, start| {
+			count = agreed(start)
+			if (count > found.count) { start, count } else found
+		},
+	)
+	told = |found| match found {
+		Ok(text) => Sexp.quote(text)
+		Err(_) => "nothing more"
+	}
+	few = match least {
+		Whole => saw.len() < want.len() and best.count == saw.len()
+		Part(least_texts) => saw.len() < least_texts
+	}
+	if best.count < saw.len() {
+		Err("the query answers ${told(want.get(best.start + best.count))} where the element shows ${told(saw.get(best.count))}, after ${best.count.to_str()} texts that agree")
+	} else if few {
+		Err("the element shows ${saw.len().to_str()} texts of the ${want.len().to_str()} that the query answers; the next is ${told(want.get(best.start + best.count))}")
+	} else {
+		Ok({})
+	}
+}
+
 # ------------------------------------------------------------------- tests
+
+expect shown_texts(Sexp.read("(list :label \"T\" :on window (row (text \"a\") (button :label b :on click \"c\")))") ?? crash "read") == ["a", "c"]
+expect answers(["a", "b"], ["a", "b"], Whole) == Ok({})
+expect answers(["a", "b"], ["a"], Whole).is_err()
+expect answers(["a", "b"], ["a", "c"], Whole).is_err()
+expect answers(["a", "b"], [], Whole).is_err()
+expect answers(["a", "b", "a", "c", "d"], ["a", "c"], Part(2)) == Ok({})
+expect answers(["a", "b", "c"], ["a", "c"], Part(1)).is_err()
+expect answers(["a", "b", "c"], ["b"], Part(2)).is_err()
+expect answers(["a"], [], Part(1)).is_err()
 
 ## The problems of one step, when the host answers `lines` to it.
 told : Str, List(Str) -> List(Str)
 told = |given, lines| {
 	parsed = Spec.parse("(test \"t\" (steps ${given}))") ?? crash "the test's own specification"
-	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "" })
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
 	printed = Str.join_with(["@2 answer"].concat(lines.map(|line| "|${line}")).append("@done"), "\n")
 	match Judge.judge(spec, Judge.read(printed)) {
 		Passed => []
@@ -268,7 +341,7 @@ expect told("(expect-dump (window (text \"1\")))", ["(window", "  (text \"2\"))"
 ## steps after it are not judged.
 expect {
 	parsed = Spec.parse("(test \"t\" (steps (click (button \"a\")) (expect-visible (button \"b\"))))") ?? crash "parse"
-	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "" })
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
 	judged = |printed| Judge.judge(spec, Judge.read(printed))
 	judged("@2 failed\n|no (button \"a\")\n") == Failed([{ pos: { line: 1, column: 18 }, message: "no (button \"a\")" }])
 		and judged("@2 unusable\n|there is no role \"button\"\n") == Unusable([{ pos: { line: 1, column: 18 }, message: "there is no role \"button\"" }])
@@ -280,7 +353,7 @@ expect {
 expect {
 	source = "(test \"t\"\n  (steps\n    (expect-dump _) ; first\n    (expect-tree (row) (row _))))"
 	parsed = Spec.parse(source) ?? crash "parse"
-	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "" })
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
 	run = Judge.read("@2 tree\n|(window\n|  (text \"é\"))\n@3 tree\n|(row 1)\n@done\n")
 	Judge.update(source, spec, run) == "(test \"t\"\n  (steps\n    (expect-dump (window\n                   (text \"é\"))) ; first\n    (expect-tree (row) (row _))))"
 }
