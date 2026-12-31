@@ -1,222 +1,155 @@
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../../platform/main.roc" }
 
-import pf.Gui
+import pf.App
+import pf.Color
+import pf.Grants
+import pf.Signals exposing [Signal]
+import pf.SignalsUi as Ui
+import pf.Style
 
-IncidentRequest : [NoRequest, Promote, Replace, Dismiss]
+## A queue of incidents that people work through: they acknowledge, write
+## notes, put one first, replace one or dismiss it.
+grants : Grants.Config
+grants = Grants.none
 
-ControlRequest : [NoControlRequest, Load(U64), AddUrgent]
+main : App.Program(_)
+main = Signals.program_store(
+	{ storage_keys: ["rows"] },
+	|boot| {
+		count = U64.from_str(App.boot_storage(boot, "rows") ?? "") ?? 100
+		store.with_initial(cells.queue, queue_of(count)).with_initial(cells.next, count + 1)
+	},
+	|_| view,
+)
 
-Incident : { id : U64, acknowledged : Bool, expanded : Bool, note : Str, request : IncidentRequest }
+Queue := [Queue]
 
-Controls : { active : U64, next_id : U64, removed : U64, request : ControlRequest }
+Incident : { acknowledged : Bool, open : Bool, urgent : Bool, note : Str }
 
-QueueRow : [ControlRow(Controls), IncidentRow(Incident)]
+fresh : Bool -> Incident
+fresh = |urgent| { acknowledged: Bool.False, open: Bool.False, urgent, note: "" }
 
-State : { rows : Gui.KeyedSeq(QueueRow) }
+store = Signals.store(
+	Queue.Queue,
+	{
+		queue: Signals.ordered_table(Signals.OrderedTable.empty({})),
+		next: Signals.cell(1.U64),
+		closed: Signals.cell(0.U64),
+	}.Signals.Cells,
+)
 
-control_key = Gui.Key.from_str("incident-queue-controls")
-
-find_incident : Gui.KeyedSeq(QueueRow), Gui.Key -> Try(Incident, [Removed])
-find_incident = |rows, key| match Gui.KeyedSeq.get(rows, key) {
-	Ok(IncidentRow(value)) => Ok(value)
-	_ => Err(Removed)
+cells : {
+	queue : Signals.Cell(_, Signals.OrderedTable(U64, Incident)),
+	next : Signals.Cell(_, U64),
+	closed : Signals.Cell(_, U64),
 }
+cells = store.cells()
 
-get_controls : Gui.KeyedSeq(QueueRow) -> Controls
-get_controls = |rows| match Gui.KeyedSeq.get(rows, control_key) {
-	Ok(ControlRow(value)) => value
-	_ => crash "queue controls missing"
-}
-
-create_queue : U64, U64 -> State
-create_queue = |count, first_id| {
-	var $entries = [{ key: control_key, value: ControlRow({ active: count, next_id: first_id + count, removed: 0, request: NoControlRequest }) }]
-	var $id = first_id
-	for _ in List.repeat({}, count) {
-		id = $id
-		$entries = $entries.append({ key: Gui.Key.id(id), value: IncidentRow({ id, acknowledged: False, expanded: False, note: "", request: NoRequest }) })
-		$id = id + 1
+queue_of : U64 -> Signals.OrderedTable(U64, Incident)
+queue_of = |count| {
+	var $all = List.with_capacity(count)
+	while $all.len() < count {
+		$all = $all.append({ key: $all.len() + 1, row: fresh(Bool.False) })
 	}
-	{ rows: Gui.KeyedSeq.from_list($entries) ?? crash "create incident queue" }
+	Signals.OrderedTable.from_list($all) ?? crash "each incident has its own number"
 }
 
-add_front : State -> State
-add_front = |state| {
-	controls = get_controls(state.rows)
-	id = controls.next_id
-	key = Gui.Key.id(id)
-	incident = { id, acknowledged: False, expanded: False, note: "", request: NoRequest }
-	placement = Gui.KeyedSeq.placement_after(state.rows, control_key) ?? crash "first incident placement"
-	updated_controls = { ..controls, active: controls.active + 1, next_id: id + 1, request: NoControlRequest }
-	edits = [Set(control_key, ControlRow(updated_controls)), InsertBefore(key, IncidentRow(incident), placement)]
-	{ rows: Gui.KeyedSeq.apply_all(state.rows, edits) ?? crash "insert urgent incident" }
-}
+add_urgent = Signals.handle_by(
+	cells.next.signal(),
+	|next, _| [cells.queue.update(|queue| queue.insert_at(next, fresh(Bool.True), First)), cells.next.set(next + 1)],
+)
 
-handle_request : State, Gui.Key -> Gui.Action(State)
-handle_request = |state, key| {
-	incident = find_incident(state.rows, key) ?? crash "delegating incident is missing"
-	controls = get_controls(state.rows)
-	cleared = { ..incident, request: NoRequest }
-	var $edits = [Set(key, IncidentRow(cleared))]
-	match incident.request {
-		NoRequest => {}
-		Promote => {
-			placement = Gui.KeyedSeq.placement_after(state.rows, control_key) ?? crash "promote placement"
-			$edits = $edits.append(MoveBefore(key, placement))
-		}
-		Replace => {
-			new_key = Gui.Key.id(controls.next_id)
-			placement = Gui.KeyedSeq.placement_after(state.rows, key) ?? crash "replace incident placement"
-			replacement = { id: controls.next_id, acknowledged: False, expanded: False, note: "", request: NoRequest }
-			$edits = [Set(control_key, ControlRow({ ..controls, next_id: controls.next_id + 1, removed: controls.removed + 1 })), Remove(key), InsertBefore(new_key, IncidentRow(replacement), placement)]
-		}
-		Dismiss => {
-			$edits = [Set(control_key, ControlRow({ ..controls, active: controls.active - 1, removed: controls.removed + 1 })), Remove(key)]
-		}
-	}
-	rows = Gui.KeyedSeq.apply_all(state.rows, $edits) ?? crash "commit delegated incident edit"
-	Gui.Action.update({ rows: rows })
-}
+say = |text| Signals.const(text)
 
-incident_update : QueueRow, (Incident -> Incident) -> Gui.Action(QueueRow)
-incident_update = |row, change| match row {
-	IncidentRow(value) => Gui.Action.update(IncidentRow(change(value)))
-	_ => Gui.Action.none()
-}
-
-incident_delegate : QueueRow, IncidentRequest -> Gui.Action(QueueRow)
-incident_delegate = |row, request| match row {
-	IncidentRow(value) => Gui.Action.delegate(IncidentRow({ ..value, request }))
-	_ => Gui.Action.none()
-}
-
-render_incident : QueueRow -> Gui.Elem(QueueRow)
-render_incident = |row| {
-	incident = match row {
-		IncidentRow(value) => value
-		_ => crash "incident renderer received controls"
-	}
-	var $details = []
-	if incident.expanded {
-		$details = $details.append(
-			Gui.text_input({
-				label: "Note for incident ${incident.id.to_str()}",
-				value: incident.note,
-				placeholder: "Add investigation note",
-				on_change: |current, event| incident_update(current, |value| { ..value, note: event.value }),
-				on_submit: |current, _| incident_update(current, |value| { ..value, expanded: False }),
-			}),
-		)
-	}
-	card = Gui.col(
-		{ padding: 4, gap: 3 },
+view : Signals.Elem(Signals.StoreRoot(_))
+view =
+	Ui.window(
+		{ title: say("Incidents"), width: 780, height: 600, style: { padding: 16, gap: 12 } },
 		[
-			Gui.text("Incident ${incident.id.to_str()} · ${if (incident.acknowledged) "acknowledged" else "open"}"),
-			Gui.row(
-				{ gap: 3 },
+			Ui.row(
+				{ style: { align: Center, gap: 16 } },
 				[
-					Gui.button({
-						caption: if (incident.acknowledged) "Reopen" else "Acknowledge",
-						label: "Toggle incident ${incident.id.to_str()}",
-						on_press: |current, _| incident_update(current, |value| { ..value, acknowledged: !value.acknowledged }),
-					}),
-					Gui.button({
-						caption: if (incident.expanded) "Collapse" else "Investigate",
-						label: "Toggle details for incident ${incident.id.to_str()}",
-						on_press: |current, _| incident_update(current, |value| { ..value, expanded: !value.expanded }),
-					}),
+					Ui.text(cells.queue.signal().map(|queue| "${queue.len().to_str()} in the queue"), { style: { font_weight: 700 } }),
+					Ui.text(cells.closed.signal().map(|closed| "${closed.to_str()} closed"), { style: { fg: faint, grow: Bool.True } }),
+					Ui.button(say("Add urgent"), { on_press: add_urgent }),
 				],
 			),
-			Gui.col({ gap: 2 }, $details),
+			Ui.list(
+				{ label: say("Queue"), row_height: 62, style: { grow: Bool.True, gap: 0, border_width: 1, border_color: rim, radius: 6 } },
+				[Signals.ordered_view(cells.queue, { window: Signals.const(Signals.every_row) }, entry)],
+			),
 		],
 	)
-	Gui.row(
-		{ label: "Queue entry ${incident.id.to_str()}", gap: 4 },
-		[
-			card,
-			Gui.button({ caption: "Promote", label: "Promote incident ${incident.id.to_str()}", on_press: |current, _| incident_delegate(current, Promote) }),
-			Gui.button({ caption: "Replace", label: "Replace incident ${incident.id.to_str()}", on_press: |current, _| incident_delegate(current, Replace) }),
-			Gui.button({ caption: "Dismiss", label: "Dismiss incident ${incident.id.to_str()}", on_press: |current, _| incident_delegate(current, Dismiss) }),
-		],
-	)
-}
 
-control_delegate : QueueRow, ControlRequest -> Gui.Action(QueueRow)
-control_delegate = |row, request| match row {
-	ControlRow(value) => Gui.Action.delegate(ControlRow({ ..value, request }))
-	_ => Gui.Action.none()
-}
-
-render_controls : QueueRow -> Gui.Elem(QueueRow)
-render_controls = |row| {
-	controls = match row {
-		ControlRow(value) => value
-		_ => crash "control renderer received incident"
-	}
-	Gui.col(
-		{ label: "Incident queue controls", gap: 6 },
+entry : Signal(row, U64), Signals.State(row, Incident) -> Signals.Elem(row)
+	where [row.store : () -> Signals.Reach(row, _)]
+entry = |id, incident| {
+	now = incident.signal()
+	named = |verb| id.map(|n| "${verb} incident ${n.to_str()}")
+	change = |by| Signals.handle_by(id, by)
+	action = |caption, verb, on_press| Ui.button(caption, { label: named(verb), on_press, style: small })
+	Ui.column(
+		{ style: { padding: 8, padding_left: Px(12), padding_right: Px(16), border_bottom: Px(1), border_color: rim } },
 		[
-			Gui.text("Interactive incident queue"),
-			Gui.row(
-				{ gap: 4 },
+			Ui.row(
+				{ style: { align: Center, gap: 8 } },
 				[
-					Gui.button({ caption: "Load 100", label: "Load 100 incidents", on_press: |current, _| control_delegate(current, Load(100)) }),
-					Gui.button({ caption: "Load 1,000", label: "Load 1000 incidents", on_press: |current, _| control_delegate(current, Load(1000)) }),
-					Gui.button({ caption: "Load 10,000", label: "Load 10000 incidents", on_press: |current, _| control_delegate(current, Load(10000)) }),
-					Gui.button({ caption: "Add urgent", label: "Add urgent incident", on_press: |current, _| control_delegate(current, AddUrgent) }),
+					Ui.text(id.map(|n| "Incident ${n.to_str()}"), {}),
+					Ui.text(now.map(status), { style: { grow: Bool.True }, restyle: Follows(now.map(status_style)) }),
+					action(now.map(|it| if (it.acknowledged) "Reopen" else "Acknowledge"), "Acknowledge", incident.update(|it| { ..it, acknowledged: !it.acknowledged })),
+					action(now.map(|it| if (it.open) "Close note" else "Note"), "Note on", incident.update(|it| { ..it, open: !it.open })),
+					action(say("Promote"), "Promote", change(|n, _| [cells.queue.update(|queue| queue.move(n, First))])),
+					Ui.button(
+						say("Replace"),
+						{
+							label: named("Replace"),
+							on_press: Signals.handle_by(
+								{ id, next: cells.next.signal() }.Signal,
+								|{ id: old, next }, _| [
+									cells.queue.update(|queue| queue.insert_at(next, fresh(Bool.False), After(old)).remove(old)),
+									cells.next.set(next + 1),
+									cells.closed.update(|n| n + 1),
+								],
+							),
+							style: small,
+						},
+					),
+					action(say("Dismiss"), "Dismiss", change(|n, _| [cells.queue.update(|queue| queue.remove(n)), cells.closed.update(|closed| closed + 1)])),
 				],
 			),
-			Gui.text("Active: ${controls.active.to_str()}"),
-			Gui.text("Dismissed or replaced: ${controls.removed.to_str()}"),
+			Signals.when(
+				now.map(|it| it.open),
+				|| Ui.text_field(
+					now.map(|it| it.note),
+					{
+						label: named("Note for"),
+						placeholder: say("What did you find?"),
+						on_input: incident.set_value(|it, note| { ..it, note }),
+						on_submit: Handled(incident.update(|it| { ..it, open: Bool.False })),
+					},
+				),
+				|| Ui.text(now.map(|it| if (it.note.is_empty()) "No note" else it.note), { style: { fg: faint, font_size: 12 } }),
+			),
 		],
 	)
 }
 
-render_row : QueueRow -> Gui.Elem(QueueRow)
-render_row = |row| match row {
-	ControlRow(_) => render_controls(row)
-	IncidentRow(_) => render_incident(row)
+status : Incident -> Str
+status = |it| if (it.acknowledged) "acknowledged" else if (it.urgent) "urgent" else "open"
+
+status_style : Incident -> Style.Style
+status_style = |it| {
+	grow: Bool.True,
+	fg: if (it.acknowledged) faint else if (it.urgent) Color.adaptive(0xc0392b, 0xff8a75) else Color.adaptive(0x1f6f43, 0x7fd1a0),
 }
 
-handle_control : State -> Gui.Action(State)
-handle_control = |state| {
-	controls = get_controls(state.rows)
-	match controls.request {
-		NoControlRequest => Gui.Action.update({ rows: Gui.KeyedSeq.apply_all(state.rows, [Set(control_key, ControlRow({ ..controls, request: NoControlRequest }))]) ?? crash "clear control request" })
-		AddUrgent => Gui.Action.update(add_front(state))
-		Load(count) => {
-			var $edits = []
-			for entry in Gui.KeyedSeq.to_list(state.rows) {
-				if entry.key != control_key {
-					$edits = $edits.append(Remove(entry.key))
-				}
-			}
-			$edits = $edits.append(Set(control_key, ControlRow({ active: count, next_id: controls.next_id + count, removed: 0, request: NoControlRequest })))
-			var $id = controls.next_id
-			for _ in List.repeat({}, count) {
-				id = $id
-				incident = { id, acknowledged: False, expanded: False, note: "", request: NoRequest }
-				$edits = $edits.append(InsertBefore(Gui.Key.id(id), IncidentRow(incident), End))
-				$id = id + 1
-			}
-			Gui.Action.update({ rows: Gui.KeyedSeq.apply_all(state.rows, $edits) ?? crash "load incident queue" })
-		}
-	}
-}
+small : Style.Style
+small = { height: Px(24), padding_top: Px(0), padding_bottom: Px(0), font_size: 12 }
 
-handle_row_request : State, Gui.Key -> Gui.Action(State)
-handle_row_request = |state, key| if key == control_key {
-	handle_control(state)
-} else {
-	handle_request(state, key)
-}
+faint : Color.Color
+faint = Color.adaptive(0x6c6c72, 0x98989f)
 
-render : State -> Gui.Elem(State)
-render = |_state| Gui.keyed_col(render_row, { label: "Incident queue", padding: 10, gap: 6 }, { key: Gui.Key.from_str("incident-queue"), get: |state| state.rows, set: |state, rows| { ..state, rows }, on_delegate: handle_row_request })
+rim : Color.Color
+rim = Color.adaptive(0xe4e4e8, 0x3a3a3c)
 
-main : Gui.Program(State)
-main = Gui.run({
-	init: |_access| create_queue(100, 1),
-	render,
-	window: { title: "Incident queue churn", width: 1000, height: 760, background: 0x101827, foreground: 0xE8EEF7 },
-})
+expect queue_of(3).to_list().map(|it| it.key) == [1, 2, 3]
