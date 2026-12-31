@@ -11,7 +11,7 @@ and one at a time. It never changes a file.
   pictures, Enter opens one and Escape goes back to all of them.
 
 ```sh
-gui run examples/image-library
+gui dev examples/image-library
 gui test examples/image-library
 ```
 

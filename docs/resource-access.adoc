@@ -85,7 +85,7 @@ the file by choosing it:
 
 [source,roc]
 ----
-Tea.send(Files.pick_files({ filters: ["csv"] }), Chosen)
+choose = Tea.send(Files.pick_files({ filters: ["csv"] }), |answer| Chosen(answer))
 ----
 
 The system's own dialog opens. The answer holds the files that the person chose, or
@@ -145,8 +145,8 @@ comes next.
 == Where things are kept
 
 Storage, stored files, databases and remembered places are in one folder for each
-application, under the system's folder for application data. Only the person can
-read it. `--data` names another folder.
+application, under the system's folder for application data. It has the name of the
+executable. Only the person can read it. `--data` names another folder.
 
 A value or a file is written beside the old one and then takes its place, so a crash
 leaves the old or the new one, and whole. Ending the application waits until

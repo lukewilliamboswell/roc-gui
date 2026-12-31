@@ -11,7 +11,7 @@ It never leaves that folder, follows no links and changes nothing.
   through the list, and Alt with Left, Right and Up goes back, forward and up.
 
 ```sh
-gui run examples/file-explorer
+gui dev examples/file-explorer
 gui test examples/file-explorer
 ```
 

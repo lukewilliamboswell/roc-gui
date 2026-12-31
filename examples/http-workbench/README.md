@@ -13,6 +13,6 @@ and can be used again.
   Escape stops waiting.
 
 ```sh
-gui run examples/http-workbench
+gui dev examples/http-workbench
 gui test examples/http-workbench
 ```

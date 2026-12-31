@@ -16,7 +16,7 @@ gets no answer, and an editor or a pager can't be used here. Each command has a 
 shell, which keeps the folder and no variables. The newest 10,000 lines stay.
 
 ```sh
-gui run examples/terminal-workspace
+gui dev examples/terminal-workspace
 gui test examples/terminal-workspace
 ```
 

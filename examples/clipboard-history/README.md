@@ -14,6 +14,6 @@ put there, so this one keeps only what it is given, and says so.
   arrows move through the list, and Enter copies.
 
 ```sh
-gui run examples/clipboard-history
+gui dev examples/clipboard-history
 gui test examples/clipboard-history
 ```
