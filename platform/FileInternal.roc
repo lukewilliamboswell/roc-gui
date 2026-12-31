@@ -761,11 +761,12 @@ remembered_outcome = |outcome| match outcome {
 	}
 }
 
-## Whether a name can be a file's: one part of a path, in at most 255 bytes.
+## Whether a name can be a file's on some computer: one part of a path, in at
+## most 255 bytes. The host follows the same rule.
 is_file_name : Str -> Bool
 is_file_name = |name| {
 	bytes = name.to_utf8()
-	!bytes.is_empty() and name != "." and name != ".." and bytes.len() <= 255 and !bytes.any(|b| b == '/' or b == ':' or b == 0)
+	!bytes.is_empty() and name != "." and name != ".." and bytes.len() <= 255 and !bytes.any(|b| b == '/' or b == 0)
 }
 
 save_outcome : EngineHost.ServiceOutcome -> Try(FileInternal.SaveResult, FileInternal.SaveError)
@@ -851,8 +852,8 @@ expect FileInternal.filter_words(["csv", Audio, Image, Video]) == ".csv\naudio\n
 
 ## Which names a save sends to the host.
 expect {
-	names = ["a", "a.txt", ".hidden", Str.repeat("a", 255), "é", "", ".", "..", Str.repeat("a", 256), "a/b", "a:b", "a\u(0)b"]
-	names.map(is_file_name) == [True, True, True, True, True, False, False, False, False, False, False, False]
+	names = ["a", "a.txt", ".hidden", "a:b", "a\\b", "a\nb", Str.repeat("a", 255), "é", "", ".", "..", Str.repeat("a", 256), "a/b", "a\u(0)b"]
+	names.map(is_file_name) == List.repeat(True, 8).concat(List.repeat(False, 6))
 }
 
 chunk_bytes : U64
