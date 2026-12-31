@@ -91,7 +91,7 @@ tea_example : Str
 tea_example = "import Style\n\nTeaUi := [].{\n\tButtonProps(msg) := {\n\t\t## Hears a press.\n\t\ton_press : msg,\n\t\tlabel : Str ?? \"\",\n\t\tkey : NodeKey ?? NoKey,\n\t}\n\n\tbutton : Str, ButtonProps(msg) -> View(msg)\n\tbutton = |caption, props| caption\n}\n"
 
 signals_example : Str
-signals_example = "import Style\n\nSignalsUi := [].{\n\tButtonProps(ctx) := {\n\t\ton_press : HandlerOf(ctx, Signals.Click),\n\t\tlabel : Signal(ctx, Str) ?? Signals.const(\"\"),\n\t\trestyle : Restyle(ctx) ?? Fixed,\n\t}\n\n\tbutton : Signal(ctx, Str), ButtonProps(ctx) -> Elem(ctx)\n\tbutton = |caption, props| caption\n}\n"
+signals_example = "import Style\n\nSignalsUi := [].{\n\tButtonProps(ctx) := {\n\t\ton_press : HandlerOf(ctx, Input.Click),\n\t\tlabel : Signal(ctx, Str) ?? Signals.const(\"\"),\n\t\trestyle : Restyle(ctx) ?? Fixed,\n\t}\n\n\tbutton : Signal(ctx, Str), ButtonProps(ctx) -> Elem(ctx)\n\tbutton = |caption, props| caption\n}\n"
 
 change : Str, Str, Str -> Str
 change = |text, from, to| Str.join_with(text.split_on(from), to)

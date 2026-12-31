@@ -5,7 +5,7 @@ import Image
 import Input
 import Layout
 import Shape
-import Signals exposing [Attr, Elem, HandlerOf, Signal]
+import Signals exposing [Elem, HandlerOf, Signal]
 import Style
 import Words
 import engine.Engine as Upstream
@@ -55,12 +55,12 @@ SignalsUi := [].{
 	## The application's window. The root of a view is a window.
 	window : WindowProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	window = |props, kids|
-		Signals.element(
+		Upstream.element(
 			"gui-window",
 			[
-				Signals.attr_s("title", props.title),
-				Signals.attr("open-width", props.width.to_str()),
-				Signals.attr("open-height", props.height.to_str()),
+				Upstream.attr_s("title", props.title),
+				Upstream.attr("open-width", props.width.to_str()),
+				Upstream.attr("open-height", props.height.to_str()),
 				word_s("appearance", props.appearance, Words.appearance),
 				styled(props.style, props.restyle),
 			],
@@ -140,7 +140,7 @@ SignalsUi := [].{
 	split : SplitProps(ctx), Elem(ctx), Elem(ctx) -> Elem(ctx)
 	split = |props, first, second| {
 		facts = { size: props.size, collapsed: props.collapsed }.Signal.map(|{ size, collapsed }| { size, min: props.min, max: props.max, step: props.step, axis: props.axis, pane: props.pane, collapsible: props.collapsible, collapsed })
-		Signals.element(
+		Upstream.element(
 			"gui-split",
 			[
 				EngineHost.attrs_s(facts, attr_names(Words.split_names), Words.split),
@@ -159,11 +159,11 @@ SignalsUi := [].{
 
 	## A thin line across its container.
 	divider : DividerProps(ctx) -> Elem(ctx)
-	divider = |props| Signals.element("gui-divider", [styled(props.style, props.restyle)], [])
+	divider = |props| Upstream.element("gui-divider", [styled(props.style, props.restyle)], [])
 
 	## Takes the space that is left, and so pushes its neighbors apart.
 	spacer : () -> Elem(ctx)
-	spacer = || Signals.element("gui-spacer", [], [])
+	spacer = || Upstream.element("gui-spacer", [], [])
 
 	ListProps(ctx) := {
 		label : Signal(ctx, Str),
@@ -222,7 +222,7 @@ SignalsUi := [].{
 	## A panel beside `anchor` that floats above the rest of the window.
 	popover : PopoverProps(ctx), Elem(ctx), List(Elem(ctx)) -> Elem(ctx)
 	popover = |props, anchor, kids|
-		Signals.element(
+		Upstream.element(
 			"gui-popover",
 			[
 				word_s("label", props.label, Words.some),
@@ -247,7 +247,7 @@ SignalsUi := [].{
 	## returns to where it was afterwards.
 	dialog : DialogProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	dialog = |props, kids|
-		Signals.element("gui-dialog", [word_s("label", props.label, Words.some), styled(props.style, props.restyle)].concat(tap_event("close", props.on_close)), kids)
+		Upstream.element("gui-dialog", [word_s("label", props.label, Words.some), styled(props.style, props.restyle)].concat(tap_event("close", props.on_close)), kids)
 
 	TextProps(ctx) := {
 		tooltip : Signal(ctx, Str) ?? Signals.const(""),
@@ -258,7 +258,7 @@ SignalsUi := [].{
 
 	## Text that a person reads.
 	text : Signal(ctx, Str), TextProps(ctx) -> Elem(ctx)
-	text = |content, props| make("gui-text", props, [word_s("tooltip", props.tooltip, Words.some)], [Signals.text_s(content)])
+	text = |content, props| make("gui-text", props, [word_s("tooltip", props.tooltip, Words.some)], [Upstream.text_s(content)])
 
 	## One text whose pieces look different. It wraps as one text does.
 	rich_text : Signal(ctx, List(Style.Span)), TextProps(ctx) -> Elem(ctx)
@@ -270,13 +270,13 @@ SignalsUi := [].{
 			[
 				Signals.each(
 					spans.map(Signals.Rows.by_position),
-					|span| Signals.element("gui-span", [EngineHost.attrs_s(span.item(), attr_names(Style.Span.names), Style.Span.values)], [Signals.text_s(span.field(|s| s.text))]),
+					|span| Upstream.element("gui-span", [EngineHost.attrs_s(span.item(), attr_names(Style.Span.names), Style.Span.values)], [Upstream.text_s(span.field(|s| s.text))]),
 				),
 			],
 		)
 
 	ButtonProps(ctx) := {
-		on_press : HandlerOf(ctx, Signals.Click),
+		on_press : HandlerOf(ctx, Input.Click),
 		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 
 		## `On` or `Off` makes the button a toggle.
@@ -292,7 +292,7 @@ SignalsUi := [].{
 
 	## Runs `on_press` when a person activates it by pointer or keyboard.
 	button : Signal(ctx, Str), ButtonProps(ctx) -> Elem(ctx)
-	button = |caption, props| content_button(props, [Signals.text_s(caption)])
+	button = |caption, props| content_button(props, [Upstream.text_s(caption)])
 
 	## A button around any content.
 	content_button : ButtonProps(ctx), List(Elem(ctx)) -> Elem(ctx)
@@ -305,7 +305,7 @@ SignalsUi := [].{
 				word_s("tooltip", props.tooltip, Words.some),
 				word_s("enabled", props.enabled, Words.enabled),
 				word_s("pressed", props.pressed, Words.pressed),
-				Signals.on_click(props.on_press),
+				Upstream.on_click(props.on_press),
 			],
 			kids,
 		)
@@ -391,10 +391,10 @@ SignalsUi := [].{
 			"gui-slider",
 			props,
 			[
-				Signals.attr_s("value", value.map(|n| n.to_str())),
-				Signals.attr("min", props.min.to_str()),
-				Signals.attr("max", props.max.to_str()),
-				Signals.attr("step", props.step.to_str()),
+				Upstream.attr_s("value", value.map(|n| n.to_str())),
+				Upstream.attr("min", props.min.to_str()),
+				Upstream.attr("max", props.max.to_str()),
+				Upstream.attr("step", props.step.to_str()),
 				word_s("label", props.label, Words.some),
 				word_s("enabled", props.enabled, Words.enabled),
 				word_s("tooltip", props.tooltip, Words.some),
@@ -425,17 +425,17 @@ SignalsUi := [].{
 			"gui-select",
 			props,
 			[
-				Signals.attr_s("value", value),
+				Upstream.attr_s("value", value),
 				word_s("label", props.label, Words.some),
 				word_s("placeholder", props.placeholder, Words.some),
 				word_s("enabled", props.enabled, Words.enabled),
 				word_s("tooltip", props.tooltip, Words.some),
-				Signals.on("change", props.on_change),
+				Upstream.on("change", props.on_change),
 			],
 			[
 				Signals.each(
 					props.options.map(|options| Signals.Rows.distinct(options, |option| option.value)),
-					|option| Signals.element("gui-option", [Signals.attr_s("value", option.key())], [Signals.text_s(option.field(|o| o.label))]),
+					|option| Upstream.element("gui-option", [Upstream.attr_s("value", option.key())], [Upstream.text_s(option.field(|o| o.label))]),
 				),
 			],
 		)
@@ -460,14 +460,14 @@ SignalsUi := [].{
 			"gui-tabs",
 			props,
 			[
-				Signals.attr_s("value", value),
+				Upstream.attr_s("value", value),
 				word_s("label", props.label, Words.some),
-				Signals.on("change", props.on_change),
+				Upstream.on("change", props.on_change),
 			].concat(tap_event("close", props.on_close)),
 			[
 				Signals.each(
 					props.tabs.map(|all| Signals.Rows.distinct(all, |tab| tab.value)),
-					|tab| Signals.element("gui-tab", [Signals.attr_s("value", tab.key()), word_s("closable", tab.field(|t| t.closable), Words.on)], [Signals.text_s(tab.field(|t| t.label))]),
+					|tab| Upstream.element("gui-tab", [Upstream.attr_s("value", tab.key()), word_s("closable", tab.field(|t| t.closable), Words.on)], [Upstream.text_s(tab.field(|t| t.label))]),
 				),
 			],
 		)
@@ -491,7 +491,7 @@ SignalsUi := [].{
 			"gui-menu",
 			props,
 			[
-				Signals.attr_s("caption", caption),
+				Upstream.attr_s("caption", caption),
 				word_s("label", props.label, Words.some),
 				word_s("enabled", props.enabled, Words.enabled),
 				word_s("tooltip", props.tooltip, Words.some),
@@ -500,14 +500,14 @@ SignalsUi := [].{
 		)
 
 	MenuItemProps(ctx) := {
-		on_press : HandlerOf(ctx, Signals.Click),
+		on_press : HandlerOf(ctx, Input.Click),
 		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 	}
 
 	## One action of a `menu`.
 	menu_item : Signal(ctx, Str), MenuItemProps(ctx) -> Elem(ctx)
 	menu_item = |caption, props|
-		Signals.element("gui-menu-item", [word_s("enabled", props.enabled, Words.enabled), Signals.on_click(props.on_press)], [Signals.text_s(caption)])
+		Upstream.element("gui-menu-item", [word_s("enabled", props.enabled, Words.enabled), Upstream.on_click(props.on_press)], [Upstream.text_s(caption)])
 
 	ImageProps(ctx) := {
 		## What the picture shows. Leave it empty for decoration.
@@ -527,7 +527,7 @@ SignalsUi := [].{
 			"gui-image",
 			props,
 			[
-				Signals.attr_s("source", picture.map(Image.word)),
+				Upstream.attr_s("source", picture.map(Image.word)),
 				word_s("label", props.label, Words.some),
 				fixed("fit", Words.fit(props.fit)),
 				word_s("grayscale", props.grayscale, Words.on),
@@ -570,7 +570,7 @@ SignalsUi := [].{
 			[
 				Signals.each(
 					shapes.map(|all| Signals.Rows.distinct(all, Shape.key)),
-					|shape| Signals.element("gui-shape", [EngineHost.attrs_s(shape.item(), attr_names(Shape.names), Shape.values)], []),
+					|shape| Upstream.element("gui-shape", [EngineHost.attrs_s(shape.item(), attr_names(Shape.names), Shape.values)], []),
 				),
 			],
 		)
@@ -601,7 +601,7 @@ SignalsUi := [].{
 	## `Grants.files`, and an application without it stops when it shows this.
 	drop_zone : DropZoneProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	drop_zone = |props, kids|
-		make("gui-drop-zone", props, [word_s("label", props.label, Words.some), fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), Signals.on_files(Drop, props.on_drop)], kids)
+		make("gui-drop-zone", props, [word_s("label", props.label, Words.some), fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), GivenInternal.on_files(Drop, props.on_drop)], kids)
 
 	PasteFilesProps(ctx) := {
 		on_files : HandlerOf(ctx, GivenInternal.Received),
@@ -620,67 +620,67 @@ SignalsUi := [].{
 	## refused, and the grant that it needs, are as for `drop_zone`.
 	paste_files : PasteFilesProps(ctx) -> Elem(ctx)
 	paste_files = |props|
-		Signals.element("gui-paste-files", [fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), Signals.on_files(Paste, props.on_files)], [])
+		Upstream.element("gui-paste-files", [fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), GivenInternal.on_files(Paste, props.on_files)], [])
 
 	## Run a handler for a key chord anywhere in the window.
-	shortcut : List(Input.Chord), HandlerOf(ctx, Signals.Key) -> Elem(ctx)
-		where [ctx.outside_rows : () -> Signals.OutsideRows(ctx)]
+	shortcut : List(Input.Chord), HandlerOf(ctx, Upstream.Key) -> Elem(ctx)
+		where [ctx.outside_rows : () -> Upstream.OutsideRows(ctx)]
 	shortcut = |chords, on_key| {
-		keymap = Signals.const(Signals.Keymap.prevent(chords.map(Input.Chord.to_signals)))
-		Signals.element("gui-shortcut", [Signals.on_document_key({ keymap: keymap }, on_key)], [])
+		keymap = Signals.const(Upstream.Keymap.prevent(chords.map(Input.Chord.to_signals)))
+		Upstream.element("gui-shortcut", [Upstream.on_document_key({ keymap: keymap }, on_key)], [])
 	}
 }
 
-make : Str, { ref : Signal(ctx, Str), style : Style.Style, restyle : SignalsUi.Restyle(ctx), .. }, List(Attr(ctx)), List(Elem(ctx)) -> Elem(ctx)
+make : Str, { ref : Signal(ctx, Str), style : Style.Style, restyle : SignalsUi.Restyle(ctx), .. }, List(Upstream.Attr(ctx)), List(Elem(ctx)) -> Elem(ctx)
 make = |tag, props, attrs, kids| {
 	named = match EngineHost.constant_value(props.ref) {
 		Ok("") => attrs
-		_ => attrs.append(Signals.ref_s(props.ref))
+		_ => attrs.append(Upstream.ref_s(props.ref))
 	}
-	name = Signals.Tag.from_str(tag) ?? crash "internal: ${tag} is not an element name"
-	Signals.element(name, named.append(styled(props.style, props.restyle)), kids)
+	name = Upstream.Tag.from_str(tag) ?? crash "internal: ${tag} is not an element name"
+	Upstream.element(name, named.append(styled(props.style, props.restyle)), kids)
 }
 
-styled : Style.Style, SignalsUi.Restyle(ctx) -> Attr(ctx)
+styled : Style.Style, SignalsUi.Restyle(ctx) -> Upstream.Attr(ctx)
 styled = |style, restyle| match restyle {
 	Fixed => EngineHost.attrs_s(Signals.const(style), attr_names(Style.names), Style.values)
 	Follows(signal) => EngineHost.attrs_s(signal, attr_names(Style.names), Style.values)
 }
 
-attr_names : List(Str) -> List(Signals.AttrName)
-attr_names = |names| names.map(|name| Signals.AttrName.from_str(name) ?? crash "internal: ${name} is not an attribute name")
+attr_names : List(Str) -> List(Upstream.AttrName)
+attr_names = |names| names.map(|name| Upstream.AttrName.from_str(name) ?? crash "internal: ${name} is not an attribute name")
 
 ## One attribute that follows a signal. One whose signal never changes and has
 ## no word costs nothing.
-word_s : Str, Signal(ctx, a), (a -> Words.Word) -> Attr(ctx)
+word_s : Str, Signal(ctx, a), (a -> Words.Word) -> Upstream.Attr(ctx)
 word_s = |name, signal, word| EngineHost.attrs_s(signal, attr_names([name]), |value| [word(value)])
 
-fixed : Str, Words.Word -> Attr(ctx)
+fixed : Str, Words.Word -> Upstream.Attr(ctx)
 fixed = |name, word| EngineHost.attrs_s(Signals.const({}), attr_names([name]), |_| [word])
 
-text_event : Str, HandlerOf(ctx, a), (Str -> a) -> Attr(ctx)
-text_event = |event, handler, read| Signals.on(event_name(event), handler.from_payload_by(Signals.const({}), |_, word| read(word)))
+text_event : Str, HandlerOf(ctx, a), (Str -> a) -> Upstream.Attr(ctx)
+text_event = |event, handler, read| Upstream.on(event_name(event), handler.from_payload_by(Signals.const({}), |_, word| read(word)))
 
-read_event : Str, SignalsUi.On(ctx, a), (Str -> a) -> List(Attr(ctx))
+read_event : Str, SignalsUi.On(ctx, a), (Str -> a) -> List(Upstream.Attr(ctx))
 read_event = |event, on, read| match on {
 	Ignored => []
 	Handled(handler) => [text_event(event, handler, read)]
 }
 
-tap_event : Str, SignalsUi.On(ctx, Str) -> List(Attr(ctx))
+tap_event : Str, SignalsUi.On(ctx, Str) -> List(Upstream.Attr(ctx))
 tap_event = |event, on| match on {
 	Ignored => []
-	Handled(handler) => [Signals.on(event_name(event), handler)]
+	Handled(handler) => [Upstream.on(event_name(event), handler)]
 }
 
-size_event : SignalsUi.On(ctx, Layout.Size) -> List(Attr(ctx))
+size_event : SignalsUi.On(ctx, Layout.Size) -> List(Upstream.Attr(ctx))
 size_event = |on| match on {
 	Ignored => []
 	Handled(handler) => [Upstream.on_size(handler)]
 }
 
-event_name : Str -> Signals.EventType
-event_name = |name| Signals.EventType.from_str(name) ?? crash "internal: ${name} is not an event name"
+event_name : Str -> Upstream.EventType
+event_name = |name| Upstream.EventType.from_str(name) ?? crash "internal: ${name} is not an event name"
 
 box : Str, SignalsUi.BoxProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 box = |tag, props, kids|
@@ -698,9 +698,9 @@ box = |tag, props, kids|
 
 ## What a text field and a text area share. The host shows an edit as it is
 ## made, and the program answers only when it wants another text.
-editor : Signal(ctx, Str), { label : Signal(ctx, Str), on_input : HandlerOf(ctx, Str), placeholder : Signal(ctx, Str), enabled : Signal(ctx, Bool), read_only : Signal(ctx, Bool), tooltip : Signal(ctx, Str), .. } -> List(Attr(ctx))
+editor : Signal(ctx, Str), { label : Signal(ctx, Str), on_input : HandlerOf(ctx, Str), placeholder : Signal(ctx, Str), enabled : Signal(ctx, Bool), read_only : Signal(ctx, Bool), tooltip : Signal(ctx, Str), .. } -> List(Upstream.Attr(ctx))
 editor = |value, props| [
-	Signals.attr_edited({ name: "value", value, event: "input", shown: |sent| sent, on_edit: props.on_input }),
+	Upstream.attr_edited({ name: "value", value, event: "input", shown: |sent| sent, on_edit: props.on_input }),
 	word_s("label", props.label, Words.some),
 	word_s("placeholder", props.placeholder, Words.some),
 	word_s("enabled", props.enabled, Words.enabled),
@@ -720,5 +720,5 @@ toggle = |tag, caption, props|
 			word_s("tooltip", props.tooltip, Words.some),
 			text_event("change", props.on_change, Input.read_flag),
 		],
-		[Signals.text_s(caption)],
+		[Upstream.text_s(caption)],
 	)
