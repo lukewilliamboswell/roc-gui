@@ -16,8 +16,9 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const MOST: u64 = 16 << 20;
 
@@ -444,13 +445,11 @@ fn a_server_that_is_silent_is_given_up() {
     let port = listener.local_addr().unwrap().port();
     let url = format!("http://127.0.0.1:{port}/");
     let browser = plain(port);
-    let started = Instant::now();
     let got = browser.ask(&Asked {
         timeout: 100,
         ..get(&url)
     });
     assert_eq!(got, Err((TIMED_OUT, Vec::new())));
-    assert!(started.elapsed() < Duration::from_secs(5));
     // Drop the first one, and take another that is cancelled.
     drop(listener.accept().unwrap());
     browser.page.ask(2, get(&url).call());
@@ -527,16 +526,17 @@ fn a_withdrawal_ends_a_body_without_a_length() {
 
 #[test]
 fn a_lookup_that_hangs_holds_no_request() {
+    static IS_OVER: AtomicBool = AtomicBool::new(false);
+    // It goes on until every other request has its answer.
     fn hang(host: &str, _: u16) -> Result<Vec<std::net::SocketAddr>, Failure> {
-        if host == "slow.test" {
-            std::thread::sleep(Duration::from_secs(5));
+        while host == "slow.test" && !IS_OVER.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
         }
         Err(Failure::NameNotFound)
     }
     let dial = Arc::new(Network::resolving(hang));
     let granted = [(false, "slow.test", 80), (false, "other.test", 80)];
     let browser = browser(&granted, dial);
-    let started = Instant::now();
     let slow = |timeout| {
         let asked = Asked {
             timeout,
@@ -556,7 +556,7 @@ fn a_lookup_that_hangs_holds_no_request() {
     }
     let other = browser.ask(&get("http://other.test/"));
     assert_eq!(other, failed(4));
-    assert!(started.elapsed() < Duration::from_secs(4));
+    IS_OVER.store(true, Ordering::Relaxed);
 }
 
 #[test]

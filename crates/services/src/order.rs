@@ -100,10 +100,10 @@ mod tests {
     #[test]
     fn the_end_does_not_wait_for_ever() {
         let order = Arc::new(Order::default());
-        order.submit("a".into(), || {
-            std::thread::sleep(Duration::from_millis(300))
-        });
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        order.submit("a".into(), move || gone.recv().unwrap());
         assert!(!order.settle(Duration::from_millis(10)));
+        go.send(()).unwrap();
         assert!(order.settle(Duration::from_secs(10)));
     }
 }

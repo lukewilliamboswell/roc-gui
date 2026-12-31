@@ -363,6 +363,8 @@ fn a_stopped_write_resets_the_connection() {
     let (started, begun) = channel();
     let (go, gone) = channel::<()>();
     let (port, server) = serve(move |mut stream| {
+        // The write is under way once a part of it is here.
+        stream.read_exact(&mut [0]).unwrap();
         started.send(()).unwrap();
         gone.recv().unwrap();
         let mut all = Vec::new();
@@ -374,7 +376,6 @@ fn a_stopped_write_resets_the_connection() {
         unreachable!("nobody reads that much");
     });
     begun.recv().unwrap();
-    std::thread::sleep(Duration::from_millis(50));
     job.stop();
     go.send(()).unwrap();
     // The server must not take what it has for everything.

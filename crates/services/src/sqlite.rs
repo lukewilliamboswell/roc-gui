@@ -234,7 +234,7 @@ impl Databases {
             return Ok(None);
         }
         if !DATABASES.has_room(Owner::Page, 1) {
-            return Ok(Some(no_place(since)));
+            return Ok(Some(no_place(since, now_ms())));
         }
         let databases = self.clone();
         let opened = blocking::run(move || databases.connect(asked))?;
@@ -248,7 +248,7 @@ impl Databases {
                 }
                 // The application has room, so the job has too many.
                 None if DATABASES.has_room(Owner::Page, 1) => Some(too_many(MOST_IN_A_JOB)),
-                None => Some(no_place(since)),
+                None => Some(no_place(since, now_ms())),
             },
         })
     }
@@ -262,8 +262,7 @@ fn too_many(limit: u32) -> Vec<u8> {
 
 /// Every place of the application is taken. Databases that were dropped close
 /// soon, so the job asks again for a while. The answer says since when.
-fn no_place(since: u64) -> Vec<u8> {
-    let now = now_ms();
+fn no_place(since: u64, now: u64) -> Vec<u8> {
     let since = if since == 0 { now } else { since };
     if now.saturating_sub(since) >= PATIENCE_MS {
         return too_many(MOST);

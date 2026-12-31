@@ -380,9 +380,10 @@ fn names_are_not_paths() {
 
 #[test]
 fn a_full_house_is_waited_for_and_then_said() {
-    let answer = no_place(0);
+    let answer = no_place(0, 5);
     assert_eq!(answer[0], NO_PLACE_YET);
     let since = u64::from_le_bytes(answer[1..9].try_into().unwrap());
-    assert_eq!(no_place(since)[0], NO_PLACE_YET);
-    assert!(now_ms() < PATIENCE_MS, "the test runs early");
+    assert_eq!(since, 5);
+    assert_eq!(no_place(since, since + PATIENCE_MS - 1)[0], NO_PLACE_YET);
+    assert_eq!(no_place(since, since + PATIENCE_MS), too_many(MOST));
 }
