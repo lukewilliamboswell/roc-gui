@@ -26,7 +26,9 @@ Testing := [].{
 	## A recording that a run needs, and where it goes.
 	Recorded : { name : Str, found : App.Found, plan : Plan, size : [Whole, Size(U64)], file : Str, stopped : Bool }
 
-	Options : { window : Bool, jobs : [Fitting, Jobs(U64)], opt : Str, capture : [NoCapture, Into(Str)], update : Bool }
+	## `Into` is the directory for recordings, and `Film` the file for a film
+	## of the only run.
+	Options : { window : Bool, jobs : [Fitting, Jobs(U64)], opt : Str, capture : [NoCapture, Into(Str), Film(Str)], update : Bool }
 
 	Done : { run : Run, verdict : Judge.Verdict, seen : Judge.Run, lowered : Spec.Lowered, notes : List(Str) }
 
@@ -147,6 +149,7 @@ Testing := [].{
 				file = match options.capture {
 					NoCapture => NoCapture
 					Into(folder) => Into(Testing.capture(folder, run))
+					Film(film) => Film(film)
 				}
 				command!(run, options.window, file)
 			},
@@ -320,7 +323,7 @@ asked! = |run, lowered| {
 	Ok({ ..lowered, lines: $lines })
 }
 
-command! : Testing.Run, Bool, [NoCapture, Into(Str)] => Try(Cmd.Command, _)
+command! : Testing.Run, Bool, [NoCapture, Into(Str), Film(Str)] => Try(Cmd.Command, _)
 command! = |run, window, capture| {
 	here = App.here!()?
 	shots = "${here}/${shots_of(run)}"
@@ -329,12 +332,8 @@ command! = |run, window, capture| {
 	}
 	recorded = match capture {
 		NoCapture => []
-		Into(file) => {
-			parent = Str.join_with(file.split_on("/").drop_last(1), "/")
-			Path.create_all!(Path.utf8(parent)) ? |_| App.unusable("can't make the directory ${parent}")
-			full = Path.absolute!(Path.utf8(file)) ? |_| App.unusable("can't use the directory ${parent}")
-			["--record", full.display()]
-		}
+		Into(file) => ["--record", placed!(file)?]
+		Film(file) => ["--film", placed!(file)?]
 	}
 	assets = App.assets!(run.build.found)
 	args = ["--steps"].concat(assets).concat(if (window) [] else ["--headless"]).concat(recorded)
@@ -345,8 +344,24 @@ command! = |run, window, capture| {
 			.stdin(Bytes(lower(run, shots).input.to_utf8()))
 			.stdout(Capture)
 			.stderr(Capture)
-			.timeout(Duration.seconds(120)),
+			.timeout(Duration.seconds(patience(capture))),
 	)
+}
+
+## Drawing a film takes many times as long as the run.
+patience = |capture|
+	match capture {
+		Film(_) => 900
+		_ => 120
+	}
+
+## The full name of a file that the application will write.
+placed! : Str => Try(Str, _)
+placed! = |file| {
+	full = (Path.absolute!(Path.utf8(file)) ? |_| App.unusable("can't use ${file}")).display().replace_each("\\", "/")
+	parent = Str.join_with(full.split_on("/").drop_last(1), "/")
+	Path.create_all!(Path.utf8(parent)) ? |_| App.unusable("can't make the directory ${parent}")
+	Ok(full)
 }
 
 is_shot : Spec.Op -> Bool
@@ -362,7 +377,7 @@ judged = |run, lowered, ended| {
 	nothing = { seen: [], done: Bool.False }
 	broken = |message| { run, verdict: Unfinished([{ pos: { line: 1, column: 1 }, message }]), seen: nothing, lowered, notes: [] }
 	match ended {
-		Err(CmdErr(TimedOut(_))) => broken("the application was still running after 120 seconds")
+		Err(CmdErr(TimedOut(_))) => broken("the application was still running when its time was up")
 		Err(error) => broken("the application did not run: ${Str.inspect(error)}")
 		Ok(output) => {
 			seen = Judge.read(output.stdout_utf8_lossy())
@@ -424,7 +439,8 @@ report! = |{ run, verdict, notes, .. }, options| {
 	)
 	recorded = match options.capture {
 		Into(folder) => ["recorded ${Testing.capture(folder, run)}"]
-		NoCapture => []
+		Film(file) if verdict == Passed => ["filmed ${file}"]
+		_ => []
 	}
 	Stdout.line!(entry(word, title(run), problems.map(|problem| Judge.located(run.plan.file, problem)).concat(notes).concat(shots).concat(recorded)))
 }

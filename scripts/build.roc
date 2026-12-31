@@ -13,13 +13,13 @@ import cli.System
 import src/Apps
 import src/Checks
 
-usage = "usage: blueprint run build -- [--debug] [--host-only] [--skip-inputs] [--generate-inputs]"
+usage = "usage: blueprint run build -- [--debug] [--host-only] [--film] [--skip-inputs] [--generate-inputs]"
 
 ## Build the native host, stage it beside its linker inputs, and build every
 ## application with it.
 main! = |raw_args| {
 	args = raw_args.map(OsStr.display)
-	if !args.all(|arg| ["--debug", "--host-only", "--skip-inputs", "--generate-inputs"].contains(arg)) {
+	if !args.all(|arg| ["--debug", "--host-only", "--film", "--skip-inputs", "--generate-inputs"].contains(arg)) {
 		return fail!(usage)
 	}
 	target = match (System.target!().os(), System.target!().arch()) {
@@ -27,6 +27,9 @@ main! = |raw_args| {
 		(MacOS(_), Arm64) => "arm64mac"
 		(Windows(_), X64) => "x64mingw"
 		_ => return fail!("unsupported native host")
+	}
+	if args.contains("--film") and target == "x64mingw" {
+		return fail!("films are made on Linux or macOS")
 	}
 	# Captures name the host's sources.
 	commit = Cmd.new("git").args(["rev-parse", "HEAD"]).capture!()?.trim()
@@ -37,9 +40,10 @@ main! = |raw_args| {
 	# The Windows adapter builds with a toolchain of its own.
 	if target != "x64mingw" {
 		profile = if (args.contains("--debug")) [] else ["--release"]
-		run!("python3", ["scripts/run_cargo.py", "build", "--locked", "--package", "roc-gui-host"].concat(profile))?
+		film = if (args.contains("--film")) ["--features", "roc-gui-host/film"] else []
+		run!("python3", ["scripts/run_cargo.py", "build", "--locked", "--package", "roc-gui-host"].concat(profile).concat(film))?
 	}
-	run!("python3", ["scripts/native_build.py", "--target", target].concat(args.keep_if(|arg| arg != "--host-only")))?
+	run!("python3", ["scripts/native_build.py", "--target", target].concat(args.drop_if(|arg| ["--host-only", "--film"].contains(arg))))?
 	Stdout.line!("Built platform/targets/${target}/libhost.a")?
 	if args.contains("--host-only") {
 		return Ok({})
