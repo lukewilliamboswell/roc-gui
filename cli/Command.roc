@@ -1,4 +1,5 @@
 import observatory.Pack
+import Version
 
 ## The command line. Pure: `parse` says what to do, or why it can't be done.
 Command := [].{
@@ -29,7 +30,8 @@ Command := [].{
 	parse : List(Str) -> Try(Parsed, Str)
 	parse = |args|
 		match args {
-			[] | ["help"] | ["--help"] | ["-h"] => Ok(Help(usage))
+			[] | ["help"] | ["--help"] | ["-h"] => Ok(Help("${Version.said}\n\n${usage}"))
+			["version"] | ["--version"] => Ok(Help("${Version.said}\n"))
 			["help", topic] => help(topic)
 			[topic, "--help"] | [topic, "-h"] => help(topic)
 			["test", .. as rest] => test(rest)
@@ -78,6 +80,7 @@ usage =
 	\\  gui build [APP]        build an application
 	\\  gui observe …          record what a run costs, and read recordings
 	\\  gui help COMMAND       say more about a command
+	\\  gui version            say which release this tool belongs to
 	\\
 	\\APP is a directory with a main.roc, or a .roc file. Without one it is the
 	\\current directory. What the tool makes goes to .gui in the current directory.
