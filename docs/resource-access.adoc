@@ -85,7 +85,7 @@ the file by choosing it:
 
 [source,roc]
 ----
-Tea.send(Files.pick_files({ filters: ["csv"] }), Chosen)
+choose = Tea.send(Files.pick_files({ filters: ["csv"] }), |answer| Chosen(answer))
 ----
 
 The system's own dialog opens. The answer holds the files that the person chose, or

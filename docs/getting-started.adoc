@@ -1,136 +1,209 @@
 = Getting started
 
-Roc GUI runs on Linux x86-64, macOS on Apple silicon, and Windows x86-64.
+This chapter goes from nothing to a counter that runs and is tested. It writes the
+counter with `Tea`, and then shows the same one with `Signals`.
 
-== Use a published platform
+== Install
 
-An application names a released platform by its URL and needs nothing else.
-Build it with the latest numbered Roc release. The release page carries the URL
-and names the compiler the release was built and tested with:
-
-[source,roc]
-----
-app [State, main] { pf: platform "https://github.com/lukewilliamboswell/roc-gui/releases/download/<version>/<bundle>.tar.zst" }
-----
-
-[source,sh]
-----
-roc build --opt=dev --output=my-app main.roc
-./my-app
-----
-
-Every release also publishes an archive of the examples with their headers
-already pointing at that platform, so they build without a checkout.
-
-== Work from a checkout instead
-
-Contributors build the platform locally. Install the latest
-numbered Roc release as `roc` and the `blueprint` binary from the
+. Install the latest numbered release of https://www.roc-lang.org[Roc] as `roc`.
+. Install the `blueprint` binary of the
 https://github.com/lukewilliamboswell/roc-blueprint/releases/tag/0.16.0[roc-blueprint 0.16.0 release].
-On Linux x86-64 or Apple silicon macOS, install Nix with flakes enabled for the
-native toolchain, then enter the development shell from the repository root:
-
+On Linux and macOS it takes the native toolchain from https://nixos.org/download[Nix], with
+flakes enabled. <<contributing>> says what Windows needs.
+. Get the platform, and build its host and the `gui` tool:
++
 [source,sh]
 ----
-blueprint shell
+git clone https://github.com/lukewilliamboswell/roc-gui
+cd roc-gui
+blueprint run build -- --host-only
+roc build cli/main.roc --opt=dev --output=gui
+cd ..
 ----
 
-`Blueprint.lock` pins the Nix package set and the tooling compiler. Rustup
-selects the toolchain in `rust-toolchain.toml`. On Windows, install the Rust
-toolchain directly. No application names a compiler: each builds with the
-`roc` on the machine.
+The host is the part of every application that opens windows and talks to the system. Put
+`gui` on your `PATH`, or write `roc-gui/gui` in what follows.
 
-The host archive is part of every Roc GUI executable. Build it first, with
-every application:
+== Write a counter
 
-[source,sh]
-----
-blueprint run build
-----
-
-The result is `platform/targets/<target>/libhost.a`, where `<target>` is
-`x64glibc`, `arm64mac`, or `x64mingw`. Re-run `blueprint run build` after a host change.
-
-== Build and run the example
-
-[source,sh]
-----
-roc build --opt=dev --output=counter examples/counter/main.roc
-./counter
-----
-
-The window contains two independent counters. Their buttons show the normal
-application cycle: a press runs a Roc handler, the handler returns a new counter
-state, and only that counter's render boundary is rendered again.
-
-== Start an application
-
-Create a directory with a `main.roc` file and point its platform path at this
-repository's `platform/main.roc`:
+Make a folder `counter` beside `roc-gui`, with this `main.roc`:
 
 [source,roc]
 ----
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../roc-gui/platform/main.roc" }
 
-import pf.Gui
+import pf.Grants
+import pf.Tea
+import pf.TeaUi as Ui
 
-State : { greeting : Str }
+Model : I64
 
-render : State -> Gui.Elem(State)
-render = |curr_state| Gui.text(curr_state.greeting)
+Msg : [Increase, Decrease]
 
-main : Gui.Program(State)
-main = Gui.run({ init: |_access| { greeting: "Hello from Roc" }, render })
+grants : Grants.Config
+grants = Grants.none
+
+main : Tea.Program(Model, Msg)
+main = Tea.program({ init, update, view })
+
+init : () -> (Model, Tea.Cmd(Msg))
+init = || (0, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |count, msg| match msg {
+	Increase => (count + 1, Tea.none())
+	Decrease => (count - 1, Tea.none())
+}
+
+view : Model -> Tea.View(Msg)
+view = |count|
+	Ui.window(
+		{ title: "Counter", width: 320, height: 200, style: { padding: 24, gap: 16 } },
+		[
+			Ui.text(count.to_str(), { style: { font_size: 48 } }),
+			Ui.row(
+				{},
+				[
+					Ui.button("−", { label: "Decrease", on_press: Decrease }),
+					Ui.button("+", { label: "Increase", on_press: Increase }),
+				],
+			),
+		],
+	)
 ----
 
-Choose an executable name explicitly when building your application:
+`Model`:: The state: everything that the application knows. Here it is a number.
+`Msg`:: What can happen.
+`init`:: The first model.
+`update`:: The next model, for a model and a message. `Tea.none()` says that nothing else
+is to be done.
+`view`:: The window for a model. A button names the message that a press sends. Its
+`label` is what a screen reader says and what a test looks for.
+`grants`:: What the application may reach outside of itself. A counter needs
+nothing.
+
+== Run it
 
 [source,sh]
 ----
-roc build --opt=dev --output=my-app path/to/main.roc
-./my-app
+gui dev counter
 ----
 
-Pass `--host-help` to the executable to list native host options:
+This builds the application and opens its window. Change the title in `main.roc` and
+save: the tool builds again and starts the new version. Close the window to end.
+
+`gui build counter` makes an executable to keep.
+
+== Test it
+
+Write what a person does, and what they should see, in `counter/specs/counting.scm`:
+
+[source,scheme]
+----
+(test "the counter counts"
+  (steps
+    (expect-visible (text "0"))
+    (click (button "Increase") :times 3)
+    (click (button "Decrease"))
+    (expect-visible (text "2"))))
+----
 
 [source,sh]
 ----
-./my-app --host-help
+gui test counter
 ----
 
-Capabilities are absent by default. Grant each one explicitly. For example, the
-terminal workspace needs a local interactive shell profile:
+....
+PASS  counter/specs/counting.scm
 
-[source,sh]
+1 passed, 0 failed in 0.9 s
+....
+
+This runs the application itself, with pointer events, and needs no display.
+<<testing-your-application>> goes on from here.
+
+== The same with Signals
+
+`Signals` is the other way to write an application. The state is in cells, and each
+place that shows a cell follows it:
+
+[source,roc]
 ----
-roc build --opt=dev --output=terminal-workspace examples/terminal-workspace/main.roc
-./terminal-workspace --host-cap-process local-shell
+app [grants, main] { pf: platform "../roc-gui/platform/main.roc" }
+
+import pf.App
+import pf.Grants
+import pf.Signals
+import pf.SignalsUi as Ui
+
+grants : Grants.Config
+grants = Grants.none
+
+main : App.Program(_)
+main = Signals.program_store({}, |_boot| store, |_boot| view)
+
+Counter := [Counter]
+
+store = Signals.store(Counter.Counter, Signals.cell(0.I64))
+
+count : Signals.Cell(_, I64)
+count = store.cells()
+
+add = |step| Signals.handle(|_| [count.update(|n| n + step)])
+
+view =
+	Ui.window(
+		{ title: Signals.const("Counter"), width: 320, height: 200, style: { padding: 24, gap: 16 } },
+		[
+			Ui.text(count.signal().map(|n| n.to_str()), { style: { font_size: 48 } }),
+			Ui.row(
+				{},
+				[
+					Ui.button(Signals.const("−"), { label: Signals.const("Decrease"), on_press: add(-1) }),
+					Ui.button(Signals.const("+"), { label: Signals.const("Increase"), on_press: add(1) }),
+				],
+			),
+		],
+	)
 ----
 
-The application receives only that fixed profile; it cannot select an
-executable, arguments, or inherited environment.
+`store`:: The cells and what they start with, under a name of its own, `Counter`.
+`count.signal()`:: The number as it changes. `map` makes the text from it.
+`add`:: A handler. It answers the cells to write.
+`Signals.const`:: A value that never changes.
 
-`--host-cap-*` options provision development and automation authority. They use
-the production registries and operations but are not trusted user consent.
-Interactive resource access uses the trusted broker workflows described in the
-resource access chapter.
+The view is built once. A press writes the cell, and only the number is drawn again.
 
-== Run the specifications
+Put it in `counter-signals/main.roc`. The two applications have the same elements, so
+one specification can test both. Name the second one in `counting.scm`:
 
-Every application keeps its specifications in a `specs/` directory beside
-`main.roc`. Run the counter's with:
-
-[source,sh]
+[source,scheme]
 ----
-roc cli/main.roc test examples/counter-tea
+(test "the counter counts"
+  (setup
+    (peers "../counter-signals"))
+  (steps
+    (expect-visible (text "0"))
+    (click (button "Increase") :times 3)
+    (click (button "Decrease"))
+    (expect-visible (text "2"))))
 ----
 
-It builds the application, runs each specification in a fresh process, and says
-what did not hold. Add `--window` to watch them in a real window.
+== Use a released platform
+
+An application outside of a checkout names a release by its URL. Take the URL from the
+https://github.com/lukewilliamboswell/roc-gui/releases[release page], which also says
+with which Roc the release was tested. `roc build` downloads the platform with its host:
+
+[source]
+----
+app [grants, main] { pf: platform "https://github.com/lukewilliamboswell/roc-gui/releases/download/<version>/<bundle>.tar.zst" }
+----
+
+Each release also has an archive of the examples, which already name it.
 
 == Where to go next
 
-Read <<building-an-application>> to add interaction and split state into local
-components. Then read <<testing-your-application>> and add a `.scm` file, so
-behaviour remains executable as the application changes.
-<<specification-language-reference>> has the full step vocabulary.
+<<building-an-application>> explains state, elements, lists and jobs, and how to choose
+between `Tea` and `Signals`. `examples/README.md` in the repository lists whole
+applications to read.
