@@ -13,6 +13,20 @@
     ; sight says that the last one came.
     (await-jobs)
     (expect-visible (button "Closer"))
+
+    ; Nothing is chosen yet. The list goes to a chosen moment, and its place
+    ; among the longest is another in each recording.
+    (click (select "Order"))
+    (press "ArrowDown")
+    (press "Enter")
+    (await-jobs)
+    (expect-value (select "Order") "longest")
+    (expect-growth constant)
+
+    (click (select "Order"))
+    (press "ArrowUp")
+    (press "Enter")
+    (await-jobs)
     (press "alt+ArrowDown")
     (await-jobs)
     (expect-visible (within (list "Detail") (text "The tick")))
@@ -20,11 +34,5 @@
     (expect-growth constant)
 
     (scroll (list "Moments") 0 700)
-    (await-jobs)
-    (expect-growth constant)
-
-    (click (select "Order"))
-    (press "ArrowDown")
-    (press "Enter")
     (await-jobs)
     (expect-growth constant)))
