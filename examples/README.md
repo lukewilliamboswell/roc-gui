@@ -25,6 +25,7 @@ directory.
 | [Settings Center](settings-center/) | preferences window | controlled inputs and durable storage |
 | [Device Configurator](device-configurator/) | peripheral configuration tool | device lifecycle and transactional changes |
 | [Animation Studio](animation-studio/) | timeline-based graphics editor | canvas interaction, timelines, and undo |
+| [Todos](todos/) | todo list | a `Signals` island in a `Tea` application, and use by keyboard |
 | [Redis Explorer](redis-explorer/) | read-only Redis client | a capability-owned TCP stream |
 | [Observatory](observatory/) | `.rgstats` capture explorer | SQLite queries over real captures and honest evidence status |
 
