@@ -1,335 +1,241 @@
-import pf.Gui
+import pf.Color
+import pf.Image
+import pf.Input
+import pf.Shape
+import pf.Style
+import pf.Tea
+import pf.TeaUi as Ui
 import Studio
 
-## Two icons small enough to live in the executable. A compile-time file import
-## needs no capability and no store: the bytes are the program's own.
-import "icons/shape-rectangle.svg" as rectangle_glyph : List(U8)
-import "icons/shape-ellipse.svg" as ellipse_glyph : List(U8)
+import "icons/shape-rectangle.svg" as rectangle_icon : List(U8)
+import "icons/shape-ellipse.svg" as ellipse_icon : List(U8)
 
-## The studio's palette and type scale. Every colour and every size the window
-## uses is named here, so a panel cannot quietly drift from its neighbour and
-## nothing falls back to a host default that belongs to some other application.
-##
-## The ground is a cold slate, the stage is warm paper, and exactly two accents
-## carry meaning: amber marks the timeline — the frame counter, the keyframes a
-## person recorded — and coral is the playhead alone, the one thing that moves.
-ground = 0x172126.Gui.Color
-
-sunken = 0x111c21.Gui.Color
-
-raised = 0x1d2c33.Gui.Color
-
-edge = 0x2c4149.Gui.Color
-
-stage_edge = 0x48666b.Gui.Color
-
-paper = 0xf7f3e8.Gui.Color
-
-ink = 0xf4f1de.Gui.Color
-
-ink_soft = 0xcfe0e5.Gui.Color
-
-ink_quiet = 0x9fb4bd.Gui.Color
-
-amber = 0xf2cc8f.Gui.Color
-
-coral = 0xe07a5f.Gui.Color
-
-control = 0x24404a.Gui.Color
-
-control_hover = 0x2f5462.Gui.Color
-
-control_press = 0x1b3039.Gui.Color
-
-control_off = 0x1a272d.Gui.Color
-
-control_off_ink = 0x5d747d.Gui.Color
-
-row_selected = 0x2b4a57.Gui.Color
-
-row_hover = 0x35596a.Gui.Color
-
-## Type. Nothing is left at the host default size, because a window in which
-## every caption and every value is whatever size the platform happened to pick
-## has no voice of its own.
-title_size = 20.U32
-
-name_size = 17.U32
-
-read_size = 15.U32
-
-body_size = 14.U32
-
-label_size = 13.U32
-
-caps_size = 12.U32
-
+## How the studio looks. Amber marks what is on the timeline, and coral the
+## frame that is shown.
 Render := [].{
-	render : Studio.State -> Gui.Elem(Studio.State)
-	render = |state| {
-		selected_shape = match state.selected {
-			None => Err(NoSelection)
-			Some(id) => state.document.shapes.find_first(|shape| shape.id == id)
-		}
-		play_control = match state.playback {
-			Paused => transport("Play", "Play", |current, _| Studio.play!(current))
-			Playing(handle) => transport("Pause", "Pause", |current, _| Studio.pause!(current, handle))
-		}
-		Gui.col(
-			{ label: "Animation studio", gap: 12, padding: 16, width: Fill, height: Fill, grow: True, bg: ground, fg: ink, font_size: body_size, overflow_y: Clip },
+	view : Studio.State -> Tea.View(Studio.Msg)
+	view = |state|
+		Ui.window(
+			{ title: "Animation Studio", width: 1280, height: 720, style: { gap: 12, padding: 16, bg: Color.adaptive(0xe9eef0, 0x172126), fg: ink, font_size: 14 } },
 			[
 				toolbar(state),
-				Gui.row(
-					{ label: "Workspace", gap: 12, grow: True, width: Fill, height: Fill, overflow_y: Clip },
+				Ui.row(
+					{ label: "Workspace", style: { gap: 12, grow: Bool.True, min_height: Px(0) } },
 					[
 						layers_panel(state),
-						Gui.canvas({
-							label: "Stage",
-							primitives: state.document.shapes.map(|shape| primitive(shape, state.selected)),
-							on_pointer: Studio.pointer,
-							grow: True,
-							width: Fill,
-							height: Fill,
-							bg: paper,
-							border_color: stage_edge,
-							border_width: 1,
-							radius: 6,
-						}),
-						inspector_panel(selected_shape, state),
+						Ui.canvas(
+							state.document.layers.map(|layer| figure(layer, state.selected == Layer(layer.id))),
+							{ label: "Stage", on_pointer: Handled(|press| Stage(press)), style: { grow: Bool.True, bg: 0xf7f3e8, border_color: Color.adaptive(0xb9c8cc, 0x48666b), border_width: 1, radius: 6 } },
+						),
+						inspector(state),
 					],
 				),
-				timeline_panel(state, play_control),
-				status_bar(state),
+				timeline(state),
+				Ui.row({ label: "Status bar", style: { ..panel, padding: 10 } }, [Ui.text(state.status, { style: { fg: quiet, font_size: 13 } })]),
+				Ui.shortcut([Input.primary("z")], Undo),
+				Ui.shortcut([Input.primary("z").with_shift(), Input.primary("y")], Redo),
 			],
 		)
-	}
+}
 
-	## The application title is set apart from the controls it sits beside, and
-	## every button caption names the action it performs.
-	toolbar = |state| Gui.row(
-		{ label: "Toolbar", gap: 10, width: Fill, align: Center },
+ink : Color.Color
+ink = Color.adaptive(0x1d2c33, 0xf4f1de)
+
+quiet : Color.Color
+quiet = Color.adaptive(0x55686f, 0x9fb4bd)
+
+edge : Color.Color
+edge = Color.adaptive(0xc9d5d9, 0x2c4149)
+
+amber : Color.Color
+amber = Color.adaptive(0x9a6700, 0xf2cc8f)
+
+coral : Color.Color
+coral = Color.adaptive(0xc8553d, 0xe07a5f)
+
+sunken : Color.Color
+sunken = Color.adaptive(0xf8fafb, 0x111c21)
+
+panel : Style.Style
+panel = { padding: 12, gap: 10, bg: sunken, border_color: edge, border_width: 1, radius: 6 }
+
+heading : Style.Style
+heading = { font_size: 12, font_weight: 600, fg: quiet }
+
+control : Style.Style
+control = {
+	padding: 10,
+	padding_top: Px(7),
+	padding_bottom: Px(7),
+	bg: Color.adaptive(0xffffff, 0x24404a),
+	hover_bg: Color.adaptive(0xe4edf0, 0x2f5462),
+	active_bg: Color.adaptive(0xd2e0e4, 0x1b3039),
+	disabled_bg: Color.adaptive(0xeef2f3, 0x1a272d),
+	disabled_fg: Color.adaptive(0x9aa9ae, 0x5d747d),
+	border_color: edge,
+}
+
+toolbar : Studio.State -> Tea.View(Studio.Msg)
+toolbar = |state|
+	Ui.row(
+		{ label: "Toolbar", style: { gap: 10, align: Center } },
 		[
-			Gui.row({ width: Px(220), padding: 0, font_size: title_size, font_weight: 600, fg: amber, align: Center }, [Gui.text("Animation Studio")]),
-			command("Add rectangle", "Add rectangle", True, Auto, |current, _| Gui.Action.update(Studio.add_rectangle(current))),
-			command("Add ellipse", "Add ellipse", True, Auto, |current, _| Gui.Action.update(Studio.add_ellipse(current))),
-			Gui.row({ width: Px(16) }, []),
-			command("Undo", "Undo", state.undo.len() > 0, Px(72), |current, _| Gui.Action.update(Studio.undo(current))),
-			command("Redo", "Redo", state.redo.len() > 0, Px(72), |current, _| Gui.Action.update(Studio.redo(current))),
+			Ui.text("Animation Studio", { style: { width: Px(220), font_size: 20, font_weight: 600, fg: amber } }),
+			Ui.button("Add rectangle", { on_press: Add(Rectangle), style: control }),
+			Ui.button("Add ellipse", { on_press: Add(Ellipse), style: control }),
+			Ui.divider({}),
+			Ui.button("Undo", { on_press: Undo, enabled: !state.undo.is_empty(), style: control }),
+			Ui.button("Redo", { on_press: Redo, enabled: !state.redo.is_empty(), style: control }),
 		],
 	)
 
-	## Layer rows are selectable controls in a scroll region, so a long document
-	## never pushes the timeline or the status bar out of the window.
-	layers_panel = |state| Gui.panel(
-		{ label: "Layers", width: Px(230), height: Fill, gap: 10, bg: sunken, border_color: edge, overflow_y: Clip },
+layers_panel : Studio.State -> Tea.View(Studio.Msg)
+layers_panel = |{ document, selected, .. }| {
+	reveal = match document.layers.find_first_index(|layer| selected == Layer(layer.id)) {
+		Ok(at) => Row(at)
+		Err(_) => Nowhere
+	}
+	Ui.column(
+		{ label: "Layers", style: { ..panel, width: Px(230) } },
 		[
-			Gui.row({ width: Fill, font_size: caps_size, font_weight: 600, fg: ink_quiet }, [Gui.text("LAYERS (${state.document.shapes.len().to_str()})")]),
-			Gui.scroll({
-				label: "Layer list",
-				content: Gui.col({ label: "Layer rows", width: Fill, gap: 4 }, state.document.shapes.map(|shape| layer_row(shape, state.selected))),
-			}),
-		],
-	)
-
-	## A layer's name says what it is for, never what shape it is: "Title card"
-	## and "Accent" are rectangles and ellipses and read the same. The glyph is
-	## the only place the stage's two primitives are told apart in the list, so
-	## it carries meaning rather than repeating the caption beside it. Selection
-	## is already carried by the row's ground, so no second marker is drawn.
-	glyph_size = 16.U32
-	kind_glyph = |shape| {
-		art = match shape.kind {
-			Rectangle => rectangle_glyph
-			Ellipse => ellipse_glyph
-		}
-		Gui.row(
-			{ width: Px(26), padding: 0, gap: 0, justify: Center },
-			[
-				Gui.image({
-					label: "${Studio.kind_name(shape.kind)} layer",
-					bytes: art,
-					format: Svg,
-					width: Px(glyph_size),
-					height: Px(glyph_size),
-					min_width: Px(glyph_size),
-					min_height: Px(glyph_size),
-				}),
-			],
-		)
-	}
-
-	layer_row = |shape, selected| {
-		is_selected = selected == Some(shape.id)
-		Gui.row(
-			{ gap: 0, width: Fill, radius: 6, align: Center, bg: if is_selected row_selected else Default },
-			[
-				kind_glyph(shape),
-				Gui.button({
-					caption: shape.name,
-					label: "Select ${shape.name}",
-					on_press: |current, _| Gui.Action.update(Studio.select_shape(current, shape.id)),
-					width: Fill,
-					justify: Start,
-					padding: 8,
-					radius: 6,
-					font_size: body_size,
-
-					## At rest a layer row is its panel, not a slab of a different
-					## colour sitting beside its own glyph: the row and the control
-					## inside it have to read as one thing.
-					bg: if is_selected row_selected else Default,
-					hover_bg: row_hover,
-					active_bg: control_press,
-					fg: ink,
-				}),
-			],
-		)
-	}
-
-	inspector_panel = |selected_shape, state| {
-		rows : List(Gui.Elem(Studio.State))
-		rows = match selected_shape {
-			Err(_) => [
-				Gui.row({ width: Fill, font_size: name_size, fg: ink }, [Gui.text("No layer selected")]),
-				Gui.row({ width: Fill, font_size: label_size, fg: ink_quiet }, [Gui.text("Select a layer or press a shape on the stage.")]),
-			]
-			Ok(shape) => {
-				keys = state.document.keyframes.keep_if(|key| key.shape_id == shape.id).len()
-				[
-					Gui.row({ width: Fill, font_size: name_size, fg: ink }, [Gui.text(shape.name)]),
-					field("Kind", Studio.kind_name(shape.kind)),
-					field("Position", "${shape.x.to_str()}, ${shape.y.to_str()}"),
-					field("Size", "${shape.width.to_str()} × ${shape.height.to_str()}"),
-					field("Keyframes", keys.to_str()),
-				]
-			}
-		}
-		Gui.panel(
-			{ label: "Inspector", width: Px(230), height: Fill, gap: 10, bg: sunken, border_color: edge, overflow_y: Clip },
-			[
-				Gui.row({ width: Fill, font_size: caps_size, font_weight: 600, fg: ink_quiet }, [Gui.text("INSPECTOR")]),
-			].concat(rows).append(
-				Gui.row({ width: Fill, font_size: caps_size, fg: ink_quiet }, [Gui.text("Keyframes in document: ${state.document.keyframes.len().to_str()}")]),
+			Ui.text("Layers (${document.layers.len().to_str()})", { style: heading }),
+			Ui.list(
+				{ label: "Layer list", row_height: 38, reveal: reveal, style: { grow: Bool.True, gap: 0 } },
+				document.layers.map(|layer| layer_row(layer, selected == Layer(layer.id))),
 			),
-		)
-	}
-
-	## A field's value is set in a monospaced face because most of them are
-	## numbers that change while a person is dragging, and proportional digits
-	## make a position readout jitter as it counts.
-	field = |name, value| Gui.row(
-		{ width: Fill, gap: 8, align: Center },
-		[
-			Gui.row({ width: Px(76), fg: ink_quiet, font_size: label_size }, [Gui.text(name)]),
-			Gui.row({ grow: True, fg: ink, font_size: label_size, font_face: Monospace }, [Gui.text(value)]),
-		],
-	)
-
-	## Every button in the window is this button. A disabled control is drawn
-	## deliberately: the host's default would leave Undo at rest looking like a
-	## control that simply has not been pressed yet.
-	command = |caption, name, enabled, width, on_press| Gui.button({
-		caption,
-		label: name,
-		enabled,
-		on_press,
-		width,
-		padding: 10,
-		padding_top: Px(7),
-		padding_bottom: Px(7),
-		radius: 6,
-		font_size: body_size,
-		bg: control,
-		hover_bg: control_hover,
-		active_bg: control_press,
-		disabled_bg: control_off,
-		disabled_fg: control_off_ink,
-		fg: ink,
-	})
-
-	transport = |caption, name, on_press| command(caption, name, True, Px(96), on_press)
-
-	## The timeline draws a real track: ticks, a marker for every keyframe, and a
-	## playhead at the current frame. Pressing the track scrubs to that frame.
-	timeline_panel = |state, play_control| Gui.panel(
-		{ label: "Timeline", width: Fill, gap: 10, bg: sunken, border_color: edge },
-		[
-			Gui.row(
-				{ width: Fill, gap: 8, align: Center },
-				[
-					transport("−10", "Scrub backward", |current, _| Gui.Action.update(Studio.scrub_back(current))),
-					play_control,
-					transport("+10", "Scrub forward", |current, _| Gui.Action.update(Studio.scrub_forward(current))),
-					command("Add keyframe", "Add keyframe", True, Auto, |current, _| Gui.Action.update(Studio.add_keyframe(current))),
-					Gui.row({ width: Fill, grow: True }, []),
-
-					## The frame counter is the one number in the window that changes
-					## every fiftieth of a second while playback runs, so it is set in a
-					## fixed-width face; proportional digits make it twitch.
-					Gui.row({ font_size: read_size, fg: amber, font_face: Monospace }, [Gui.text(Studio.frame_status(state.frame))]),
-				],
-			),
-			Gui.canvas({
-				label: "Timeline track",
-				primitives: track_primitives(state),
-				on_pointer: Studio.timeline_pointer,
-				width: Px(1160),
-				height: Px(78),
-				bg: ground,
-				border_color: edge,
-				border_width: 1,
-				radius: 6,
-			}),
-			Gui.row({ label: "Timeline ticks", gap: 0, width: Px(1160), font_size: caps_size, font_face: Monospace, fg: ink_quiet }, major_ticks.map(|frame| Gui.row({ width: Px(191) }, [Gui.text(frame.to_str())])).append(Gui.text(Studio.last_frame.to_str()))),
-		],
-	)
-
-	## Labelled ticks, and the finer unlabelled ticks between them.
-	major_ticks : List(U32)
-	major_ticks = [0, 20, 40, 60, 80, 100]
-	all_ticks : List(U32)
-	all_ticks = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]
-
-	track_primitives = |state| {
-		head_x = Studio.frame_to_x(state.frame)
-		track = [
-			Gui.rectangle({ key: 1, label: "Track", x: Studio.track_x0, y: 20, width: 1144, height: 18, fill: raised, radius: 9 }),
-			Gui.rectangle({ key: 2, label: "Elapsed", x: Studio.track_x0, y: 20, width: I32.to_u32_wrap(head_x - Studio.track_x0), height: 18, fill: row_hover, radius: 9 }),
-		]
-		ticks = all_ticks.map(
-			|frame| {
-				x = Studio.frame_to_x(frame)
-				major = frame % 20 == 0
-				Gui.line({ key: 1000 + frame.to_u64(), label: "Tick ${frame.to_str()}", x1: x, y1: 44, x2: x, y2: if major 58 else 52, stroke: if major ink_quiet else 0x3c5058, stroke_width: 1 })
-			},
-		)
-		markers = state.document.keyframes.map(
-			|key| {
-				x = Studio.frame_to_x(key.frame)
-				Gui.rectangle({ key: 100000 + key.shape_id * 200 + key.frame.to_u64(), label: "Keyframe ${key.frame.to_str()}", x: x - 5, y: 60, width: 11, height: 11, fill: amber, radius: 2 })
-			},
-		)
-		playhead = [
-			Gui.rectangle({ key: 3, label: "Playhead head", x: head_x - 6, y: 2, width: 13, height: 10, fill: coral, radius: 2 }),
-			Gui.line({ key: 4, label: "Playhead", x1: head_x, y1: 2, x2: head_x, y2: 74, stroke: coral, stroke_width: 2 }),
-		]
-		track.concat(ticks).concat(markers).concat(playhead)
-	}
-
-	status_bar = |state| Gui.row(
-		{ label: "Status bar", width: Fill, padding: 10, gap: 8, bg: sunken, border_color: edge, border_width: 1, radius: 6, fg: ink_soft, font_size: label_size },
-		[
-			Gui.text(state.status),
 		],
 	)
 }
 
-primitive = |shape, selected| {
-	stroke : Gui.Color
-	stroke = if selected == Some(shape.id) 0x1d3557 else Default
-	stroke_width = if selected == Some(shape.id) 3 else 0
-	match shape.kind {
-		Rectangle => Gui.rectangle({ key: shape.id, label: shape.name, x: shape.x, y: shape.y, width: shape.width, height: shape.height, fill: Rgb(shape.color), stroke, stroke_width, radius: 8 })
-		Ellipse => Gui.ellipse({ key: shape.id, label: shape.name, x: shape.x, y: shape.y, width: shape.width, height: shape.height, fill: Rgb(shape.color), stroke, stroke_width })
+layer_row : Studio.Layer, Bool -> Tea.View(Studio.Msg)
+layer_row = |layer, on| {
+	icon = match layer.kind {
+		Rectangle => rectangle_picture
+		Ellipse => ellipse_picture
+	}
+	ground = if (on) Color.adaptive(0xd3e4ea, 0x2b4a57) else sunken
+	Ui.content_button(
+		{
+			key: Key(layer.id.to_str()),
+			label: "Select ${layer.name}",
+			on_press: Select(layer.id),
+			style: {
+				height: Px(38),
+				padding: 8,
+				gap: 10,
+				justify: Start,
+				align: Center,
+				bg: ground,
+				border_color: ground,
+				hover_bg: Color.adaptive(0xe1ebee, 0x35596a),
+				fg: ink,
+			},
+		},
+		[
+			Ui.image(icon, { label: "${Studio.kind_name(layer.kind)} layer", style: { width: Px(16), height: Px(16) } }),
+			Ui.text(layer.name, { style: { grow: Bool.True, text_overflow: Ellipsis } }),
+		],
+	)
+}
+
+rectangle_picture : Image.Image
+rectangle_picture = Image.from_bytes(rectangle_icon)
+
+ellipse_picture : Image.Image
+ellipse_picture = Image.from_bytes(ellipse_icon)
+
+inspector : Studio.State -> Tea.View(Studio.Msg)
+inspector = |state| {
+	keys = state.document.keys
+	about = match Studio.selected_layer(state) {
+		Err(_) => [
+			Ui.text("No layer selected", { style: { font_size: 17 } }),
+			Ui.text("Select a layer, or press a shape on the stage.", { style: { fg: quiet, font_size: 13 } }),
+		]
+		Ok(layer) => [
+			Ui.text(layer.name, { style: { font_size: 17 } }),
+			fact("Kind", Studio.kind_name(layer.kind)),
+			fact("Position", "${layer.x.to_str()}, ${layer.y.to_str()}"),
+			fact("Size", "${layer.width.to_str()} × ${layer.height.to_str()}"),
+			fact("Keyframes", keys.count_if(|key| key.layer == layer.id).to_str()),
+		]
+	}
+	Ui.column(
+		{ label: "Inspector", style: { ..panel, width: Px(230) } },
+		[Ui.text("Inspector", { style: heading })]
+			.concat(about)
+			.concat([Ui.text("Keyframes in document: ${keys.len().to_str()}", { style: { fg: quiet, font_size: 12 } })]),
+	)
+}
+
+fact : Str, Str -> Tea.View(Studio.Msg)
+fact = |name, value|
+	Ui.row(
+		{ style: { gap: 8, font_size: 13 } },
+		[
+			Ui.text(name, { style: { width: Px(76), fg: quiet } }),
+			# Digits of one width don't shift while a drag changes them.
+			Ui.text(value, { style: { font_face: Monospace } }),
+		],
+	)
+
+timeline : Studio.State -> Tea.View(Studio.Msg)
+timeline = |state| {
+	step = { ..control, width: Px(96) }
+	Ui.column(
+		{ label: "Timeline", style: panel },
+		[
+			Ui.row(
+				{ style: { align: Center } },
+				[
+					Ui.button("−10", { label: "Back ten frames", on_press: Back, style: step }),
+					if (state.playing) Ui.button("Pause", { on_press: Pause, style: step }) else Ui.button("Play", { on_press: Play, style: step }),
+					Ui.button("+10", { label: "Forward ten frames", on_press: Forward, style: step }),
+					Ui.button("Add keyframe", { on_press: AddKey, style: control }),
+					Ui.spacer(),
+					Ui.text(Studio.frame_words(state.frame), { style: { font_size: 15, font_face: Monospace, fg: amber } }),
+				],
+			),
+			Ui.canvas(track(state), { label: "Timeline track", on_pointer: Handled(|press| Track(press)), style: { width: Px(1160), height: Px(92) } }),
+		],
+	)
+}
+
+## Ticks with their numbers, a mark for each keyframe, and the frame shown.
+track : Studio.State -> List(Shape.Shape)
+track = |{ frame, document, .. }| {
+	here = Studio.place_of(frame)
+	line = |key, at, to, stroke, stroke_width| Shape.line({ key, x1: at, y1: 44, x2: at, y2: to, stroke, stroke_width })
+	bar = |key, width, fill| Shape.rect({ key, x: Studio.track_left, y: 20, width, height: 18, radius: 9, fill })
+	ticks = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map(
+		|at| {
+			x = Studio.place_of(at)
+			number = Shape.text({ key: "number ${at.to_str()}", x: (x - 15).max(0).min(1130), y: 74, width: 30, text: at.to_str(), align: if (at == 0) Start else if (at == 120) End else Center, fill: quiet })
+			if (at % 20 == 0) [line("tick ${at.to_str()}", x, 58, quiet, 1), number] else [line("tick ${at.to_str()}", x, 52, edge, 1)]
+		},
+	).join()
+	marks = document.keys.map(|key|
+		Shape.rect({ key: "key ${key.layer.to_str()} ${key.frame.to_str()}", label: "Keyframe ${key.frame.to_str()}", x: Studio.place_of(key.frame) - 5, y: 60, width: 11, height: 11, radius: 2, fill: amber }))
+	[
+		bar("track", Studio.track_width.to_u32_wrap(), Color.adaptive(0xdde6e9, 0x1d2c33)),
+		bar("elapsed", (here - Studio.track_left).to_u32_wrap(), Color.adaptive(0xa9c3cc, 0x35596a)),
+	]
+		.concat(ticks)
+		.concat(marks)
+		.concat([
+			Shape.rect({ key: "head", x: here - 6, y: 2, width: 13, height: 10, radius: 2, fill: coral }),
+			Shape.line({ key: "line", label: "Playhead", x1: here, y1: 2, x2: here, y2: 72, stroke: coral, stroke_width: 2 }),
+		])
+}
+
+figure : Studio.Layer, Bool -> Shape.Shape
+figure = |{ id, name, kind, x, y, width, height, color }, on| {
+	key = id.to_str()
+	stroke : Color.Color
+	stroke = if (on) 0x1d3557 else Default
+	stroke_width = if (on) 3 else 1
+	match kind {
+		Rectangle => Shape.rect({ key, label: name, x, y, width, height, radius: 8, fill: Rgb(color), stroke, stroke_width })
+		Ellipse => Shape.ellipse({ key, label: name, x, y, width, height, fill: Rgb(color), stroke, stroke_width })
 	}
 }

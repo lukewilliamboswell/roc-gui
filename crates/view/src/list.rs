@@ -79,9 +79,9 @@ impl List {
         let count = number(tree, key, "count").unwrap_or(start + rows.len());
         if *self.rows != rows || self.start != start || self.count != count {
             let top = self.state.logical_scroll_top();
-            let anchor = self
-                .row(top.item_ix)
-                .filter(|_| top.item_ix > 0 || top.offset_in_item > px(0.));
+            let at_start = top.item_ix == 0 && top.offset_in_item <= px(0.);
+            let anchor = self.row(top.item_ix).filter(|_| !at_start);
+            let old = self.rows.clone();
             let (from, to, fresh) = self.differ(&rows, start, count);
             if from < to || fresh > 0 {
                 self.state.splice(from..to, fresh);
@@ -99,6 +99,13 @@ impl List {
                 self.state.scroll_to(ListOffset {
                     item_ix: index,
                     offset_in_item: top.offset_in_item,
+                });
+            } else if at_start || !old.iter().any(|row| self.index.contains_key(row)) {
+                // These are other rows, of which none says how far the list
+                // moved.
+                self.state.scroll_to(ListOffset {
+                    item_ix: top.item_ix.min(count.saturating_sub(1)),
+                    offset_in_item: px(0.),
                 });
             }
         }

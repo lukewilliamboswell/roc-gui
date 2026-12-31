@@ -216,6 +216,35 @@ impl Shared {
         let _ = self.app.update(cx, |view, cx| view.redraw(key, cx));
     }
 
+    /// The editor of a field, which is there before a frame shows the field. It
+    /// lives as long as the node.
+    pub fn editor(self: &Rc<Self>, key: Key, node: &Node, cx: &mut App) -> Entity<Editor> {
+        if let Some(editor) = self.editors.borrow().get(&key) {
+            return editor.clone();
+        }
+        let many = vocabulary::tag(node) == "gui-text-area";
+        let focus = self.focus(key, cx);
+        let text = node.attr("value").unwrap_or_default();
+        let editor = cx.new(|_| {
+            let mut editor = Editor::new(key, self.clone(), focus, many, text);
+            let still = self.still.as_ref();
+            if let Some(held) = still.and_then(|still| still.editors.get(&key)) {
+                editor.resume(held);
+            }
+            editor
+        });
+        // Its news, such as a moved caret, is news of the part around it.
+        let shared = Rc::downgrade(self);
+        cx.observe(&editor, move |_, cx| {
+            if let Some(shared) = shared.upgrade() {
+                shared.redraw(key, cx);
+            }
+        })
+        .detach();
+        self.editors.borrow_mut().insert(key, editor.clone());
+        editor
+    }
+
     /// Drop what is held for a node that is gone.
     pub fn forget(&self, key: Key) {
         self.places.borrow_mut().remove(&key);
@@ -354,6 +383,7 @@ impl<'a> Draw<'a> {
     }
 
     fn part(&self, key: Key, node: &Node, around: Around, cx: &mut App) -> AnyElement {
+        self.shared.made.add_part();
         let mut style = StyleRefinement::default();
         look::outer(&mut style, node, around);
         let known = self.shared.parts.borrow().get(&key).cloned();
@@ -619,8 +649,9 @@ impl<'a> Draw<'a> {
                 shared.say(key, "pointer", word, window, cx);
             }));
         }
+        let focus = extras.ring.as_ref().map(|ring| ring.focus.clone());
         let child = match pressed {
-            Some(pressed) => self.grip((key, 0), extras.cursor, pressed, element),
+            Some(pressed) => self.grip((key, 0), focus, extras.cursor, pressed, element),
             None => element.into_any_element(),
         };
         Frame {
@@ -636,6 +667,7 @@ impl<'a> Draw<'a> {
     pub fn grip(
         &self,
         id: GripId,
+        focus: Option<FocusHandle>,
         cursor: Option<CursorStyle>,
         pressed: Pressed,
         child: impl IntoElement,
@@ -643,6 +675,7 @@ impl<'a> Draw<'a> {
         Grip {
             id,
             shared: self.shared.clone(),
+            focus,
             cursor,
             pressed,
             child: child.into_any_element(),

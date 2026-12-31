@@ -199,6 +199,10 @@ together share one turn:
 | `frame-views`
 | The most views that one frame drew. A view that has no news is not drawn.
 
+| `frame-parts`
+| The most views that one frame placed inside those it drew, with or without
+news. Placing one that has no news is cheap, but not free.
+
 | `allocations`, `allocated-bytes`
 | What Roc allocated on the page's thread.
 

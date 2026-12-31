@@ -13,11 +13,12 @@ Growth := [].{
 	Fit : [Holds, Exceeds(Str)]
 
 	## The problems of one action, from its counters at each size. A counter
-	## that some run did not measure says nothing.
+	## that some run did not measure says nothing. An action without a
+	## turn or an element drawn did nothing.
 	step : { declared : Declared, sizes : Three, small : List((Str, U64)), medium : List((Str, U64)), large : List((Str, U64)) } -> List(Str)
 	step = |{ declared, sizes, small, medium, large }| {
 		count = |counts, name| counts.find_first(|(known, _)| known == name).map_ok(|(_, n)| n)
-		if [small, medium, large].any(|counts| (count(counts, "turns") ?? 0) == 0) {
+		if [small, medium, large].any(|counts| (count(counts, "turns") ?? 0) == 0 and (count(counts, "frame-elements") ?? 0) == 0) {
 			return ["the action before did nothing at one of the sizes, so its cost can't be fitted"]
 		}
 		small.keep_oks(
@@ -155,3 +156,12 @@ expect Growth.step({ declared: Constant, sizes, small: [("turns", 1), ("commands
 
 # What one run did not measure is not judged.
 expect Growth.step({ declared: Constant, sizes, small: [("turns", 1), ("allocations", 9)], medium: [("turns", 1)], large: [("turns", 1), ("allocations", 900)] }) == []
+
+drew = |n| [("turns", 0), ("frame-elements", n)]
+
+# A scroll costs what it draws, though it asks nothing of the application.
+expect Growth.step({ declared: Linear, sizes, small: drew(20), medium: drew(200), large: drew(2000) }) == []
+
+expect Growth.step({ declared: Constant, sizes, small: drew(20), medium: drew(200), large: drew(2000) }).len() == 1
+
+expect Growth.step({ declared: Constant, sizes, small: drew(20), medium: drew(0), large: drew(20) }).len() == 1

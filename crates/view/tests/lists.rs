@@ -182,7 +182,7 @@ fn the_program_goes_with_its_window() {
     let mut bench = Bench::new(&page(0, 40), rows());
     seen(&mut bench);
     let Bench {
-        mut cx,
+        cx,
         window,
         heard,
         ..
@@ -239,4 +239,38 @@ fn a_list_of_tall_rows_asks_for_a_few() {
     let count: u32 = count.parse().unwrap();
     assert_eq!(start, "0");
     assert!((8..=20).contains(&count), "asked for {count}");
+}
+
+/// A search and its end: the rows that are left and those that return say
+/// nothing about where the list was.
+#[test]
+fn a_list_at_its_start_stays_there_when_it_gets_longer() {
+    let mut bench = Bench::new(&page(0, 40), |_, handler, _| {
+        let mut out = Commands::new();
+        match handler {
+            11 => {
+                for index in (0..40).filter(|index| *index != 5) {
+                    out.remove(100 + 4 * index);
+                }
+                out.attr(2, "count", Some("1"));
+            }
+            12 => {
+                for index in 0..5 {
+                    row(&mut out, index, 120);
+                }
+                for index in 6..40 {
+                    row(&mut out, index, 0);
+                }
+                out.attr(2, "count", Some(&COUNT.to_string()));
+            }
+            _ => {}
+        }
+        out
+    });
+    let before = seen(&mut bench);
+    assert_eq!(before[0], (0, 0.));
+    bench.tell(2, 11, &[]);
+    assert_eq!(seen(&mut bench), [(5, 0.)]);
+    bench.tell(2, 12, &[]);
+    assert_eq!(seen(&mut bench), before);
 }
