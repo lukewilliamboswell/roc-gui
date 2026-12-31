@@ -175,7 +175,15 @@ met = |op, lines| {
 		one(at)?
 		if (values(lines, key).first() == Ok(want)) Ok({}) else Err("expected ${Spec.show_loc(at)} ${message}")
 	}
+	outside = |what, want|
+		match values(lines, "text") {
+			[saw, ..] => if (saw == want) Ok({}) else Err("expected ${what} to be ${Sexp.quote(want)}, saw ${Sexp.quote(saw)}")
+			[] => Err("expected ${what} to be ${Sexp.quote(want)}, but there is none")
+		}
 	match op {
+		ExpectFile(path, want) => outside("the text of ${Sexp.quote(path)}", want)
+		ExpectClipboard(want) => outside("the clipboard", want)
+		ExpectOpened(want) => outside("what was opened last", want)
 		ExpectVisible(at) => property(at, "shown", "true", "to be visible, but it is outside the window")
 		ExpectAbsent(at) => if (count == 0) Ok({}) else Err("expected no ${Spec.show_loc(at)}, saw ${count.to_str()}")
 		ExpectCount(at, want) => if (count == want) Ok({}) else Err(with_nearest("expected ${want.to_str()} of ${Spec.show_loc(at)}, saw ${count.to_str()}", if (count == 0) lines else []))
@@ -251,6 +259,9 @@ expect told("(expect-disabled (button) true)", found) == ["expected (button) to 
 expect told("(expect-absent (button \"Save\"))", found) == ["expected no (button \"Save\"), saw 1"]
 expect told("(expect-visible (button \"Svae\"))", ["count 0", "wanted Svae", "candidate Open", "candidate Save"]) == ["expected one (button \"Svae\"), saw none; the nearest are \"Save\", \"Open\""]
 expect told("(expect-work (turns = 1) (commands <= 4) (allocations <= 9))", ["turns 1", "commands 5"]) == ["expected commands <= 4, saw 5, expected allocations <= 9, saw no measurement (the step before did turns 1, commands 5)"]
+expect told("(expect-clipboard \"a\")", ["text a"]) == []
+expect told("(expect-file \"n\" \"a\")", ["text b"]) == ["expected the text of \"n\" to be \"a\", saw \"b\""]
+expect told("(expect-opened \"a\")", ["nothing"]) == ["expected what was opened last to be \"a\", but there is none"]
 expect told("(expect-dump (window (text \"1\")))", ["(window", "  (text \"2\"))"]).first().map_ok(|message| message.starts_with("at window/text#1: expected \"1\", saw \"2\"")) == Ok(Bool.True)
 
 ## An action that could not be done is a failure at its own place, and the

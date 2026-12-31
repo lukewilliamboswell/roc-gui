@@ -110,7 +110,7 @@ record! = |{ path, specs, window, opt, output }| {
 			file = unused!("${folder}/person", 1)
 			full = Path.absolute!(Path.utf8(file)) ? |_| App.unusable("can't use the directory ${folder}")
 			Stdout.line!("recording ${file} until you close the window")?
-			code = ended!(Cmd.new(OsStr.from_str(program)).args(["--record", full.display()].map(OsStr.from_str)).cwd(Path.utf8(found.folder)).inherit_stdio())?
+			code = ended!(Cmd.new(OsStr.from_str(program)).args(["--record", full.display()].concat(App.assets!(found)).map(OsStr.from_str)).cwd(Path.utf8(found.folder)).inherit_stdio())?
 			Stdout.line!("read it with `gui observe query ${file}`")?
 			return Ok(code)
 		}
@@ -203,7 +203,7 @@ launch! = |found, program, opt, running| {
 			}
 			App.install!(program)?
 			Stdout.line!("built ${found.name} in ${seconds!(began)}")?
-			match Cmd.new(OsStr.from_str(program)).cwd(Path.utf8(found.folder)).inherit_stdio().spawn!() {
+			match Cmd.new(OsStr.from_str(program)).args(App.assets!(found).map(OsStr.from_str)).cwd(Path.utf8(found.folder)).inherit_stdio().spawn!() {
 				Ok(child) => Ok([child])
 				Err(CmdErr(error)) => Err(App.defect("the application did not start: ${error.to_str()}"))
 				Err(Interrupted) => Err(Interrupted)

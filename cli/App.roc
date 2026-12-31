@@ -48,6 +48,14 @@ App := [].{
 		Ok(plain(Path.canonicalize!(cwd) ?? cwd))
 	}
 
+	## The host's option for the files that an application ships, which are
+	## beside its source.
+	assets! : Found => List(Str)
+	assets! = |{ folder, .. }| {
+		assets = "${folder}/assets"
+		if (Path.is_dir!(Path.utf8(assets)) ?? Bool.False) ["--assets", assets] else []
+	}
+
 	program! : Found => Try(Str, _)
 	program! = |{ key, .. }| Ok("${App.here!()?}/${Command.made}/build/${key}${exe!()}")
 
