@@ -439,7 +439,7 @@ FileInternal := [].{
 		to_hash : _
 	}
 
-	## What the host is told a panel takes: a line for each filter, an ending
+	## What the host is told a dialog takes: a line for each filter, an ending
 	## with its dot.
 	filter_words : List(FileFilter) -> Str
 	filter_words = |filters|

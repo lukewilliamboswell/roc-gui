@@ -1,10 +1,10 @@
 import WorkerRuntime
 
-## The macOS program: a runtime driver paired with its registered worker tasks.
+## A program: a runtime driver paired with its registered worker tasks.
 ## Both `Tea.program` and `Signals.program*` construct a `Program`.
 Program := [].{
 
-	## Runtime operations that the macOS host drives through `platform/main.roc`.
+	## Runtime operations that the host drives through `platform/main.roc`.
 	Driver(state) : {
 		version : U32,
 		keys : () -> List(U8),
@@ -29,7 +29,7 @@ Program := [].{
 		settle : Box(state), List(U8), List(U8) -> HostStep(state),
 	}
 
-	## A macOS program bound to a runtime driver and its worker catalogue.
+	## A program bound to a runtime driver and its worker catalogue.
 	Program(state) : ProgramValue(state)
 
 	## Construct a program directly from a runtime driver.

@@ -194,7 +194,7 @@ settle_for_host : Handle, List(U8), List(U8) -> Step
 settle_for_host = |boxed, buf, wbuf| (Program.host(main).settle)(boxed, buf, wbuf)
 
 ## A worker instance's job
-## (see `docs/architecture-services.adoc#workers`): run the task named in the payload
+## (see `docs/workers.adoc`): run the task named in the payload
 ## (`name:str input:rest`) with the handles the host minted for the job's
 ## files, which move into Roc with the call, and return its answer,
 ## `n:u32 (token:u64)* output:rest`. The engine gets the platform's hosted
@@ -203,7 +203,7 @@ settle_for_host = |boxed, buf, wbuf| (Program.host(main).settle)(boxed, buf, wbu
 work_for_host! : List(U8), List(Box(U64)) => List(U8)
 work_for_host! = |payload, handles| WorkerRuntime.work!(Program.workers(main), Effects.job, payload, handles)
 
-## A worker instance's preparation (see `docs/architecture-services.adoc#workers`): run the preparation named in
+## A worker instance's preparation (see `docs/workers.adoc`): run the preparation named in
 ## `prep:str init:rest` with the handles of its files and return the state
 ## the instance keeps, which the host owns until a job runs a task on it or
 ## the instance forgets it, and whether it is only the preparation's error.
