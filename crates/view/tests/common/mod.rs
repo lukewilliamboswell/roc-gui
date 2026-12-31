@@ -54,7 +54,11 @@ fn batch(commands: &Commands) -> Vec<u8> {
 
 struct Strict {
     command: bool,
+    faults: Faults,
 }
+
+/// What stopped the application, once a test says that it expects a fault.
+type Faults = Rc<RefCell<Option<Vec<String>>>>;
 
 impl Host for Strict {
     fn perform(&self, effect: Effect, _: &mut App) {
@@ -62,7 +66,10 @@ impl Host for Strict {
     }
 
     fn fault(&self, reason: &str, _: &mut App) {
-        panic!("{reason}");
+        match &mut *self.faults.borrow_mut() {
+            Some(faults) => faults.push(reason.into()),
+            None => panic!("{reason}"),
+        }
     }
 
     fn primary_is_command(&self) -> bool {
@@ -74,6 +81,7 @@ pub struct Bench {
     pub cx: TestAppContext,
     pub window: WindowHandle<AppView>,
     pub heard: Heard,
+    faults: Faults,
 }
 
 impl Bench {
@@ -91,6 +99,7 @@ impl Bench {
         mut answer: impl FnMut(u32, u32, &[u8]) -> Commands + 'static,
     ) -> Self {
         let heard = Heard::default();
+        let faults = Faults::default();
         let script = Script {
             mount: batch(mount),
             heard: heard.clone(),
@@ -106,16 +115,31 @@ impl Bench {
                 cx.new(|cx| {
                     AppView::new(
                         Rc::new(RefCell::new(session)),
-                        Rc::new(Strict { command }),
+                        Rc::new(Strict {
+                            command,
+                            faults: faults.clone(),
+                        }),
                         window,
                         cx,
                     )
                 })
             })
             .unwrap();
-        let mut bench = Self { cx, window, heard };
+        let mut bench = Self {
+            cx,
+            window,
+            heard,
+            faults,
+        };
         bench.draw();
         bench
+    }
+
+    /// Do something that stops the application, and answer what it says.
+    pub fn stopped(&mut self, act: impl FnOnce(&mut Self)) -> Vec<String> {
+        *self.faults.borrow_mut() = Some(Vec::new());
+        act(self);
+        self.faults.borrow().clone().unwrap()
     }
 
     pub fn draw(&mut self) {
