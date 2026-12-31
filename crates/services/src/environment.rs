@@ -301,7 +301,7 @@ mod tests {
         let order = Arc::new(Order::default());
         let storage = Rc::new(Storage::open(
             &declared,
-            Box::new(crate::on_disk::OnDisk::open(false, &place, order)?),
+            Box::new(crate::on_disk::OnDisk::open(false, Some(&place), order)?),
             outbox.clone(),
         )?);
         let time = match surroundings {

@@ -4,9 +4,9 @@
 use gpui::{
     App, AppContext, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, TestAppContext, WindowHandle, point, px, size,
+    ScrollEvent, Task, TestAppContext, WindowHandle, point, px, size,
 };
-use roc_gui_view::{AppView, Host};
+use roc_gui_view::{AppView, Files, Given, Host};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::build::Commands;
 use roc_gui_wire::session::{Program, Session};
@@ -36,8 +36,8 @@ impl Program for Script {
         (self.answer)(node, handler, payload)
     }
 
-    fn handles(&mut self, _: u32, _: u32, _: &[u8], _: &[u64]) -> Vec<u8> {
-        unreachable!()
+    fn handles(&mut self, node: u32, handler: u32, record: &[u8], _: &[u64]) -> Vec<u8> {
+        self.event(node, handler, record)
     }
 
     fn collect(&mut self, _: u64, _: &[u8], _: &[u64]) {
@@ -56,6 +56,7 @@ fn batch(commands: &Commands) -> Vec<u8> {
 
 struct Strict {
     command: bool,
+    files: bool,
     faults: Faults,
 }
 
@@ -72,6 +73,20 @@ impl Host for Strict {
             Some(faults) => faults.push(reason.into()),
             None => panic!("{reason}"),
         }
+    }
+
+    fn may_take_files(&self) -> bool {
+        self.files
+    }
+
+    /// The record names what a real host would open.
+    fn receive(&self, files: Files, cx: &mut App) -> Task<Result<Given, String>> {
+        let record = format!("{:?} {:?} {}", files.paths, files.filters, files.folders);
+        let given = Given {
+            record: record.into_bytes(),
+            handles: Box::new(Vec::new),
+        };
+        cx.spawn(async move |_| Ok(given))
     }
 
     fn primary_is_command(&self) -> bool {
@@ -94,9 +109,26 @@ impl Bench {
         Self::with(false, mount, answer)
     }
 
+    /// An application that may have files.
+    pub fn with_files(
+        mount: &Commands,
+        answer: impl FnMut(u32, u32, &[u8]) -> Commands + 'static,
+    ) -> Self {
+        Self::make(false, true, mount, answer)
+    }
+
     /// Say whether the person's primary shortcut key is Command.
     pub fn with(
         command: bool,
+        mount: &Commands,
+        answer: impl FnMut(u32, u32, &[u8]) -> Commands + 'static,
+    ) -> Self {
+        Self::make(command, false, mount, answer)
+    }
+
+    fn make(
+        command: bool,
+        files: bool,
         mount: &Commands,
         mut answer: impl FnMut(u32, u32, &[u8]) -> Commands + 'static,
     ) -> Self {
@@ -119,6 +151,7 @@ impl Bench {
                         Rc::new(RefCell::new(session)),
                         Rc::new(Strict {
                             command,
+                            files,
                             faults: faults.clone(),
                         }),
                         window,

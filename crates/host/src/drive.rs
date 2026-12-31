@@ -9,13 +9,13 @@ use crate::pace::{self, Press};
 use crate::run::Native;
 use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, world};
 use gpui::{
-    AppContext, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, Size, Window, WindowHandle, point, px,
+    AppContext, AsyncApp, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, ScrollDelta, ScrollEvent, Size, Window, WindowHandle, point, px,
 };
 use roc_gui_observe::{SpecStep, SpecWork};
 use roc_gui_view::steps::{self, Found, Line, Locator, Seen, Step, World, escape, outline};
-use roc_gui_view::{AppView, Held, semantics};
+use roc_gui_view::{AppView, Held, Host, semantics};
 use roc_gui_wire::session::Session;
 use roc_gui_workers::counters::COUNTERS;
 use std::cell::RefCell;
@@ -186,6 +186,9 @@ fn names(found: &Found) -> Vec<String> {
         .collect()
 }
 
+/// Everything that a picture of the window needs.
+type Sight = (Rc<RefCell<Session>>, Held, Size<Pixels>);
+
 impl Driver<'_> {
     async fn begin(&mut self, film: Option<PathBuf>) -> Result<(), Trouble> {
         self.drawn().await?;
@@ -198,8 +201,7 @@ impl Driver<'_> {
         Ok(())
     }
 
-    /// Everything that a picture of the window needs.
-    fn now(&mut self) -> Result<(Rc<RefCell<Session>>, Held, Size<Pixels>), Trouble> {
+    fn now(&mut self) -> Result<Sight, Trouble> {
         self.window
             .update(self.cx, |view, window, cx| {
                 let session = view.session().clone();
@@ -417,6 +419,47 @@ impl Driver<'_> {
                         crate::run::deliver(self.native, view, window, cx);
                     })
                     .map_err(|error| Trouble::Defect(error.to_string()))?;
+                self.show_end(pace::AFTER).await?;
+            }
+            Step::DropFiles(at, files) => {
+                let position = self.middle(at)?;
+                if let Some(film) = &mut self.film {
+                    film.glide(position);
+                }
+                let outer = self.native.outer.as_ref();
+                let outer = outer.expect("a run with steps has one");
+                let paths = files.iter().map(|path| outer.there(path));
+                let paths = ExternalPaths(paths.collect::<Result<_, _>>()?);
+                for event in [
+                    FileDropEvent::Entered { position, paths },
+                    FileDropEvent::Pending { position },
+                    FileDropEvent::Submit { position },
+                ] {
+                    // The zone shows that files are over it.
+                    self.show(pace::PRESS).await?;
+                    self.send(PlatformInput::FileDrop(event))?;
+                }
+                self.show_end(pace::AFTER).await?;
+            }
+            Step::PasteFiles(files) => {
+                let outer = self.native.outer.as_ref();
+                let outer = outer.expect("a run with steps has one");
+                let paths = files.iter().map(|path| outer.there(path));
+                outer.copied.replace(paths.collect::<Result<_, _>>()?);
+                let keys = if self.native.primary_is_command() {
+                    "cmd-v"
+                } else {
+                    "ctrl-v"
+                };
+                let keystroke = Keystroke::parse(keys).expect("a keystroke");
+                self.send(PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }))?;
+                self.send(PlatformInput::KeyUp(KeyUpEvent { keystroke }))?;
+                // What a later press pastes is another text or file.
+                outer.copied.take();
                 self.show_end(pace::AFTER).await?;
             }
             Step::World(world) => return self.world(world).await,

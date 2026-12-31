@@ -300,6 +300,41 @@ fn a_wheel_down_does_not_scroll_across() {
     assert!(after.origin.y < before.origin.y);
 }
 
+/// The bar along the bottom lies over nothing that a person has to press, and
+/// takes no room once everything fits.
+#[test]
+fn the_last_row_is_above_the_bar_across() {
+    let mut mount = Commands::new();
+    mount
+        .element(1, 0, 0, "gui-window")
+        .element(2, 1, 0, "gui-scroll")
+        .attr(2, "axis", Some("across"))
+        .attr(2, "height", Some("100"))
+        .element(3, 2, 0, "gui-list")
+        .attr(3, "gap", Some("0"))
+        .attr(3, "min-width", Some("4000"))
+        .attr(3, "height", Some("fill"));
+    for id in 10..20 {
+        mount
+            .element(id, 3, 0, "gui-row")
+            .attr(id, "height", Some("40"));
+    }
+    let mut bench = Bench::new(&mount, |_, _, _| {
+        let mut out = Commands::new();
+        out.attr(3, "min-width", None);
+        out
+    });
+    bench.draw();
+    assert_eq!(bench.place(3).unwrap().size.height, px(88.));
+    bench.wheel(point(px(50.), px(50.)), 4000.);
+    bench.draw();
+    assert_eq!(bench.place(19).unwrap().bottom(), px(88.));
+    assert_eq!(bench.reachable(19).unwrap().size.height, px(40.));
+    bench.tell(3, 7, &[]);
+    bench.draw();
+    assert_eq!(bench.place(3).unwrap().size.height, px(100.));
+}
+
 /// What a scroll hides lies over what is below the scroll, where a click would
 /// land on something else.
 #[test]
@@ -319,7 +354,10 @@ fn what_a_scroll_hides_is_out_of_reach() {
     }
     let mut bench = Bench::new(&mount, |_, _, _| Commands::new());
     bench.draw();
-    assert_eq!(bench.reachable(10), bench.place(10));
+    // The scrollbar lies over the end of the row.
+    let mut free = bench.place(10).unwrap();
+    free.size.width -= px(12.);
+    assert_eq!(bench.reachable(10), Some(free));
     // Half of the third row is in sight, and none of the fourth.
     assert_eq!(bench.reachable(12).unwrap().size.height, px(20.));
     assert!(bench.place(13).is_some());
@@ -328,5 +366,6 @@ fn what_a_scroll_hides_is_out_of_reach() {
     bench.wheel(point(px(50.), px(50.)), 40.);
     bench.draw();
     assert_eq!(bench.reachable(10), None);
-    assert_eq!(bench.reachable(12), bench.place(12));
+    free.origin.y = bench.place(12).unwrap().origin.y;
+    assert_eq!(bench.reachable(12), Some(free));
 }

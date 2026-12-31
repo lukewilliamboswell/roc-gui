@@ -14,9 +14,13 @@ const MOST_TRIES = 20;
 const MOST_IDLE = 4;
 
 export class Jobs {
-  /** @param {WebAssembly.Module} module the application's */
-  constructor(module) {
-    this.setup = { module, started: performance.timeOrigin + performance.now() };
+  /**
+   * @param {WebAssembly.Module} module the application's
+   * @param {Map<string, string>} assets the media types of the files that it
+   *   ships, by their paths
+   */
+  constructor(module, assets) {
+    this.setup = { module, assets, started: performance.timeOrigin + performance.now() };
     this.idle = [];
     this.waiting = [];
     this.running = new Map();

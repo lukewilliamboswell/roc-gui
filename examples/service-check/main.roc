@@ -53,7 +53,7 @@ Desk : [Copy, OpenSite, WriteMail, OpenBadly, OpenFile, ShowFile, Unsaved, Quit,
 
 Disk : [Choose, ChooseFolder, Save, Read, Digest, Watch, Store, Stored, Remove, Remember, Remembered, ForgetFile, Asset]
 
-Job : [Count, Service, System, List, Inside, Escape, Database, OpenDatabase, StoreInJob]
+Job : [Count, Service, System, List, Inside, Escape, Database, OpenDatabase, StoreInJob, ReadAsset]
 
 ## The port of the discard service, which few machines run.
 service_port : U16
@@ -85,7 +85,7 @@ main : Tea.Program(Model, Msg)
 main = Tea.program_boot(
 	{ storage_keys: ["note"], session_keys: ["draft"], env_vars: ["SERVICE_CHECK_NAME"], media: [dark] },
 	{ init, update, view, subscriptions },
-).with_workers([
+).with_id("roc-gui.examples.service-check").with_workers([
 	check.registration(),
 	ask.registration(),
 	read.registration(),
@@ -95,6 +95,7 @@ main = Tea.program_boot(
 	database.registration(),
 	open_database.registration(),
 	store.registration(),
+	read_asset.registration(),
 	count.registration(),
 ])
 
@@ -255,6 +256,18 @@ round_trip! = || {
 	}
 	Ok("${text.split_on("\n").len().to_str()} lines, then ${after}")
 }
+
+## A job opens the shipped file by itself.
+read_asset : Worker.Task({}, Str, Worker.Never)
+read_asset = Worker.task({
+	name: "roc-gui/service-check/read-asset",
+	run!: |{}| Ok(
+		match Files.asset!("data/words.txt") {
+			Ok(file) => "The job read ${file.name()}, ${file.mime()}: ${Str.inspect(file.contents_utf8!({}))}"
+			Err(problem) => "The job has no asset: ${Str.inspect(problem)}"
+		},
+	),
+})
 
 ## One update each tenth of a second. Between two of them the job waits.
 count : Worker.StreamTask(U64, U64, [WrongContext])
@@ -504,6 +517,7 @@ work = |model, act| {
 		Database => job(database.ask({}))
 		OpenDatabase => with_file(model, |file| job(open_database.ask(file)))
 		StoreInJob => job(store.ask({}))
+		ReadAsset => job(read_asset.ask({}))
 	}
 }
 
@@ -521,11 +535,11 @@ view = |model|
 			group("Leaving", [("Unsaved", Desk(Unsaved)), ("Quit", Desk(Quit)), ("Quit now", Desk(QuitNow))]),
 			group("Files", [("Choose files", Disk(Choose)), ("Choose a folder", Disk(ChooseFolder)), ("Save a copy", Disk(Save)), ("Read", Disk(Read)), ("Digest", Disk(Digest)), ("Watch", Disk(Watch))]),
 			group("Kept files", [("Store", Disk(Store)), ("Stored", Disk(Stored)), ("Remove", Disk(Remove)), ("Remember", Disk(Remember)), ("Remembered", Disk(Remembered)), ("Forget the file", Disk(ForgetFile)), ("Asset", Disk(Asset))]),
-			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("Database", Job(Database)), ("Store in a job", Job(StoreInJob))]),
+			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("Database", Job(Database)), ("Store in a job", Job(StoreInJob)), ("Asset in a job", Job(ReadAsset))]),
 			group("Jobs with files", [("List", Job(List)), ("Step inside", Job(Inside)), ("Escape", Job(Escape)), ("Open as database", Job(OpenDatabase))]),
 		],
 	)
 
 group : Str, List((Str, Msg)) -> Tea.View(Msg)
 group = |label, buttons|
-	Ui.row({ label, style: { gap: 10 } }, buttons.map(|(name, msg)| Ui.button(name, { on_press: msg })))
+	Ui.row({ label, style: { gap: 10, wrap: Bool.True } }, buttons.map(|(name, msg)| Ui.button(name, { on_press: msg })))

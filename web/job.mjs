@@ -8,6 +8,8 @@
 // neither is possible, a job that waits ends with the answer for an
 // unavailable service.
 
+import { assetUrl } from "./assets.mjs";
+
 const decoder = new TextDecoder();
 const reader = new FileReaderSync();
 const canSuspend = "Suspending" in WebAssembly;
@@ -18,6 +20,8 @@ const MOST_UPDATES = 256;
 const MOST_BYTES = 65_536;
 
 let module;
+/** The media types of the files that the application ships, by their paths. */
+let assets;
 /** When the application started, on the clock that all its workers share. */
 let started;
 /** What the page has read, as two sums that only grow. */
@@ -32,6 +36,8 @@ function imports(job) {
   const bytes = (at, length) => new Uint8Array(exports.memory.buffer, at >>> 0, length >>> 0);
   let updates = 0;
   let size = 0;
+  /** The file that the job asked for last. */
+  let asset;
   const isFull = () =>
     updates - Atomics.load(read, 0) >= MOST_UPDATES || size - Atomics.load(read, 1) >= MOST_BYTES;
 
@@ -94,6 +100,29 @@ function imports(job) {
           return 1;
         }
       },
+      job_asset: (at, length) => {
+        const path = decoder.decode(bytes(at, length));
+        if (!assets.has(path)) return -1;
+        // A web worker may wait for this, and so the job needs no other way to.
+        const request = new XMLHttpRequest();
+        request.open("GET", assetUrl(path), false);
+        request.responseType = "arraybuffer";
+        try {
+          request.send();
+        } catch {
+          return -2;
+        }
+        if (!request.response || request.status < 200 || request.status > 299) return -2;
+        const mime = new TextEncoder().encode(`${assets.get(path)}\0`);
+        asset = new Uint8Array(mime.length + request.response.byteLength);
+        asset.set(mime);
+        asset.set(new Uint8Array(request.response), mime.length);
+        return asset.length;
+      },
+      job_take_asset: (at) => {
+        bytes(at, asset.length).set(asset);
+        asset = undefined;
+      },
       job_say: (at, length) => console.error(`roc-gui: worker task ${job.task}: ${decoder.decode(bytes(at, length))}`),
     },
   };
@@ -140,7 +169,7 @@ async function run(job) {
 }
 
 onmessage = ({ data }) => {
-  if (data.module) ({ module, started } = data);
+  if (data.module) ({ module, assets, started } = data);
   if (data.order) run(data).catch((error) => postMessage({ failure: 7, reason: String(error) }));
   if (data.took) {
     Atomics.add(read, 0, data.took[0]);

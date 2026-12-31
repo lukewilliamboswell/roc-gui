@@ -16,7 +16,7 @@ grants : Grants.Config
 grants = Grants.none
 
 main : App.Program(_)
-main = Signals.program_store({ storage_keys: Settings.keys }, start, |_boot| view)
+main = Signals.program_store({ storage_keys: Settings.keys }, start, |_boot| view).with_id("roc-gui.examples.settings-center")
 
 Window := [Window]
 

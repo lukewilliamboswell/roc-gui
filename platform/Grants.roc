@@ -61,13 +61,13 @@ Grants := [].{
 	cmd : { programs : List(Str) } -> Grant
 	cmd = |{ programs }| GrantHost.cmd(programs)
 
-	## Take files that the person gives: `Ui.file_button`, `Ui.drop_zone`,
-	## `Ui.paste_files`, `Files.pick_files`, `Files.pick_folder` and `Files.save_file`. The app gets
+	## Take files that the person gives: `Ui.drop_zone`, `Ui.paste_files`,
+	## `Files.pick_files`, `Files.pick_folder` and `Files.save_file`. The app gets
 	## handles to what the person chose. A folder gives it everything inside, also
 	## what is put there later. `Workspace.show_in_folder` shows where a file is, and `Files.changes`
 	## tells the app when one changes. `Files.remember` lets the app open such a file again in later launches,
 	## until `Files.forget`. This grant opens no path. Without it, an app that shows a
-	## file button, a drop zone or `Ui.paste_files` stops, and a pick, a save
+	## drop zone or `Ui.paste_files` stops, and a pick, a save
 	## or a request about a remembered file answers `NotGranted`.
 	files : Grant
 	files = GrantHost.files

@@ -2,7 +2,7 @@
 //! splits.
 
 use crate::controls::{number, plain};
-use crate::frame::{Phase, Press, Reach, Scrollbar, Track};
+use crate::frame::{BAR, Phase, Press, Reach, Scrollbar, Track};
 use crate::list::List;
 use crate::look::{self, Around, State};
 use crate::part::{Draw, Extras, Shared};
@@ -16,6 +16,10 @@ use gpui::{
 use roc_gui_wire::tree::{Key, Node};
 use std::cell::Cell;
 use std::rc::Rc;
+
+/// The scrollbars of a node, as grips tell them apart.
+pub const DOWN: u32 = 1;
+pub const ACROSS: u32 = 2;
 
 impl Draw<'_> {
     pub fn scroll(
@@ -60,6 +64,13 @@ impl Draw<'_> {
             .filter_map(|&child| self.element(child, within, cx))
             .collect::<Vec<_>>();
         let mut view = self.styled(view, node, direction, State::Idle);
+        // The bar lies over the content. Beside a bar down there is still room
+        // to press a row, but one along the bottom would cover the last row.
+        if self.shared.barred.borrow().contains(&key) {
+            let own = |name| node.attr(name).and_then(look::number);
+            let own = own("padding-bottom").or(own("padding")).unwrap_or(0.);
+            view = view.pb(px(own) + BAR);
+        }
         if across && down {
             // The content is as wide as its widest child, and no narrower
             // than the view.
@@ -83,7 +94,7 @@ impl Draw<'_> {
             let (read, write) = (handle.clone(), handle.clone());
             let shared = self.shared.clone();
             Scrollbar {
-                id: (key, 1 + u32::from(across)),
+                id: (key, if across { ACROSS } else { DOWN }),
                 shared: self.shared.clone(),
                 track: Track {
                     read: Rc::new(move |_| reach(&read, across)),
@@ -344,7 +355,7 @@ impl Draw<'_> {
             let read = state.clone();
             let shared = self.shared.clone();
             Scrollbar {
-                id: (key, 1),
+                id: (key, DOWN),
                 shared: self.shared.clone(),
                 track: Track {
                     read: Rc::new(move |_| List::reach(&read)),

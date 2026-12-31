@@ -1,24 +1,23 @@
 // What the services of the page ask of the browser. `crates/web/src/services`
 // decides what may be asked, and what becomes of the answers.
 
+import { assetUrl } from "./assets.mjs";
+
 export class Edges {
-  /**
-   * @param {string} name tells this application's values from those of others
-   *   on the same origin
-   */
-  constructor(name) {
-    this.prefix = `roc-gui:${name}:`;
+  /** @param {Map<string, string>} assets the files that the application ships */
+  constructor(assets) {
+    this.assets = assets;
   }
 
   // -- Values that stay --
 
   kept(key) {
-    return localStorage.getItem(this.prefix + key) ?? undefined;
+    return localStorage.getItem(key) ?? undefined;
   }
 
   keep(key, value) {
-    if (value === undefined) localStorage.removeItem(this.prefix + key);
-    else localStorage.setItem(this.prefix + key, value);
+    if (value === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
   }
 
   // -- The clipboard and links --
@@ -55,16 +54,66 @@ export class Edges {
     });
   }
 
+  /** A file that the application ships, as a promise of a blob. */
+  asset(path) {
+    if (!this.assets.has(path)) return undefined;
+    return fetch(assetUrl(path)).then((response) => {
+      if (!response.ok) throw new Error(`can't fetch the asset ${path}: ${response.status}`);
+      return response.blob();
+    });
+  }
+
+  /**
+   * Tell of files that come to the page by themselves. A folder comes as null.
+   * @param told hears `over(x, y, isFirst)`, `out()`, `dropped(x, y, files)`
+   *   and `pasted(files)`, which answers whether the application took them
+   */
+  hearFiles(told) {
+    const given = ({ items }) =>
+      [...items].filter((item) => item.kind === "file").map((item) => (item.webkitGetAsEntry()?.isDirectory ? null : item.getAsFile()));
+    const hear = (name, act) => addEventListener(name, act, { capture: true });
+    const holds = (event) => event.dataTransfer?.types.includes("Files");
+    let isOver = false;
+    hear("dragover", (event) => {
+      if (!holds(event)) return;
+      event.preventDefault();
+      told.over(event.clientX, event.clientY, !isOver);
+      isOver = true;
+    });
+    hear("dragleave", (event) => {
+      // It also comes for each element that the pointer leaves.
+      if (!isOver || event.relatedTarget) return;
+      isOver = false;
+      told.out();
+    });
+    hear("drop", (event) => {
+      if (!holds(event)) return;
+      event.preventDefault();
+      isOver = false;
+      told.dropped(event.clientX, event.clientY, given(event.dataTransfer));
+    });
+    hear("paste", (event) => {
+      const files = given(event.clipboardData);
+      if (files.length === 0 || !told.pasted(files)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    });
+  }
+
   // -- Requests --
 
   /**
-   * Let the page connect to these origins and to nothing else from now on. The
+   * Let the page connect to these origins and to the application's own files,
+   * and to nothing else from now on. The
    * browser holds redirects to it too, which a page can't look at.
    */
   restrict(origins) {
+    // In a policy these two end a source.
+    const assets = String(new URL("assets/", import.meta.url)).replaceAll(";", "%3B").replaceAll(",", "%2C");
+    const allowed = this.assets.size ? [assets, ...origins] : origins;
     const rule = document.createElement("meta");
     rule.httpEquiv = "Content-Security-Policy";
-    rule.content = `connect-src ${origins.length ? origins.join(" ") : "'none'"}`;
+    rule.content = `connect-src ${allowed.length ? allowed.join(" ") : "'none'"}`;
     document.head.append(rule);
   }
 

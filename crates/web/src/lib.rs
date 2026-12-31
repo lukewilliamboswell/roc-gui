@@ -5,6 +5,7 @@
 #![cfg(target_family = "wasm")]
 
 mod app;
+mod drops;
 mod edges;
 mod later;
 mod mirror;

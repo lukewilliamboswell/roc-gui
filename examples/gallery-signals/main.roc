@@ -11,7 +11,7 @@ import Samples
 ## Every element of the vocabulary, as `gallery-tea` shows it. Both produce the
 ## same elements.
 grants : Grants.Config
-grants = Grants.none
+grants = Grants.use([Grants.files])
 
 main : App.Program(_)
 main = Signals.program_store({}, |_boot| store, |_boot| view)
@@ -23,6 +23,7 @@ store = Signals.store(
 	{
 		page: Signals.cell("controls"),
 		news: Signals.cell("Nothing has happened yet."),
+		given: Signals.cell(Samples.nothing_given),
 		bold: Signals.cell(Bool.True),
 		agreed: Signals.cell(Bool.False),
 		wireless: Signals.cell(Bool.True),
@@ -46,6 +47,7 @@ store = Signals.store(
 cells : {
 	page : Signals.Cell(_, Str),
 	news : Signals.Cell(_, Str),
+	given : Signals.Cell(_, Str),
 	bold : Signals.Cell(_, Bool),
 	agreed : Signals.Cell(_, Bool),
 	wireless : Signals.Cell(_, Bool),
@@ -72,6 +74,8 @@ say = |text| Signals.const(text)
 keep = |cell| Signals.handle(|now| [cell.set(now)])
 
 news = |words| Signals.handle(|_| [cells.news.set(words)])
+
+take = Signals.handle(|received| [cells.given.set(Samples.given_words(received))])
 
 ask = |asking| Signals.handle(|_| [cells.asking.set(asking)])
 
@@ -129,6 +133,7 @@ controls_page =
 					Ui.button(say("Press"), { on_press: news("The button was pressed."), tooltip: say("A plain button") }),
 					Ui.button(say("Disabled"), { on_press: news("This can't happen."), enabled: Signals.const(Bool.False) }),
 					Ui.button(say("Bold"), { on_press: Signals.handle(|_| [cells.bold.update(|bold| !bold)]), pressed: cells.bold.signal().map(|bold| if (bold) On else Off) }),
+					Ui.button(say("Learn more"), { on_press: news("The plain button was pressed."), style: Samples.link }),
 					Ui.content_button(
 						{ label: say("Open the report"), on_press: news("The report was opened."), style: { gap: 2, align: Start } },
 						[Ui.column({ style: { gap: 2 } }, [Ui.text(say("Report"), { style: { font_weight: 600 } }), Ui.text(say("4 pages"), { style: { ..Samples.quiet, font_size: 12 } })])],
@@ -245,9 +250,19 @@ containers_page =
 				],
 			),
 			Ui.row(
-				{ label: say("Wrapped"), style: { wrap: Bool.True, width: Px(320) } },
-				Samples.words.map(|word| Ui.text(say(word), { style: { ..Samples.card, padding: 6 } })),
+				{ style: { gap: 16, align: Start } },
+				[
+					Ui.row(
+						{ label: say("Wrapped"), style: { wrap: Bool.True, width: Px(320) } },
+						Samples.words.map(|word| Ui.text(say(word), { style: { ..Samples.card, padding: 6 } })),
+					),
+					Ui.drop_zone(
+						{ label: say("Drop zone"), folders: Take, filters: [Image], on_drop: take, style: { grow: Bool.True } },
+						[Ui.text(cells.given.signal(), {})],
+					),
+				],
 			),
+			Ui.paste_files({ folders: Take, filters: [Image], on_files: take }),
 		],
 	)
 

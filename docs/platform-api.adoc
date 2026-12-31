@@ -299,6 +299,9 @@ request.
 
 | Drawing
 | `canvas`
+
+| Taking files
+| `drop_zone`, `paste_files`
 |===
 
 A control takes its subject first and its properties second. A container takes its
@@ -394,6 +397,10 @@ not color has the look of the system's theme.
 
 A window is light or dark as the system is. Set its `appearance` to `Light` or
 `Dark` when the person chooses in the application.
+
+A button, a select or a text field has a face of the system's: a border, a background and
+room inside. `plain: Bool.True` takes it off, so that only your own style is left. A button
+that looks like a link is a plain one. It still shows the focus.
 
 `hover_bg`, `active_bg`, `disabled_bg`, `disabled_fg` and `focus_color` apply while an
 element is in that state. In `Signals`, `style` is fixed and `restyle: Follows(signal)`
@@ -539,6 +546,32 @@ top-level value or in the model, and not in the view.
 Larger files go in a folder `assets` beside `main.roc`. `Files.asset("words.txt")` opens one.
 A finished application looks for `assets` beside its executable, or where `--assets` says.
 
+== Files from other programs
+
+A `drop_zone` holds other elements and takes files that a person drops on it. A
+`paste_files` shows nothing, and hears of files that were copied in another program. Both
+need `Grants.files`, and give the application the same handles as the file dialog.
+
+[source,roc]
+----
+Given : [Given(Files.Received)]
+
+pictures : Tea.View(Given)
+pictures = Ui.column(
+	{},
+	[
+		Ui.drop_zone({ label: "Pictures", on_drop: |received| Given(received), filters: [Image] }, [Ui.text("Drop pictures here", {})]),
+		Ui.paste_files({ on_files: |received| Given(received), filters: [Image] }),
+	],
+)
+
+summary : Files.Received -> Str
+summary = |received| "${received.files.len().to_str()} pictures, and ${received.refused.to_str()} other files"
+----
+
+`refused` counts what the application does not take, and folders unless you say
+`folders: Take`. Dropping needs a pointer, so offer a button that opens the dialog too.
+
 == The start
 
 `Tea.program_boot` and `Signals.program_store` give the application facts before it
@@ -617,6 +650,10 @@ remember = |theme| Tea.exec(Storage.local_set({ key: "theme", value: theme }))
 search : Str -> Tea.Cmd(Msg)
 search = |word| Tea.latest("search", Http.http({ url: "https://api.example.com/find/${word}", timeout: Ms(5000) }), |answer| Fetched(answer))
 ----
+
+An application that stores anything says what it is called among all applications, with
+`.with_id("com.example.notes")` after its `program`. Its values, files and databases are
+kept under that name, so it stays the same from one release to the next.
 
 The body of an answer is a file. A worker job reads it, so a large one never holds
 up the page.

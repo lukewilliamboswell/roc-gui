@@ -13,13 +13,15 @@ use gpui::{
 use roc_gui_services::access::Access;
 use roc_gui_services::desk::{self as services_desk, Desk};
 use roc_gui_services::environment::Surroundings;
+use roc_gui_services::given;
 use roc_gui_services::http::dial::{Dial, Network};
 use roc_gui_services::media::Look;
 use roc_gui_services::outside::{Edges, ForJobs, Outside};
+use roc_gui_services::page_files::Filter;
 use roc_gui_services::place::Place;
 use roc_gui_services::timers::Time;
 use roc_gui_view::steps::{self, Script};
-use roc_gui_view::{AppView, Host, WindowRequest};
+use roc_gui_view::{AppView, Files, Given, Host, WindowRequest, copied_files, prompt};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations};
 use roc_gui_wire::session::Session;
@@ -230,6 +232,39 @@ impl Host for Native {
         observing::stop("faulted");
     }
 
+    fn may_take_files(&self) -> bool {
+        self.outside.access.declares_files()
+    }
+
+    fn receive(&self, files: Files, cx: &mut App) -> Task<Result<Given, String>> {
+        let filter = match Filter::parse(&files.filters) {
+            Ok(filter) => filter,
+            Err(reason) => return Task::ready(Err(reason)),
+        };
+        let access = self.outside.access.clone();
+        let (opened, waits) = async_channel::bounded(1);
+        // A disk can be slow to answer.
+        blocking::submit(move || {
+            let received = given::receive(&files.paths, &filter, files.folders, &access);
+            let _ = opened.try_send(received);
+        });
+        cx.spawn(async move |_| {
+            let received = waits.recv().await;
+            let received = received.map_err(|_| "the files of a drop were not opened")?;
+            Ok(Given {
+                record: received.record,
+                handles: Box::new(move || received.handles.give()),
+            })
+        })
+    }
+
+    fn copied_files(&self, cx: &mut App) -> Vec<PathBuf> {
+        match &self.outer {
+            Some(outer) => outer.copied.borrow().clone(),
+            None => copied_files(cx),
+        }
+    }
+
     fn primary_is_command(&self) -> bool {
         cfg!(target_os = "macos")
     }
@@ -267,6 +302,7 @@ impl From<String> for Refused {
 
 /// The application and the services that its grants allow.
 struct Mounted {
+    id: Option<String>,
     session: Session,
     native: Native,
     /// Gets a message when answers wait.
@@ -317,7 +353,7 @@ pub fn for_jobs() -> Option<&'static Arc<ForJobs>> {
 struct Around {
     desk: Arc<dyn Desk>,
     dial: Arc<dyn Dial>,
-    place: Place,
+    place: Option<Place>,
     time: Time,
     surroundings: Surroundings,
     outer: Option<Rc<Outer>>,
@@ -325,15 +361,16 @@ struct Around {
 }
 
 impl Around {
-    fn of(options: &Options) -> Result<Self, String> {
+    fn of(options: &Options, id: Option<&str>) -> Result<Self, String> {
         let Some(script) = &options.script else {
             let (desk, tasks) = Desktop::new();
             return Ok(Self {
                 desk: Arc::new(desk),
                 dial: Arc::new(Network::default()),
-                place: match &options.data {
-                    Some(data) => Place::at(data.clone()),
-                    None => Place::of_the_program()?,
+                place: match (&options.data, id) {
+                    (_, None) => None,
+                    (Some(data), Some(_)) => Some(Place::at(data.clone())),
+                    (None, Some(id)) => Some(Place::of(id)?),
                 },
                 time: Time::System,
                 surroundings: Surroundings::System,
@@ -354,7 +391,8 @@ impl Around {
             } else {
                 outer.servers.clone()
             },
-            place,
+            // As in a window, so that a mistake shows here too.
+            place: id.map(|_| place),
             time: Time::Fixed(STEPPED_TIME),
             surroundings: Surroundings::Fixed {
                 seed: [0; 16],
@@ -415,7 +453,7 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
         let _ = wake.try_send(());
     });
     let mut services = Services::new(outbox.clone());
-    let around = Around::of(options)?;
+    let around = Around::of(options, declared.id.as_deref())?;
     let quits = Rc::new(Cell::new(None));
     let asked = quits.clone();
     let usual = WindowRequest::of(&roc_gui_wire::tree::Tree::new());
@@ -480,6 +518,7 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
     let session = Session::mount_recorded(Box::<Engine>::default(), &boot, observing::recorder())?;
     let (decided, decisions) = async_channel::unbounded();
     Ok(Mounted {
+        id: declared.id,
         session,
         native: Native {
             services: RefCell::new(services),
@@ -625,6 +664,7 @@ fn start(
         }
     };
     let Mounted {
+        id,
         session,
         native,
         answered,
@@ -635,8 +675,12 @@ fn start(
     let native = Rc::new(native);
     *kept.borrow_mut() = Some(native.clone());
     let size = options.script.as_ref().and_then(|script| script.window);
-    let opening = open(session, native.clone(), size, cx);
+    let opening = open(id, session, native.clone(), size, cx);
     access_panel::install(native.clone(), cx);
+    if cfg!(target_os = "linux") {
+        // The other desktops have a dialog of their own.
+        prompt::install(cx);
+    }
     let result = status.clone();
     cx.spawn(async move |cx| {
         let window = match opening.await {
@@ -700,6 +744,7 @@ fn start(
 }
 
 fn open(
+    id: Option<String>,
     session: Rc<RefCell<Session>>,
     native: Rc<Native>,
     given: Option<(f32, f32)>,
@@ -714,6 +759,8 @@ fn open(
             title: Some(request.title.into()),
             ..Default::default()
         }),
+        // A desktop finds the application's icon and its windows by it.
+        app_id: id,
         ..Default::default()
     };
     cx.open_window(options, |window, cx| {

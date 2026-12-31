@@ -58,7 +58,7 @@ Msg : [
 ]
 
 main : Tea.Program(Model, Msg)
-main = Tea.program_boot({ storage_keys: ["rows-at-once"] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_workers([Queries.tables.registration(), Queries.run.registration()])
+main = Tea.program_boot({ storage_keys: ["rows-at-once"] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_id("roc-gui.examples.database-browser").with_workers([Queries.tables.registration(), Queries.run.registration()])
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
 init = |boot| {

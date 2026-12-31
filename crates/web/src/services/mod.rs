@@ -4,6 +4,7 @@
 //! of them. Only what carries a request out is the browser's own, in
 //! `web/edges.mjs` and `web/jobs.mjs`.
 
+mod assets;
 mod desktop;
 mod digests;
 pub mod files;
@@ -17,11 +18,12 @@ mod web;
 
 use crate::app::sentence;
 use crate::edges::{Edges, Jobs};
+pub use given::received;
 pub use leaving::Leaving;
 use roc_gui_services::access::Access;
 use roc_gui_services::http;
 use roc_gui_services::page_files::PICK_FILES;
-use roc_gui_services::storage::{self, Keep, Storage};
+use roc_gui_services::storage::{self, Keep, NAMELESS, Storage};
 use roc_gui_wire::boot::Declarations;
 use roc_gui_workers::question;
 use roc_gui_workers::service::{Outbox, Services};
@@ -30,19 +32,28 @@ use std::sync::Arc;
 pub use surroundings::Surroundings;
 
 /// Local values, in the browser's store for this page's origin.
-struct InTheBrowser(Edges);
+struct InTheBrowser {
+    edges: Edges,
+    /// Tells them from those of other applications on the same origin.
+    prefix: String,
+}
 
 impl Keep for InTheBrowser {
     fn read(&self, key: &str) -> Option<String> {
-        self.0.kept(key).unwrap_or_else(|error| {
-            let why = sentence(error);
-            crate::log(&format!("the stored value of {key:?} can't be read: {why}"));
-            None
-        })
+        self.edges
+            .kept(&format!("{}{key}", self.prefix))
+            .unwrap_or_else(|error| {
+                let why = sentence(error);
+                crate::log(&format!("the stored value of {key:?} can't be read: {why}"));
+                None
+            })
     }
 
     fn save(&self, key: String, value: Option<String>) {
-        if let Err(error) = self.0.keep(&key, value.as_deref()) {
+        if let Err(error) = self
+            .edges
+            .keep(&format!("{}{key}", self.prefix), value.as_deref())
+        {
             let why = sentence(error);
             crate::log(&format!("the value of {key:?} is not saved: {why}"));
         }
@@ -53,16 +64,23 @@ impl Keep for InTheBrowser {
 /// declares.
 pub fn open(
     declared: &Rc<Declarations>,
-    access: Access,
+    access: Rc<Access>,
     leaving: Rc<Leaving>,
     edges: Edges,
     jobs: Jobs,
     services: &mut Services,
     outbox: &Arc<Outbox>,
 ) -> Result<Rc<Surroundings>, String> {
-    let access = Rc::new(access);
     edges.restrict(access.origins().iter().map(ToString::to_string).collect());
-    let keep = Box::new(InTheBrowser(edges.clone()));
+    let id = match &declared.id {
+        Some(id) => id,
+        None if declared.local_keys.is_empty() => "",
+        None => return Err(NAMELESS.into()),
+    };
+    let keep = Box::new(InTheBrowser {
+        edges: edges.clone(),
+        prefix: format!("roc-gui:{id}:"),
+    });
     let storage = Rc::new(Storage::open(declared, keep, outbox.clone())?);
     let surroundings = Surroundings::new(
         declared.clone(),
@@ -82,6 +100,14 @@ pub fn open(
             access: access.clone(),
             edges: edges.clone(),
             outbox: outbox.clone(),
+        }),
+    );
+    services.add(
+        &assets::KINDS,
+        Rc::new(assets::Assets {
+            edges: edges.clone(),
+            outbox: outbox.clone(),
+            open: Rc::default(),
         }),
     );
     services.add(

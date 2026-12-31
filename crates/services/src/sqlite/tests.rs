@@ -8,7 +8,7 @@ const SQLITE: u8 = 4;
 fn databases() -> Arc<Databases> {
     let access = Access::decode(&table(&[(SQLITE, Vec::new())])).unwrap();
     let place = Place::for_this_run().unwrap();
-    Databases::new(Arc::new(access), Arc::new(place))
+    Databases::new(Arc::new(access), Some(Arc::new(place)))
 }
 
 fn own(databases: &Databases, name: &str, lasts: bool) -> Database {
@@ -91,7 +91,14 @@ fn a_database_lasts_and_a_temporary_one_is_apart() {
     assert_eq!(numbers(&own(&databases, "a", true)), [0, 1, 2]);
     let answer = ask(&own(&databases, "a", false), query("SELECT n FROM t"));
     assert_eq!(answer[0], 220);
-    assert!(databases.place.path("databases/a.db").is_file());
+    assert!(
+        databases
+            .place
+            .as_ref()
+            .unwrap()
+            .path("databases/a.db")
+            .is_file()
+    );
 }
 
 #[test]
@@ -268,7 +275,8 @@ fn someone_elses(is_write_ahead: bool) -> (tempfile::TempDir, PathBuf) {
     drop(database);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("theirs 1%.db");
-    let mut bytes = std::fs::read(databases.place.path("databases/a.db")).unwrap();
+    let mut bytes =
+        std::fs::read(databases.place.as_ref().unwrap().path("databases/a.db")).unwrap();
     if !is_write_ahead {
         bytes[18..20].copy_from_slice(&[1, 1]);
     }
@@ -343,8 +351,13 @@ fn a_withdrawn_database_closes() {
 fn a_link_in_the_place_of_a_database_is_not_followed() {
     let databases = databases();
     let (_dir, path) = someone_elses(false);
-    databases.place.folder("databases").unwrap();
-    let link = databases.place.path("databases/a.db");
+    databases
+        .place
+        .as_ref()
+        .unwrap()
+        .folder("databases")
+        .unwrap();
+    let link = databases.place.as_ref().unwrap().path("databases/a.db");
     std::os::unix::fs::symlink(&path, link).unwrap();
     let asked = Asked::Own {
         name: "a".into(),

@@ -144,13 +144,17 @@ version_for_host : () -> U32
 version_for_host = || Program.driver(main).version
 
 ## Declarations the host reads before mount: local and session storage keys,
-## media queries, time-zone span, environment variable names and the startup profile.
+## media queries, time-zone span, environment variable names, the startup profile
+## and the application's identifier.
 keys_for_host : () -> List(U8)
 keys_for_host = || {
 	declarations = (Program.driver(main).keys)()
 	# A worker catalogue is a property of the program. Its empty marker
 	# makes a missing grant observable before the first job is requested.
-	if (Program.workers(main).is_empty()) declarations else declarations.concat([15, 0, 0, 0, 0])
+	with_workers = if (Program.workers(main).is_empty()) declarations else declarations.concat([15, 0, 0, 0, 0])
+	id = Program.id(main).to_utf8()
+	# An identifier has fewer than 256 bytes.
+	if (id.is_empty()) with_workers else with_workers.concat([16, id.len().to_u8_wrap(), 0, 0, 0]).concat(id)
 }
 
 ## Parse the authority before evaluating the program or registering services.
@@ -190,7 +194,7 @@ settle_for_host : Handle, List(U8), List(U8) -> Step
 settle_for_host = |boxed, buf, wbuf| (Program.host(main).settle)(boxed, buf, wbuf)
 
 ## A worker instance's job
-## (see `docs/architecture-services.adoc#workers`): run the task named in the payload
+## (see `docs/workers.adoc`): run the task named in the payload
 ## (`name:str input:rest`) with the handles the host minted for the job's
 ## files, which move into Roc with the call, and return its answer,
 ## `n:u32 (token:u64)* output:rest`. The engine gets the platform's hosted
@@ -199,7 +203,7 @@ settle_for_host = |boxed, buf, wbuf| (Program.host(main).settle)(boxed, buf, wbu
 work_for_host! : List(U8), List(Box(U64)) => List(U8)
 work_for_host! = |payload, handles| WorkerRuntime.work!(Program.workers(main), Effects.job, payload, handles)
 
-## A worker instance's preparation (see `docs/architecture-services.adoc#workers`): run the preparation named in
+## A worker instance's preparation (see `docs/workers.adoc`): run the preparation named in
 ## `prep:str init:rest` with the handles of its files and return the state
 ## the instance keeps, which the host owns until a job runs a task on it or
 ## the instance forgets it, and whether it is only the preparation's error.

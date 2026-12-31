@@ -94,6 +94,13 @@ hosted! {
         let bytes = take(bytes);
         with(|job| job.append(builder, &bytes))
     }
+    roc_task_asset(path: Bytes) -> u8 {
+        let path = take(path);
+        with(|job| job.ask_asset(path))
+    }
+    // The browser fetches an asset while this web worker stands still.
+    roc_wait_stored() -> u8 { jobs::wait_asset() }
+    roc_task_answer_stored(handle: u64) -> u8 { with(|job| job.take_asset(handle)) }
     roc_task_finish(builder: u64) -> u8 { with(|job| job.finish(builder)) }
 }
 
@@ -106,8 +113,6 @@ missing! {
     roc_sqlite_boxed(u64) -> *mut u64;
     roc_sqlite_open(Bytes) -> Bytes;
     roc_sqlite_run(u64, Bytes) -> Bytes;
-    roc_task_answer_stored(u64) -> u8;
-    roc_task_asset(Bytes) -> u8;
     roc_task_remove_stored(Bytes) -> u8;
     roc_task_store(u64, u64, u64, Bytes) -> u8;
     roc_task_stored(Bytes) -> u8;
@@ -121,7 +126,6 @@ missing! {
     roc_wait_folder_entries(u64, u8) -> Bytes;
     roc_wait_folder_more(u64, u64) -> Bytes;
     roc_wait_folder_open(u64, Bytes) -> Bytes;
-    roc_wait_stored() -> u8;
     roc_wait_tcp_connect(Bytes) -> Bytes;
     roc_wait_tcp_line(u64) -> Bytes;
     roc_wait_tcp_read(u64, u64) -> Bytes;

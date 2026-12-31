@@ -159,6 +159,12 @@ impl Access {
         self.files && !self.taken.files.load(Ordering::Relaxed)
     }
 
+    /// Whether the application declares that it takes files, also when the
+    /// person took them back.
+    pub fn declares_files(&self) -> bool {
+        self.files
+    }
+
     /// Set once the person takes back the files that they gave.
     pub fn files_withdrawn(&self) -> Arc<AtomicBool> {
         self.taken.files.clone()

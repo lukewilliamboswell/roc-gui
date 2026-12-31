@@ -36,13 +36,13 @@ Workspace := [].{
 	## `FileGone`: the file was deleted, replaced or changed since the app received it.
 	## `NotSaved`: a worker job built the file, or `Files.stored` or `Files.asset` gave it, so
 	## the person has no such file. Save it with `Files.save_file`, and open the file in its
-	## answer.
-	open_file : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Refused])
+	## answer. `Unavailable`: the app runs in a browser, which tells no page where a file is.
+	open_file : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Unavailable, Refused])
 	open_file = |file| Effect.ask(request(file_kind, [], [handle(file)], None), file_outcome)
 
 	## Show a file in the person's file manager. The app lists `Grants.files`. The errors are
 	## those of `open_file`.
-	show_in_folder : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Refused])
+	show_in_folder : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Unavailable, Refused])
 	show_in_folder = |file| Effect.ask(request(show_kind, [], [handle(file)], None), file_outcome)
 }
 
@@ -95,10 +95,11 @@ url_outcome = |outcome| match outcome {
 	_ => bad_answer("a URL to open")
 }
 
-file_outcome : EngineHost.ServiceOutcome -> Try({}, [NotGranted, FileGone, NotSaved, Refused])
+file_outcome : EngineHost.ServiceOutcome -> Try({}, [NotGranted, FileGone, NotSaved, Unavailable, Refused])
 file_outcome = |outcome| match outcome {
 	Refused => Err(Refused)
 	Answered({ tag: 260, payload: [], handles: [] }) => Ok({})
+	Answered({ tag: 261, payload: [2], handles: [] }) => Err(Unavailable)
 	Answered({ tag: 261, payload: [3], handles: [] }) => Err(FileGone)
 	Answered({ tag: 261, payload: [4], handles: [] }) => Err(NotSaved)
 	Answered({ tag: 253, payload: [], handles: [] }) => Err(NotGranted)
@@ -140,6 +141,6 @@ expect {
 		and url_outcome(denied) == Err(NotGranted)
 		and url_outcome(Refused) == Err(Refused)
 		and file_outcome(done) == Ok({})
-		and [3, 4].map(|code| file_outcome(failed(code))) == [Err(FileGone), Err(NotSaved)]
+		and [2, 3, 4].map(|code| file_outcome(failed(code))) == [Err(Unavailable), Err(FileGone), Err(NotSaved)]
 		and file_outcome(denied) == Err(NotGranted))
 }

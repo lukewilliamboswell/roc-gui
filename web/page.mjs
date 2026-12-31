@@ -3,7 +3,7 @@
 import { App } from "./app.mjs";
 import { Edges } from "./edges.mjs";
 import { Jobs } from "./jobs.mjs";
-import init, { start } from "./host.js";
+import init, { mediaType, start } from "./host.js";
 
 const FONTS = [
   "IBMPlexSans-Regular.ttf",
@@ -22,11 +22,18 @@ async function font(name) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
+/** The files that the application ships: their paths. */
+async function shipped() {
+  const response = await fetch("assets.json");
+  if (!response.ok) throw new Error(`can't fetch assets.json: ${response.status}`);
+  return response.json();
+}
+
 try {
-  const [app, fonts] = await Promise.all([App.load("app.wasm"), Promise.all(FONTS.map(font)), init()]);
+  const [app, paths, fonts] = await Promise.all([App.load("app.wasm"), shipped(), Promise.all(FONTS.map(font)), init()]);
+  const assets = new Map(paths.map((path) => [path, mediaType(path)]));
   // The check in `web/check.mjs` reads the tree through this.
-  const name = new URL(".", import.meta.url).pathname;
-  globalThis.rocGui = start(app, new Edges(name), new Jobs(app.module), fonts);
+  globalThis.rocGui = start(app, new Edges(assets), new Jobs(app.module, assets), fonts);
 } catch (error) {
   const notice = document.createElement("div");
   notice.setAttribute("role", "alert");

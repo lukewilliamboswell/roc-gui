@@ -16,6 +16,13 @@ use std::io::BufWriter;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// How long a film shows the window before the first step, in milliseconds.
+const START: u64 = 500;
+/// To read what is new, where the specification says what to expect.
+const READ: u64 = 1200;
+/// After the last step.
+const END: u64 = 2000;
+
 /// Pixels across, whatever the size of the window. Two of these side by side
 /// fill a page of 840 points on a screen with two pixels to a point.
 const ACROSS: f32 = 840.;
@@ -100,7 +107,7 @@ impl Film {
             press: Press::Up,
             news: true,
         };
-        film.show(pace::START);
+        film.show(START);
         Ok(film)
     }
 
@@ -141,7 +148,7 @@ impl Film {
     /// Leave a person the time to read what is new.
     pub fn read(&mut self) {
         if std::mem::take(&mut self.news) {
-            self.show(pace::READ);
+            self.show(READ);
         }
     }
 
@@ -163,7 +170,7 @@ impl Film {
     }
 
     pub fn end(mut self) -> Result<(), String> {
-        self.show(pace::END);
+        self.show(END);
         self.write().map_err(|error| {
             let path = self.path.display();
             format!("can't write the film to {path}: {error}")
