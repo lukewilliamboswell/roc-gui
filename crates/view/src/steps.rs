@@ -366,7 +366,8 @@ fn step(fields: &[&str]) -> Result<Step, String> {
         ["press", keys] => Keystroke::parse_with_os(keys, OS)
             .ok()
             .filter(|keystroke| !keystroke.key.is_empty())
-            .map(Step::Press)
+            // A keyboard sends the character along with the key.
+            .map(|keystroke| Step::Press(keystroke.with_simulated_ime()))
             .ok_or_else(|| format!("{keys:?} is not a keystroke")),
         ["type", text] if !text.is_empty() => Ok(Step::Type(text.into())),
         ["scroll", across, down, ref at @ ..] if !at.is_empty() => {
@@ -855,6 +856,12 @@ mod tests {
                 .contains("the roles are button, canvas")
         );
         assert!(reason("click\tbutton").reason.contains("pairs"));
+        for (keys, typed) in [("a", Some("a")), ("shift-a", Some("A")), ("ctrl-a", None)] {
+            let Ok(Step::Press(pressed)) = step(&["press", keys]) else {
+                panic!("{keys} is a keystroke");
+            };
+            assert_eq!(pressed.key_char.as_deref(), typed);
+        }
         assert!(reason("press\tctrl-").reason.contains("not a keystroke"));
         assert!(
             reason("repeat\t2\ttree")

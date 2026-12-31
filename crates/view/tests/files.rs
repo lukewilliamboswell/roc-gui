@@ -142,7 +142,7 @@ fn files_reach_a_zone_in_a_row_of_a_template() {
             HoleSpec::Event {
                 handler: 7,
                 name: "drop".into(),
-                kind: kind::FILES as u8,
+                kind: kind::FILES,
                 policies: 0,
             },
             vec![0],

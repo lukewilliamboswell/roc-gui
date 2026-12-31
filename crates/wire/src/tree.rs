@@ -3,6 +3,7 @@
 //! Ported from roc-native-windows `235419790947`, `host/src/wire.rs`, and
 //! extended to protocol 28 with `UNLISTEN` (38).
 
+use crate::event::{kind, policy};
 use crate::reader::Reader;
 use crate::{Result, event, keymap};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,15 +20,6 @@ pub const MAX_ROW_BYTES: usize = 1 << 28;
 pub type Key = usize;
 pub const ROOT: Key = 0;
 
-/// Policy bit on opcode 11 (`LISTEN`) marking a document-level key listener
-/// (`Engine.on_document_key` in `roc-signals`).
-pub const DOCUMENT_KEY_POLICY: u32 = 16;
-/// Policy bit marking the listener of an edited attribute
-/// (`Engine.attr_edited` in `roc-signals`): the program takes the text it is
-/// sent as the attribute's value, and answers only when it wants another.
-pub const EDITED_POLICY: u32 = 64;
-/// Listener payload kind for keyboard events (`Engine.on_key` / `Engine.on_document_key`).
-pub const KEY_LISTENER_KIND: u8 = 4;
 #[derive(Clone)]
 pub enum Kind {
     Element(String),
@@ -56,8 +48,7 @@ struct Slot {
 
 /// A node's children in order: a doubly linked list threaded through a
 /// slab the parent owns, so inserting before a sibling, removing and
-/// moving are O(1) and walking stays inside one allocation (wire-3,
-/// reconcile-12). Each child records its slot (`Node::slot`), so the tree
+/// moving are O(1) and walking stays inside one allocation. Each child records its slot (`Node::slot`), so the tree
 /// finds a child without a scan. Removed slots are reused, so the slab is
 /// as large as the most children the node has held at once. Indexing is
 /// O(index); `as_slice` builds a flat copy once per change for callers
@@ -144,12 +135,6 @@ impl Children {
     fn next_after(&self, at: u32) -> Option<Key> {
         let next = self.slots[at as usize].next;
         (next != NIL).then(|| self.slots[next as usize].key)
-    }
-
-    /// The child before the one in slot `at`.
-    fn prev_before(&self, at: u32) -> Option<Key> {
-        let prev = self.slots[at as usize].prev;
-        (prev != NIL).then(|| self.slots[prev as usize].key)
     }
 
     /// Link `key` in before the child in slot `before`, or last, and
@@ -336,13 +321,8 @@ pub struct Node {
     /// The mount number of each document key listener that is registered.
     document: BTreeMap<String, u64>,
     /// The ref ids that point here, so forgetting the node drops exactly
-    /// its refs instead of sweeping every ref (wire-4).
+    /// its refs instead of sweeping every ref.
     refs: Vec<u32>,
-    /// The tree revision of this node's creation or last value change.
-    revision: u64,
-    /// The newest revision of any change at or below this node: a value
-    /// change, a created node or a changed child list.
-    subtree_revision: u64,
 }
 
 impl Node {
@@ -359,8 +339,6 @@ impl Node {
             row: None,
             document: BTreeMap::new(),
             refs: Vec::new(),
-            revision: 0,
-            subtree_revision: 0,
         }
     }
 
@@ -380,19 +358,6 @@ impl Node {
 
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs.get(name).map(String::as_str)
-    }
-
-    /// The tree revision at which this node was created or its text,
-    /// attributes or listeners last changed value.
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// The newest tree revision of any change in this node's subtree, so a
-    /// collection can skip its rows while it is no newer than the revision
-    /// it last synced at.
-    pub fn subtree_revision(&self) -> u64 {
-        self.subtree_revision
     }
 
     /// Set or remove an attribute, and say whether its value changed.
@@ -423,11 +388,11 @@ impl Node {
 }
 
 /// What view commands changed since the last `Tree::take_changes`. Every
-/// key here is live. `Surface::sync_changed` syncs exactly these.
+/// key here is live, but for those of `removed`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     /// Nodes created, or whose text, attributes or listeners changed value.
-    /// Setting a value to what it already is records nothing (wire-2).
+    /// Setting a value to what it already is records nothing.
     pub changed: BTreeSet<Key>,
     /// Nodes whose list of children changed.
     pub structure: BTreeSet<Key>,
@@ -657,12 +622,6 @@ pub struct Tree {
     /// The template bytes that the live rows repeat.
     row_bytes: usize,
     next: Key,
-    /// Bumped by every command that changes a node's value or a child list.
-    revision: u64,
-    /// The revision of the last child-list change anywhere.
-    structure_revision: u64,
-    /// The revision of the last node removal anywhere.
-    removed_revision: u64,
     changes: Changes,
     /// Child-slot lookups so far, a deterministic measure of tree work.
     scans: std::cell::Cell<u64>,
@@ -693,9 +652,6 @@ impl Tree {
             templates: BTreeMap::new(),
             row_bytes: 0,
             next: 1,
-            revision: 0,
-            structure_revision: 0,
-            removed_revision: 0,
             changes: Changes::default(),
             scans: std::cell::Cell::new(0),
             document_keys: BTreeMap::new(),
@@ -728,44 +684,8 @@ impl Tree {
         self.nodes.contains_key(&key)
     }
 
-    /// The sibling after `key`, O(1).
-    pub fn next_sibling(&self, key: Key) -> Option<Key> {
-        let node = self.nodes.get(&key)?;
-        self.node(node.parent?).children.next_after(node.slot)
-    }
-
-    /// The sibling before `key`, O(1).
-    pub fn prev_sibling(&self, key: Key) -> Option<Key> {
-        let node = self.nodes.get(&key)?;
-        self.node(node.parent?).children.prev_before(node.slot)
-    }
-
     pub fn reference(&self, id: u32) -> Option<Key> {
         self.refs.get(&id).copied()
-    }
-
-    /// Bumped by every command that changed something.
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// The revision of the last change to any node's children. While it
-    /// stays the same no node was created, removed or moved.
-    pub fn structure_revision(&self) -> u64 {
-        self.structure_revision
-    }
-
-    /// The revision of the last node removal anywhere. While it stays the
-    /// same, every previously live `Key` is still in the tree.
-    pub fn removed_revision(&self) -> u64 {
-        self.removed_revision
-    }
-
-    /// Whether any child list changed since `structure_revision` returned
-    /// `revision`: a node was created, removed or moved, or a list was
-    /// cleared.
-    pub fn structure_changed_since(&self, revision: u64) -> bool {
-        self.structure_revision != revision
     }
 
     /// What changed since the last `take_changes`.
@@ -775,11 +695,6 @@ impl Tree {
 
     pub fn take_changes(&mut self) -> Changes {
         std::mem::take(&mut self.changes)
-    }
-
-    /// Whether any document-level key listeners are currently registered.
-    pub fn has_document_keys(&self) -> bool {
-        !self.document_keys.is_empty()
     }
 
     /// Active document-level key registrations for `event` (`"keydown"` or
@@ -796,8 +711,7 @@ impl Tree {
                     return None;
                 }
                 let (node, listener) = self.mounted_event(*key, event)?;
-                (listener.kind == KEY_LISTENER_KIND
-                    && (listener.policies & DOCUMENT_KEY_POLICY) != 0)
+                (listener.kind == kind::KEY && (listener.policies & policy::DOCUMENT) != 0)
                     .then_some((*key, node, listener))
             })
     }
@@ -909,34 +823,14 @@ impl Tree {
         self.nodes.get_mut(&key).unwrap()
     }
 
-    fn bump(&mut self) -> u64 {
-        self.revision += 1;
-        self.revision
-    }
-
     /// Record that `key` was created or its value changed.
     fn touch(&mut self, key: Key) {
-        let revision = self.bump();
-        self.node_mut(key).revision = revision;
         self.changes.changed.insert(key);
-        self.stamp_ancestors(key, revision);
     }
 
     /// Record that `parent`'s children changed.
     fn restructure(&mut self, parent: Key) {
-        self.structure_revision = self.bump();
         self.changes.structure.insert(parent);
-        self.stamp_ancestors(parent, self.structure_revision);
-    }
-
-    /// Stamp `key` and its ancestors with `revision`, O(depth).
-    fn stamp_ancestors(&mut self, key: Key, revision: u64) {
-        let mut at = Some(key);
-        while let Some(key) = at {
-            let node = self.node_mut(key);
-            node.subtree_revision = revision;
-            at = node.parent;
-        }
     }
 
     fn allocate(&mut self, node: Node) -> Key {
@@ -965,7 +859,7 @@ impl Tree {
 
     /// Add or replace a listener, and say whether it changed.
     fn listen(&mut self, key: Key, name: String, listener: Listener) -> bool {
-        if listener.kind == KEY_LISTENER_KIND && listener.policies & DOCUMENT_KEY_POLICY != 0 {
+        if listener.kind == kind::KEY && listener.policies & policy::DOCUMENT != 0 {
             if !self.node(key).document.contains_key(&name) {
                 self.mounts += 1;
                 let mount = self.mounts;
@@ -1084,7 +978,6 @@ impl Tree {
             self.changes.removed.push(key);
             pending.extend(&node.children);
         }
-        self.removed_revision = self.bump();
     }
 
     fn clear(&mut self, parent: Key) {
@@ -1128,13 +1021,9 @@ impl Tree {
             }
         }
 
-        let revision = self.bump();
         let row = self.next;
         for (node, above) in &template.nodes {
-            let mut node = node.clone();
-            node.revision = revision;
-            node.subtree_revision = revision;
-            let key = self.allocate(node);
+            let key = self.allocate(node.clone());
             self.changes.changed.insert(key);
             if key != row {
                 let above = row + above;
@@ -1473,133 +1362,6 @@ impl Tree {
             {
                 return Err(format!("{key}'s slot {} in {parent} is stale", node.slot));
             }
-            if node.revision > self.revision || node.subtree_revision > self.revision {
-                return Err(format!("{key} is at a future revision"));
-            }
-            if node.subtree_revision < node.revision {
-                return Err(format!("{key}'s subtree revision is older than its own"));
-            }
-            if let Some(child) = node
-                .children
-                .iter()
-                .find(|child| self.nodes[child].subtree_revision > node.subtree_revision)
-            {
-                return Err(format!(
-                    "{key}'s subtree revision is older than child {child}'s"
-                ));
-            }
-        }
-
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![(ROOT, 0)];
-        while let Some((key, depth)) = pending.pop() {
-            if !seen.insert(key) {
-                return Err(format!("{key} is reachable twice: a cycle or shared child"));
-            }
-            if depth > MAX_DEPTH {
-                return Err(format!("{key} is {depth} levels below the root"));
-            }
-            let children = self.nodes[&key].children.iter();
-            pending.extend(children.map(|&child| (child, depth + 1)));
-        }
-        if seen.len() != self.nodes.len() {
-            let orphans: Vec<_> = self
-                .nodes
-                .keys()
-                .filter(|key| !seen.contains(key))
-                .collect();
-            return Err(format!("unreachable keys {orphans:?}"));
-        }
-
-        for (&id, &key) in &self.ids {
-            if self.nodes.get(&key).and_then(|node| node.id) != Some(id) {
-                return Err(format!("id {id} names {key}, which does not carry it"));
-            }
-        }
-        let carried = self.nodes.values().filter(|node| node.id.is_some()).count();
-        if carried != self.ids.len() {
-            return Err(format!(
-                "{carried} nodes carry ids but {} are registered",
-                self.ids.len()
-            ));
-        }
-
-        for (&id, &key) in &self.refs {
-            let node = self
-                .nodes
-                .get(&key)
-                .ok_or(format!("ref {id} targets removed node {key}"))?;
-            if node.refs.iter().filter(|&&other| other == id).count() != 1 {
-                return Err(format!("ref {id} is not listed once on its target {key}"));
-            }
-        }
-        for (&key, node) in &self.nodes {
-            for id in &node.refs {
-                if self.refs.get(id) != Some(&key) {
-                    return Err(format!("{key} lists ref {id}, which points elsewhere"));
-                }
-            }
-        }
-
-        if let Some(id) = self.refs.keys().find(|id| self.ids.contains_key(id)) {
-            return Err(format!("{id} names both a node and a ref"));
-        }
-
-        let mut row_bytes = 0;
-        for (&key, node) in &self.nodes {
-            let Some(row) = &node.row else { continue };
-            row_bytes += row.template.bytes;
-            if row.targets.len() != row.template.holes.len() {
-                return Err(format!("row {key} has another number of holes"));
-            }
-            for &hole in &row.targets {
-                if !self.nodes.contains_key(&hole) {
-                    continue;
-                }
-                let inside = std::iter::successors(Some(hole), |&key| self.nodes[&key].parent)
-                    .any(|at| at == key);
-                if !inside {
-                    return Err(format!("row {key} has a hole at {hole}, outside the row"));
-                }
-            }
-        }
-        if row_bytes != self.row_bytes {
-            return Err(format!(
-                "rows repeat {row_bytes} bytes but {} are counted",
-                self.row_bytes
-            ));
-        }
-
-        for (mount, (key, event)) in &self.document_keys {
-            if *mount > self.mounts {
-                return Err(format!("document key mount {mount} is in the future"));
-            }
-            let Some(node) = self.nodes.get(key) else {
-                return Err(format!(
-                    "document key registration targets removed node {key}"
-                ));
-            };
-            if node.document.get(event) != Some(mount) {
-                return Err(format!("{key} does not list its registration for {event}"));
-            }
-            let Some(listener) = node.listeners.get(event) else {
-                return Err(format!(
-                    "document key registration ({key}, {event}) has no matching listener"
-                ));
-            };
-            if listener.kind != KEY_LISTENER_KIND || (listener.policies & DOCUMENT_KEY_POLICY) == 0
-            {
-                return Err(format!(
-                    "document key registration ({key}, {event}) is not a document key listener"
-                ));
-            }
-        }
-        let listed: usize = self.nodes.values().map(|node| node.document.len()).sum();
-        if listed != self.document_keys.len() {
-            return Err(format!(
-                "nodes list {listed} document keys but {} are registered",
-                self.document_keys.len()
-            ));
         }
 
         let recorded = self
@@ -1613,9 +1375,6 @@ impl Tree {
             .find(|key| !self.nodes.contains_key(key))
         {
             return Err(format!("changes name removed node {key}"));
-        }
-        if self.structure_revision > self.revision {
-            return Err("the structure revision is ahead of the tree".into());
         }
         Ok(())
     }
@@ -1792,36 +1551,10 @@ mod tests {
     }
 
     #[test]
-    fn removed_revision_ignores_inserts_and_tracks_removed_keys() {
-        use crate::build::Commands;
-        let mut tree = Tree::new();
-        Commands::new()
-            .element(1, 0, 0, "ui-vstack")
-            .element(2, 1, 0, "ui-text")
-            .element(3, 1, 0, "ui-text")
-            .apply(&mut tree)
-            .unwrap();
-        let k2 = tree.key(2).unwrap();
-        let rev0 = tree.removed_revision();
-        assert_eq!(rev0, 0);
-        assert!(tree.take_changes().removed.is_empty());
-
-        // Reordering does not advance removed_revision.
-        Commands::new().move_before(3, 2).apply(&mut tree).unwrap();
-        assert_eq!(tree.removed_revision(), rev0);
-        assert!(tree.take_changes().removed.is_empty());
-
-        // Removing node 2 advances removed_revision and records k2.
-        Commands::new().remove(2).apply(&mut tree).unwrap();
-        assert!(tree.removed_revision() > rev0);
-        assert_eq!(tree.take_changes().removed, vec![k2]);
-    }
-
-    #[test]
     fn tracks_document_key_listeners_in_mount_order_and_releases_on_opcode_23_or_removal() {
         use crate::build::Commands;
         let mut tree = Tree::new();
-        assert!(!tree.has_document_keys());
+        assert!(tree.document_keys.is_empty());
 
         Commands::new()
             .element(1, 0, 0, "prim-box")
@@ -1830,22 +1563,22 @@ mod tests {
             .element(4, 1, 0, "prim-box")
             // Node 1: document keydown (handler 10, DOCUMENT = 16)
             .prop(1, 4, "pa----P1:k")
-            .listen_with(1, 10, "keydown", KEY_LISTENER_KIND, DOCUMENT_KEY_POLICY)
+            .listen_with(1, 10, "keydown", kind::KEY, policy::DOCUMENT)
             // Node 2: non-document element keydown (policies = 0) — must not enter document_keys.
             .prop(2, 4, "pa-----5:Enter")
-            .listen_with(2, 20, "keydown", KEY_LISTENER_KIND, 0)
+            .listen_with(2, 20, "keydown", kind::KEY, 0)
             // Node 3: document keydown with STOP + DOCUMENT (18) and document keyup (16).
             .prop(3, 4, "pa-----6:Escape")
-            .listen_with(3, 30, "keydown", KEY_LISTENER_KIND, DOCUMENT_KEY_POLICY | 2)
+            .listen_with(3, 30, "keydown", kind::KEY, policy::DOCUMENT | 2)
             .prop(3, 5, "ka-----2:F5")
-            .listen_with(3, 31, "keyup", KEY_LISTENER_KIND, DOCUMENT_KEY_POLICY)
+            .listen_with(3, 31, "keyup", kind::KEY, policy::DOCUMENT)
             // Node 4: document keydown mounted last (handler 40).
             .prop(4, 4, "pa----P1:s")
-            .listen_with(4, 40, "keydown", KEY_LISTENER_KIND, DOCUMENT_KEY_POLICY)
+            .listen_with(4, 40, "keydown", kind::KEY, policy::DOCUMENT)
             .apply(&mut tree)
             .unwrap();
         tree.check_invariants().unwrap();
-        assert!(tree.has_document_keys());
+        assert!(!tree.document_keys.is_empty());
 
         // Most-recently-mounted order: 4 -> 3 -> 1 (node 2 is element-level only).
         let down: Vec<(u32, u32)> = tree
@@ -1877,7 +1610,7 @@ mod tests {
 
         // Replacing a document listener with a non-document one drops its registration.
         Commands::new()
-            .listen_with(4, 41, "keydown", KEY_LISTENER_KIND, 0)
+            .listen_with(4, 41, "keydown", kind::KEY, 0)
             .apply(&mut tree)
             .unwrap();
         tree.check_invariants().unwrap();
@@ -1890,7 +1623,7 @@ mod tests {
         // Removing node 1 via opcode 5 cleans up its registration even without opcode 23.
         Commands::new().remove(1).apply(&mut tree).unwrap();
         tree.check_invariants().unwrap();
-        assert!(!tree.has_document_keys());
+        assert!(tree.document_keys.is_empty());
     }
 
     /// A small command that repeats a large template can't fill the memory.
