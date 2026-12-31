@@ -52,6 +52,17 @@ IdIndex(a) :: { tree : Box([Empty, Filled(Node(a))]), count : U64 }.{
 		}
 	}
 
+	## Overwrite many live keys in one walk, which makes each fork on the way
+	## once. A key that is not live is left out. The last value of a key stays.
+	replace_all : IdIndex(a), List({ key : U64, value : a }) -> IdIndex(a)
+	replace_all = |index, entries| match Box.unbox(index.tree) {
+		Empty => index
+		Filled(node) => {
+			live = in_order(entries.keep_if(|{ key, .. }| find(node, key).is_ok()))
+			{ tree: Box.box(Filled(replace_range(node, live, 0, live.len()))), count: index.count }
+		}
+	}
+
 	## Remove one live key and its now-unary parent. The removed value and
 	## obsolete path nodes are released here. Membership and removal each visit
 	## at most 64 forks.
@@ -176,6 +187,59 @@ fork_at = |node, { entry, bit }| if has_bit(entry.key, bit) {
 	Fork(Box.box({ bit, left: Leaf(entry), right: node }))
 }
 
+## Overwrite the live keys of `entries` from `from` up to `to`, which are in
+## ascending order and all under `node`.
+replace_range : Node(a), List({ key : U64, value : a }), U64, U64 -> Node(a)
+replace_range = |node, entries, from, to| {
+	if from == to {
+		return node
+	}
+	match node {
+		Leaf(_) => Leaf(entries.get(to - 1) ?? crash "internal: IdIndex.replace_range past the entries")
+		Fork(boxed) => {
+			{ bit, left, right } = Box.unbox(boxed)
+			middle = first_with_bit(entries, bit, from, to)
+			Fork(Box.box({ bit, left: replace_range(left, entries, from, middle), right: replace_range(right, entries, middle, to) }))
+		}
+	}
+}
+
+first_with_bit : List({ key : U64, value : a }), U8, U64, U64 -> U64
+first_with_bit = |entries, bit, from, to| {
+	var $from = from
+	var $to = to
+	while $from < $to {
+		middle = $from + ($to - $from) // 2
+		{ key, .. } = entries.get(middle) ?? crash "internal: IdIndex.first_with_bit past the entries"
+		if has_bit(key, bit) {
+			$to = middle
+		} else {
+			$from = middle + 1
+		}
+	}
+	$from
+}
+
+## Entries by ascending key. Those of one key keep their order.
+in_order : List({ key : U64, value : a }) -> List({ key : U64, value : a })
+in_order = |entries| {
+	key_at = |at| match entries.get(at) {
+		Ok({ key, .. }) => key
+		Err(OutOfBounds) => crash "internal: IdIndex.in_order past the entries"
+	}
+	var $at = 1.U64
+	while $at < entries.len() and key_at($at - 1) <= key_at($at) {
+		$at = $at + 1
+	}
+	if $at >= entries.len() {
+		return entries
+	}
+	entries
+		.map_with_index(|{ key, .. }, at| { key, at })
+		.sort_with(|a, b| if (a.key < b.key or (a.key == b.key and a.at < b.at)) Before else After)
+		.map(|{ at, .. }| entries.get(at) ?? crash "internal: IdIndex.in_order past the entries")
+}
+
 remove_known : Node(a), U64 -> [Empty, Filled(Node(a))]
 remove_known = |node, key| match node {
 	Leaf(entry) => {
@@ -270,8 +334,8 @@ expect {
 			$index = $index.insert({ key, value: turn })
 			$model = $model.insert(key, turn)
 		}
-		in_order = $model.keys().sort_with(|a, b| if (a < b) Before else After)
-		if !$index.is_valid() or $index.len() != $model.len() or $index.keys() != in_order {
+		ascending = $model.keys().sort_with(|a, b| if (a < b) Before else After)
+		if !$index.is_valid() or $index.len() != $model.len() or $index.keys() != ascending {
 			crash "internal: IdIndex.expect: index structure or live count differs from finite map"
 		}
 		for probe in keys.concat([42, 0x8000000000000042]) {
@@ -281,4 +345,21 @@ expect {
 		}
 	}
 	$live_removals > 0 and $reinsertions > 0
+}
+
+## Overwriting many keys at once gives what overwriting each in turn does, for
+## keys in any order, twice or not live.
+expect {
+	keys = [0.U64, 1, 2, 3, 255, 256, 257, 0x7fffffffffffffff, 0x8000000000000000, 0xfffffffffffffffe, 0xffffffffffffffff]
+	index = keys.fold(IdIndex.empty(), |before, key| before.insert({ key, value: 0.U64 }))
+	written = [[], [3], [0, 1, 2], [257, 1, 0xffffffffffffffff, 1], [42, 256, 0x8000000000000042], keys, keys.concat(keys)]
+	written.all(
+		|some| {
+			entries = some.map_with_index(|key, at| { key, value: at + 1 })
+			after = index.replace_all(entries)
+			each = entries.fold(index, |before, entry| if (before.contains(entry.key)) before.insert(entry) else before)
+			after.is_valid() and after.len() == index.len() and keys.all(|key| after.get(key) == each.get(key))
+		},
+	)
+		and IdIndex.empty().replace_all([{ key: 1, value: 1.U64 }]).len() == 0
 }

@@ -58,8 +58,7 @@ view = |model| {
 	Ui.window(
 		{ title: "Todos", width: 520, height: 600, style: { padding: 20, gap: 14 } },
 		[
-			# An island fills what holds it.
-			Ui.column({ style: { height: Px(62) } }, [Tea.island({ key: "composer", props: { open, asked: model.asked }, mount: Composer.mount, on_emit: |Add(texts)| Add(texts) })]),
+			Tea.island({ key: "composer", props: { open, asked: model.asked }, mount: Composer.mount, on_emit: |Add(texts)| Add(texts) }),
 			Ui.tabs(
 				Todos.shown_word(model.shown),
 				{ label: "Shown", tabs: [{ value: "all", label: "All" }, { value: "open", label: "Open" }, { value: "done", label: "Done" }], on_change: |word| Show(word) },
@@ -90,20 +89,21 @@ view = |model| {
 	)
 }
 
-## What a row holds is made again only when its own todo changes.
+## A row is made again only when its own todo changes.
 row : Todos.Todo, [Nothing, Editing({ id : U64, draft : Str })] -> Tea.View(Todos.Msg)
-row = |todo, editing| {
-	inside = match editing {
-		Editing({ id, draft }) if id == todo.id => editor(draft)
-		_ => Tea.lazy("${if (todo.done) "done" else "open"} ${todo.text}", || entry(todo))
-	}
-	Ui.row({ key: Key(todo.id.to_str()), style: row_style }, [inside])
-}
+row = |todo, editing|
+	Tea.keyed(
+		todo.id.to_str(),
+		match editing {
+			Editing({ id, draft }) if id == todo.id => editor(draft)
+			_ => Tea.lazy("${if (todo.done) "done" else "open"} ${todo.text}", || entry(todo))
+		},
+	)
 
 entry : Todos.Todo -> Tea.View(Todos.Msg)
 entry = |{ id, text, done }|
 	Ui.row(
-		{ style: inside_style },
+		{ style: row_style },
 		[
 			Ui.checkbox(text, { checked: done, on_change: |on| Mark(id, on), style: { grow: Bool.True, fg: if (done) faint else Default } }),
 			Ui.button("Edit", { label: "Edit ${text}", on_press: Edit(id), ref: edit_name(id), style: small }),
@@ -114,16 +114,13 @@ entry = |{ id, text, done }|
 editor : Str -> Tea.View(Todos.Msg)
 editor = |draft|
 	Ui.row(
-		{ style: inside_style },
+		{ style: row_style },
 		[
 			Ui.text_field(draft, { label: "Todo", on_input: |text| Draft(text), on_submit: Handled(Keep), ref: "draft", style: { grow: Bool.True, height: Px(28), padding_top: Px(0), padding_bottom: Px(0) } }),
 			Ui.button("Keep", { on_press: Keep, style: small }),
 			Ui.button("Cancel", { on_press: Cancel, style: small }),
 		],
 	)
-
-inside_style : Style.Style
-inside_style = { grow: Bool.True, align: Center }
 
 row_style : Style.Style
 row_style = { height: Px(41), align: Center, padding_left: Px(12), padding_right: Px(12), border_bottom: Px(1), border_color: line }
