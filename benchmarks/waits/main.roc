@@ -10,16 +10,19 @@ import pf.Worker
 ## Reminders that wait for their time while a clock runs and a report is
 ## computed. Each reminder is a worker job of its own. The jobs that wait hold
 ## no thread, so 10,000 of them leave the clock and the report alone.
-Model : { many : U64, due : U64, rung : U64, lost : U64, clock : [Stopped, Running(U64), Ended], report : [Unasked, Working, Found(U64), Lost] }
+Model : { many : U64, wait_ms : U64, due : U64, rung : U64, lost : U64, clock : [Stopped, Running(U64), Ended], report : [Unasked, Working, Found(U64), Lost], check : [Unchecked, Checking, Checked] }
 
 Msg : [
 	Remind,
+	Restart,
 	Rang(Try(U64, Worker.Error([WrongContext]))),
 	StartClock,
 	StopClock,
 	Ticked(Try(Worker.Frame(U64), Worker.StreamError([WrongContext]))),
 	Report,
 	Reported(Try(U64, Worker.Error(Worker.Never))),
+	Check,
+	Answered(Try(U64, Worker.Error(Worker.Never))),
 	Crash,
 	Crashed(Try(U64, Worker.Error(Worker.Never))),
 ]
@@ -28,21 +31,21 @@ grants : Grants.Config
 grants = Grants.use([Grants.workers])
 
 main : App.Program(_)
-main = Tea.program_boot({ max_inflight: 10_100, storage_keys: [many_key] }, { init, update, view, subscriptions }).with_workers([reminder.registration(), ticks.registration(), report.registration(), broken.registration()])
+main = Tea.program_boot({ max_inflight: 10_100, storage_keys: [many_key, wait_key] }, { init, update, view, subscriptions }).with_workers([reminder.registration(), ticks.registration(), report.registration(), check.registration(), broken.registration()])
 
 ## Local storage holds how many reminders one press asks for.
 many_key : Str
 many_key = "reminders"
 
-## How long a reminder waits.
-delay_ms : U64
-delay_ms = 5_000
+## Local storage holds how many milliseconds a reminder waits.
+wait_key : Str
+wait_key = "wait-ms"
 
-reminder : Worker.Task(U64, U64, [WrongContext])
+reminder : Worker.Task({ number : U64, wait_ms : U64 }, U64, [WrongContext])
 reminder = Worker.task({
 	name: "roc-gui/waits/reminder",
-	run!: |number| {
-		System.sleep!(delay_ms)?
+	run!: |{ number, wait_ms }| {
+		System.sleep!(wait_ms)?
 		Ok(number)
 	},
 })
@@ -74,6 +77,10 @@ report = Worker.task({
 	},
 })
 
+## It answers at once.
+check : Worker.Task(U64, U64, Worker.Never)
+check = Worker.task({ name: "roc-gui/waits/check", run!: |number| Ok(number) })
+
 broken : Worker.Task(U64, U64, Worker.Never)
 broken = Worker.task({
 	name: "roc-gui/waits/broken",
@@ -81,15 +88,20 @@ broken = Worker.task({
 })
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
-init = |boot| ({ many: stored_number(boot) ?? 10_000, due: 0, rung: 0, lost: 0, clock: Stopped, report: Unasked }, Tea.none())
+init = |boot| ({ many: stored_number(boot, many_key) ?? 10_000, wait_ms: stored_number(boot, wait_key) ?? 5_000, due: 0, rung: 0, lost: 0, clock: Stopped, report: Unasked, check: Unchecked }, Tea.none())
 
-stored_number : App.Boot -> Try(U64, [Missing, BadNumStr])
-stored_number = |boot| U64.from_str(App.boot_storage(boot, many_key)?)
+stored_number : App.Boot, Str -> Try(U64, [Missing, BadNumStr])
+stored_number = |boot, key| U64.from_str(App.boot_storage(boot, key)?)
 
 update : Model, Msg -> (Model, Tea.Cmd(Msg))
 update = |model, msg| match msg {
 	Remind => {
-		asks = numbers_below(model.many).map(|n| Tea.send(reminder.ask(n), |answer| Rang(answer)))
+		asks = numbers_below(model.many).map(|number| Tea.send(reminder.ask({ number, wait_ms: model.wait_ms }), |answer| Rang(answer)))
+		({ ..model, due: model.many, rung: 0, lost: 0 }, Tea.batch(asks))
+	}
+	# Each reminder has a key, so asking again takes the place of the last time.
+	Restart => {
+		asks = numbers_below(model.many).map(|number| Tea.latest("reminder ${number.to_str()}", reminder.ask({ number, wait_ms: model.wait_ms }), |answer| Rang(answer)))
 		({ ..model, due: model.many, rung: 0, lost: 0 }, Tea.batch(asks))
 	}
 	Rang(Ok(_)) => ({ ..model, rung: model.rung + 1 }, Tea.none())
@@ -101,6 +113,11 @@ update = |model, msg| match msg {
 	Report => ({ ..model, report: Working }, Tea.send(report.ask(6_000_000), |answer| Reported(answer)))
 	Reported(Ok(count)) => ({ ..model, report: Found(count) }, Tea.none())
 	Reported(Err(_)) => ({ ..model, report: Lost }, Tea.none())
+	# One check for each reminder, and each only after the answer to the last. So
+	# every answer has a turn of its own.
+	Check => ({ ..model, check: Checking }, Tea.send(check.ask(model.many), |answer| Answered(answer)))
+	Answered(Ok(left)) if left > 1 => (model, Tea.send(check.ask(left - 1), |answer| Answered(answer)))
+	Answered(_) => ({ ..model, check: Checked }, Tea.none())
 	Crash => (model, Tea.send(broken.ask(7), |answer| Crashed(answer)))
 	Crashed(Err(Lost(AppCrash))) => ({ ..model, report: Lost }, Tea.none())
 	Crashed(_) => (model, Tea.none())
@@ -134,6 +151,11 @@ view = |model| {
 		Found(count) => "${count.to_str()} primes"
 		Lost => "The report was lost"
 	}
+	checked = match model.check {
+		Unchecked => "Nothing is checked"
+		Checking => "Checking the reminders"
+		Checked => "The reminders are checked"
+	}
 	reminders = if model.rung + model.lost < model.due {
 		"${model.due.to_str()} reminders wait"
 	} else if model.lost > 0 {
@@ -144,15 +166,18 @@ view = |model| {
 		"All reminders rang"
 	}
 	Ui.window(
-		{ title: "Reminders", width: 520, height: 320, style: { bg: 0xf2efe6, fg: 0x1f1c17, padding: 32, gap: 20 } },
+		{ title: "Reminders", width: 760, height: 320, style: { bg: 0xf2efe6, fg: 0x1f1c17, padding: 32, gap: 20 } },
 		[
 			Ui.text(reminders, { style: { font_size: 24, font_weight: 600 } }),
 			Ui.text(clock, {}),
 			Ui.text(found, {}),
+			Ui.text(checked, {}),
 			Ui.row(
 				{ label: "Work", style: { gap: 12 } },
 				[
 					Ui.button("Remind", { on_press: Remind }),
+					Ui.button("Restart", { on_press: Restart }),
+					Ui.button("Check", { on_press: Check }),
 					Ui.button("Start clock", { on_press: StartClock }),
 					Ui.button("Stop clock", { on_press: StopClock }),
 					Ui.button("Report", { on_press: Report }),
