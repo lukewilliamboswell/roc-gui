@@ -55,7 +55,7 @@ runs:
       with:
         files: dist/gui-${{ inputs.version }}-x64glibc.tar.gz
         version: ${{ inputs.version }}
-        target: x86_64-linux
+        target: source
         author: 'Person: Luke Boswell'
         composition: .release-out/sbom/gui-${{ inputs.version }}-x64glibc.tar.gz.composition.json
         url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
@@ -64,7 +64,7 @@ runs:
       with:
         files: dist/gui-${{ inputs.version }}-arm64mac.tar.gz
         version: ${{ inputs.version }}
-        target: aarch64-darwin
+        target: source
         author: 'Person: Luke Boswell'
         composition: .release-out/sbom/gui-${{ inputs.version }}-arm64mac.tar.gz.composition.json
         url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
@@ -73,7 +73,7 @@ runs:
       with:
         files: dist/gui-${{ inputs.version }}-x64mingw.tar.gz
         version: ${{ inputs.version }}
-        target: x86_64-windows
+        target: source
         author: 'Person: Luke Boswell'
         composition: .release-out/sbom/gui-${{ inputs.version }}-x64mingw.tar.gz.composition.json
         url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
