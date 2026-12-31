@@ -14,10 +14,7 @@ import WaitHost
 ## and builders carry the job's effects. Opening a builder has no file to
 ## carry them, so it is the one effect a task calls through this module.
 ##
-## `Files` is part of the platform alone. An app module that imports it
-## builds for macOS and as the native spec runner, which serve the
-## effects, but not into a fuzz target, which depends on the engine as a
-## package: a target fuzzes such an app's pure parts instead.
+## The app learns the names of files and never where they are.
 Files := [].{
 
 	## An immutable handle to a file given to the app, or a byte range of one.
@@ -42,9 +39,6 @@ Files := [].{
 	## one into the UI heap.
 	sha256 : List(FileInternal.File) -> Effect.Ask(List(Digested), [Refused])
 	sha256 = FileInternal.sha256
-
-	## A native file URL for the whole file. A byte range has no URL of its own.
-	object_url = FileInternal.File.object_url
 
 	## How a builder starts: the new file's `name`, its media `mime` type
 	## (`Auto`: the type of the file it starts from, or none), and what it
@@ -107,19 +101,15 @@ Files := [].{
 	remove = FileInternal.remove
 
 	## Why the host could not remember a file. `KeyTooLong`: as in `StoreError`. `NotSaved`: a
-	## worker job built the file, `Files.stored` or `Files.asset` gave it, or it is a pasted
-	## picture or a promised file, so the person has no such file. `FileGone`: nothing is there
-	## any more. `NotPermitted`: macOS doesn't let the app use its place. `NotGranted`: the app's
+	## worker job built the file, or `Files.stored` or `Files.asset` gave it, so the
+	## person has no such file. `FileGone`: it was deleted, replaced or changed. `NotGranted`: the app's
 	## grants do not list `Grants.files`. `Unavailable`: the disk refused.
 	RememberError : FileInternal.RememberError
 
 	## Why the host could not open a remembered file. It stays remembered, so the app can ask again.
 	##
-	## `Missing`: nothing is remembered under the key. `FileGone`: macOS can't find
-	## the file. It was deleted, is in the Trash or was moved where macOS can't follow it, such as
-	## to another disk.
-	## `NoDisk(name)`: the disk that it was on is not connected. `NotPermitted`: the person or
-	## macOS doesn't let the app read it. `TooManyHandles`: as in `StoredError`.
+	## `Missing`: nothing is remembered under the key. `FileGone`: nothing
+	## is at its place, or another file is. `NotPermitted`: the system doesn't let the app read it. `TooManyHandles`: as in `StoredError`.
 	## `Unavailable`: the app can't read what it had remembered.
 	RememberedError : FileInternal.RememberedError
 
@@ -136,12 +126,9 @@ Files := [].{
 	remember : Str, FileInternal.File -> Effect.Ask({}, RememberError)
 	remember = FileInternal.remember
 
-	## Open the file remembered under a key, as it is now. A file that was renamed or moved on its
-	## disk is found, and one that another app replaced when it saved is the new file.
-	##
-	## The host never connects a disk or a server for it. But macOS can ask the person whether the app may use a
-	## folder such as Documents. So ask for a file when the person wants it, and not for each one
-	## as the app starts.
+	## Open the file remembered under a key, as it is now. It must be the same file in the
+	## same place. One that was moved, or that another program replaced when it saved, answers
+	## `FileGone`: the person chose that file and no other, so ask them again.
 	remembered : Str -> Effect.Ask(FileInternal.File, RememberedError)
 	remembered = FileInternal.remembered
 
@@ -151,8 +138,8 @@ Files := [].{
 	forget = FileInternal.forget
 
 	## Why the host could not open an asset. `TooManyHandles`: as in `StoredError`.
-	## `Unavailable`: the file can't be read, or the app was moved, replaced or deleted
-	## while it runs, so its assets have gone.
+	## `Unavailable`: the file can't be read, or its assets have gone
+	## while it runs.
 	AssetError : FileInternal.AssetError
 
 	## Open a file that the app ships in `assets/`, by its path there, such as
@@ -163,7 +150,7 @@ Files := [].{
 	## message, as for `Ui.asset_image`. So never use a name that a person gave, and take one
 	## out of saved data only if this version of the app still ships that file.
 	##
-	## The person has no such file, so `Workspace` and `Clipboard.copy_files` answer
+	## The person has no such file, so `Workspace` answers
 	## `NotSaved`, as for a stored file. `save_file` gives them a copy.
 	asset : Str -> Effect.Ask(FileInternal.File, AssetError)
 	asset = FileInternal.asset
@@ -173,14 +160,12 @@ Files := [].{
 	FileExtension : FileInternal.FileExtension
 
 	## A kind of file that a panel lets the user choose. A quoted ending, such
-	## as `"csv"`, takes the files of the format that macOS gives this ending:
-	## `"jpg"` also takes `photo.jpeg`, and `"txt"` other plain text, such as
-	## source files. An ending that macOS doesn't know takes only the files
-	## that have it. `Audio`, `Image` and `Video` take every format that macOS
-	## counts as one, also a format that `Audio.send` can't play.
+	## as `"csv"`, takes the files with that ending, in capitals too. `Audio`,
+	## `Image` and `Video` take the files with a usual ending of one.
 	##
-	## A filter helps the user to choose. It checks nothing in the file, so
-	## read the file and say what is wrong with it.
+	## The panel shows every file, and one that no filter takes is counted in
+	## `refused`. A filter looks at the name alone, so read the file and say
+	## what is wrong with it.
 	FileFilter : FileInternal.FileFilter
 
 	## What a files panel lets the user choose, as for a `Ui.file_button`.
@@ -210,7 +195,7 @@ Files := [].{
 	## and in a worker task's job `entries`, `open_file!` and `open_folder!`.
 	Folder : FolderInternal.Folder
 
-	## Whether `folder.entries` lists the entries that Finder hides.
+	## Whether `folder.entries` lists the hidden entries.
 	EntriesProps : FolderInternal.EntriesProps
 
 	## One piece of a folder's listing, and one entry in it.
@@ -225,8 +210,8 @@ Files := [].{
 	## window under the panel closed.
 	PickFolderResult : FolderInternal.PickFolderResult
 
-	## Why there is no folder. `NotPermitted`: macOS gives the app no access to
-	## it. `TooManyHandles`: the app has 256 folders and listings open.
+	## Why there is no folder. `NotPermitted`: the system gives the app no
+	## access to it. `TooManyHandles`: the app has 256 folders and listings open.
 	## `Unavailable`: the app has no window for the panel, or the folder has gone.
 	## `NotGranted`: the app's grants do not list `Grants.files`. `Refused`: the app has too
 	## many requests open.
@@ -239,9 +224,7 @@ Files := [].{
 	pick_folder = FolderInternal.pick_folder
 
 	## `suggested_name` is what the panel proposes. The user can change it.
-	## When they type a name without an ending, macOS adds the usual one of the
-	## same format, so after `photo.jpg` it can be `holiday.jpeg`. Take the
-	## name from the file in the answer, and don't rely on the exact ending.
+	## Take the name from the file in the answer.
 	SaveFileProps : FileInternal.SaveFileProps
 
 	## The file as it was saved, or the user closed the panel.
@@ -268,48 +251,26 @@ Files := [].{
 	save_file : FileInternal.File, SaveFileProps -> Effect.Ask(SaveResult, SaveError)
 	save_file = FileInternal.save_file
 
-	## Where somebody dropped what the user dragged out of the app
-	## (`Ui.drag_source`, and `drag_out` of a `paged_list`). They wait for a file
-	## there. Give it with `finish_drop`, once. When the app lets go of the place
-	## without that, they hear that there is no file.
-	DropPlace : FileInternal.DropPlace
+	## `Changed(file)`: the file as it is now, under a new handle, because the one that the app
+	## holds reads the old file or nothing. `Gone`: it was moved, deleted or replaced by another
+	## file, and nothing follows.
+	Change : FileInternal.Change
 
-	## Why no file was written. `DropOver`: this place has had its file or its
-	## `NoFile` already. `Unreadable`: the file, or one that it came from, changed
-	## since the app received it. `AccessDenied`: the app may not write there.
-	## `Unavailable`: a file with that name is there already, or the disk refused.
-	## `NotGranted`: the app's grants do not list `Grants.files`.
-	FinishDropError : FileInternal.FinishDropError
+	## Why the host can't watch a file or a folder. `NotSaved`: a worker job built the file, or
+	## the app stored or shipped it, so no other program changes it. `Unavailable`: the system
+	## offers no way to hear of changes there. `NotGranted`: the app's grants do not list
+	## `Grants.files`.
+	ChangesError : FileInternal.ChangesError
 
-	## Write a copy of the file where the user dropped it, or say that there is
-	## none. The answer comes when the copy is on the disk. A file that is there
-	## already is never replaced. Tell the user when there is no file: the app
-	## that they dropped it on may not.
-	##
-	## Quitting waits from the drop until the copy is written. A job that makes
-	## the file for it needs `on_quit: Finish`.
-	finish_drop : DropPlace, Try(FileInternal.File, [NoFile]) -> Effect.Ask({}, FinishDropError)
-	finish_drop = FileInternal.finish_drop
+	## Hear each time that a file of the person changes, from now on. Changes that come quickly
+	## one after the other are one.
+	changes : FileInternal.File -> Effect.Ask(Change, ChangesError)
+	changes = FileInternal.changes
 
-	## Why Quick Look shows no file. `FileGone`: nothing is at the file's place any more.
-	## `Unavailable`: the app has no window for it. `NotGranted`: the app's grants do not
-	## list `Grants.files`. `Refused`: the page has too many requests in flight.
-	QuickLookError : FileInternal.QuickLookError
-
-	## Show a file in the Quick Look panel of macOS, as Space does in Finder. macOS draws
-	## it, and shows the file's name and size for a format that it doesn't know. It is the file that is there
-	## now, as for `Workspace.open_file`. Files that a job built or the app stored are
-	## shown too, and a range that `slice` made stands for its whole file.
-	##
-	## The request stays open while the panel shows the file and answers `Closed` when the
-	## person closes it, or when the window that asked goes. Cancel the request to close
-	## the panel. So keep the file in a cell and ask with `Engine.watch_latest`: another
-	## file in the cell takes the place of the first, and the panel stays open.
-	##
-	## The app has one panel. A request from another place takes it, and the first
-	## answers `Closed`.
-	quick_look : FileInternal.File -> Effect.Ask([Closed], QuickLookError)
-	quick_look = FileInternal.quick_look
+	## Hear each time that something directly in a folder is added, removed, renamed or written.
+	## List the folder again to see what. After `Gone` nothing follows.
+	folder_changes : Folder -> Effect.Ask([Changed, Gone], [NotGranted, Unavailable, Refused])
+	folder_changes = FolderInternal.changes
 
 	## As `store`, in a worker job, and not in a preparation. The job waits
 	## until the copy is on the disk, and other jobs run meanwhile. The copy

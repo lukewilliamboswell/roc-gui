@@ -9,7 +9,7 @@ import WaitHost
 ## Keep an app's data in a SQLite database, or read one a person picked,
 ## from a worker job. List `Grants.sqlite` and `Grants.workers`.
 ##
-## The SQLite is the one macOS has, so its version is the user's.
+## The SQLite is part of the host, so every app has the same version.
 ##
 ## A statement that finds the database busy with another job's write waits for
 ## it, for up to 10 seconds, and holds no worker meanwhile. Then it answers
@@ -83,7 +83,7 @@ Sqlite := [].{
 	## SQLite's own failure: its extended result code and its message.
 	SqlError : { code : I32, message : Str }
 
-	## The SQLite this Mac has.
+	## The SQLite that the host has.
 	Version : { major : U16, minor : U16, patch : U16 }
 
 	## Why the host would not run a statement.
@@ -115,7 +115,7 @@ Sqlite := [].{
 		WrongContext,
 		InvalidFile,
 
-		## macOS does not let the app look for a journal beside the picked file, so
+		## The host can't look for a journal beside the picked file, so
 		## the file can hold half of an interrupted write.
 		JournalOutOfReach,
 		TooManyDatabases({ limit : U64 }),
@@ -129,7 +129,7 @@ Sqlite := [].{
 		WrongContext,
 		Refused(Refusal),
 
-		## This Mac's SQLite could not compile the statement: a misspelling, a
+		## SQLite could not compile the statement: a misspelling, a
 		## table that is not there, or SQL that its version lacks.
 		NotPrepared({ sqlite : Version, error : SqlError }),
 
@@ -148,7 +148,7 @@ Sqlite := [].{
 	]
 
 	## The name of a database of the app's own: 1 to 64 lowercase ASCII letters,
-	## digits, `-` and `_`. A Mac's file names can ignore case, so two names that
+	## digits, `-` and `_`. File names can ignore case, so two names that
 	## differ in nothing else would be one database.
 	DbName :: { text : Str }.{
 		from_str : Str -> Try(DbName, [InvalidName])

@@ -1,7 +1,7 @@
 import engine.Engine as Upstream
 import Effect
 
-## Binary service operands for the macOS platform after the engine's generic
+## Binary service operands for the platform after the engine's generic
 ## service envelope.
 ServiceWire := [].{
 

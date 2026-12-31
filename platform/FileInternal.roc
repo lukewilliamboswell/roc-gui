@@ -5,7 +5,7 @@ import Effect
 import HandleWire
 import ServiceWire
 
-## macOS file handles, worker file builders, and their request/answer boundary.
+## File handles, worker file builders, and their request/answer boundary.
 FileInternal := [].{
 
 	## An immutable handle to a file given to the app, or a byte range of one.
@@ -65,17 +65,6 @@ FileInternal := [].{
 		## The file's name and size in diagnostic output.
 		to_inspect : File -> Str
 		to_inspect = |file| "File(${Str.inspect(file.name)}, ${file.len.to_str()} bytes)"
-
-		## A native file URL for the whole file. A byte range has no URL of its own.
-		object_url : File -> Effect.Ask(Str, FileError)
-		object_url = |file| ask_file(
-			file,
-			{
-				kind: 14,
-				payload: range_payload([], file, 0),
-				read: file_answer(19, |bytes| Ok(Str.from_utf8(bytes) ?? bad_answer("an object URL must be UTF-8"))),
-			},
-		)
 
 		## Read a checked range of this file in a worker job. Output bytes
 		## belong to the job. The range must lie within the file or range, and
@@ -362,8 +351,8 @@ FileInternal := [].{
 		},
 	)
 
-	RememberError : [NotGranted, KeyTooLong, NotSaved, FileGone, NotPermitted, DiskFull, Unavailable, Refused]
-	RememberedError : [NotGranted, KeyTooLong, Missing, FileGone, NoDisk(Str), NotPermitted, TooManyHandles, Unavailable, Refused]
+	RememberError : [NotGranted, KeyTooLong, NotSaved, FileGone, DiskFull, Unavailable, Refused]
+	RememberedError : [NotGranted, KeyTooLong, Missing, FileGone, NotPermitted, TooManyHandles, Unavailable, Refused]
 	ForgetError : [NotGranted, KeyTooLong, Unavailable, Refused]
 
 	## For the platform's `Files.remember`.
@@ -376,7 +365,6 @@ FileInternal := [].{
 			Failed(KeyTooLong) => Err(KeyTooLong)
 			Failed(NotSaved) => Err(NotSaved)
 			Failed(FileGone) => Err(FileGone)
-			Failed(NotPermitted) => Err(NotPermitted)
 			Failed(DiskFull) => Err(DiskFull)
 			Failed(Refused) => Err(Refused)
 			Failed(Unavailable) | Failed(TooManyHandles) => Err(Unavailable)
@@ -394,7 +382,6 @@ FileInternal := [].{
 			Failed(KeyTooLong) => Err(KeyTooLong)
 			Failed(Missing) => Err(Missing)
 			Failed(FileGone) => Err(FileGone)
-			Failed(NoDisk(name)) => Err(NoDisk(name))
 			Failed(NotPermitted) => Err(NotPermitted)
 			Failed(TooManyHandles) => Err(TooManyHandles)
 			Failed(Unavailable) => Err(Unavailable)
@@ -493,78 +480,21 @@ FileInternal := [].{
 		}
 	}
 
-	## A place that waits for a file somebody dragged out of the app.
-	DropPlace :: { place : EngineHost.HostHandle }.{
-		is_eq : DropPlace, DropPlace -> Bool
-		is_eq = |a, b| a.place.is_eq(b.place)
+	Change : [Changed(File), Gone]
+	ChangesError : [NotGranted, NotSaved, Unavailable, Refused]
 
-		to_inspect : DropPlace -> Str
-		to_inspect = |_| "DropPlace"
+	## For the platform's `Files.changes`.
+	changes : File -> Effect.Ask(Change, ChangesError)
+	changes = |file| Effect.ask(changes_request(file.blob), changes_outcome)
+
+	## Ask to hear when what is behind a handle changes.
+	changes_request = |handle| {
+		kind: 66,
+		payload: [],
+		handles: [handle],
+		policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: Subscription, exclusive: 0 },
+		local_refusal: None,
 	}
-
-	FinishDropError : [DropOver, Unreadable, AccessDenied, DiskFull, Unavailable, NotGranted, Refused]
-
-	## For the platform's `Files.finish_drop`.
-	finish_drop : DropPlace, Try(File, [NoFile]) -> Effect.Ask({}, FinishDropError)
-	finish_drop = |{ place }, made| {
-		(payload, handles) = match made {
-			Ok(file) => (range_payload([1], file, 0), [place, file.blob])
-			Err(NoFile) => ([0], [place])
-		}
-		Effect.ask(
-			{
-				kind: 202,
-				payload,
-				handles,
-				policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 },
-				local_refusal: None,
-			},
-			drop_outcome,
-		)
-	}
-
-	## The name of a dragged file, as a file can have it. It can come from what a
-	## person typed, so a character that no name can have becomes a hyphen.
-	drag_name : Str -> Str
-	drag_name = |name| {
-		clean = Str.from_utf8(name.to_utf8().map(|b| if (b == '/' or b == ':' or b == 0) '-' else b)) ?? ""
-		if (is_file_name(clean)) clean else "Untitled"
-	}
-
-	## Decode a `drag-out` handles event payload into its drop place and lift number.
-	decode_drag_out : List(U8), List(EngineHost.HostHandle) -> Try({ place : DropPlace, lift : U64 }, Str)
-	decode_drag_out = |bytes, handles| match (handles, get_u64({ bytes, offset: 0 })) {
-		([place], Ok({ value, rest })) if rest.offset == bytes.len() and HandleWire.kind(place) == drop_kind => Ok({ place: { place }, lift: value })
-		_ => Err("a dragged file needs one place and the number of its drag")
-	}
-
-	## Hear that a receiver took the drag and waits for its file. `lift` is the
-	## number of the gesture with which a list's drag began.
-	on_drag_out : Upstream.HandlerOf(ctx, { place : DropPlace, lift : U64 }) -> Upstream.Attr(ctx)
-	on_drag_out = |handler| EngineHost.on_handles(
-		{
-			event: "drag-out",
-			kind: FileInternal.event_kind,
-			policy: { prevent: False, stop: False },
-			decode: FileInternal.decode_drag_out,
-		},
-		handler,
-	)
-
-	QuickLookError : [NotGranted, FileGone, Unavailable, Refused]
-
-	## For the platform's `Files.quick_look`.
-	quick_look : File -> Effect.Ask([Closed], QuickLookError)
-	quick_look = |file| Effect.ask(
-		{
-			kind: 203,
-			payload: [],
-			handles: [file.blob],
-			policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 },
-			local_refusal: None,
-		},
-		quick_look_outcome,
-	)
 
 	## The stored file the host put behind a job's fresh handle.
 	stored_in_job : JobEffects, Box(U64), { name : Str, mime : Str, size : U64 } -> File
@@ -668,18 +598,6 @@ FileInternal := [].{
 
 Reach : HandleWire.Reach
 
-ask_file : FileInternal.File, { kind : U16, payload : List(U8), read : EngineHost.ServiceOutcome -> Try(value, FileInternal.FileError) } -> Effect.Ask(value, FileInternal.FileError)
-ask_file = |file, { kind, payload, read }| Effect.ask(
-	{
-		kind,
-		payload,
-		handles: [file.blob],
-		policy: { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 },
-		local_refusal: None,
-	},
-	read,
-)
-
 Cursor : { bytes : List(U8), offset : U64 }
 
 ## A payload that begins with `lead` and the file's range. It has room for
@@ -745,17 +663,6 @@ decode_snapshot = |cursor, blob| {
 
 bad_answer : Str -> value
 bad_answer = |reason| crash "contract: file service result: ${reason}"
-
-file_answer : U16, (List(U8) -> Try(value, FileInternal.FileError)) -> (EngineHost.ServiceOutcome -> Try(value, FileInternal.FileError))
-file_answer = |expected, decode| |outcome| match outcome {
-	Refused => Err(Refused)
-	Answered({ tag: 13, payload: [1], handles: [] }) => Err(Unreadable)
-	Answered({ tag: 13, payload: [2], handles: [] }) => Err(TooLarge)
-	Answered({ tag: 13, payload: [3], handles: [] }) => Err(Unavailable)
-	Answered({ tag: 13, payload: [4], handles: [] }) => Err(Refused)
-	Answered({ tag, payload, handles: [] }) if tag == expected => decode(payload)
-	_ => bad_answer("wrong outcome for a file read")
-}
 
 ## A list of digests, whether or not it is the last.
 digests_answer : U64 -> (EngineHost.ServiceOutcome -> Try(List(FileInternal.Digested), [Refused]))
@@ -833,7 +740,7 @@ stored_outcome = |outcome| match outcome {
 
 ## Every answer about a remembered file (kinds 205 to 207). What it has in common with a stored
 ## file has the same bytes.
-RememberedOutcome : [Done, Found(FileInternal.File), Failed([NotGranted, KeyTooLong, DiskFull, Unreadable, Unavailable, Missing, TooManyHandles, Refused, FileGone, NotSaved, NotPermitted, NoDisk(Str)])]
+RememberedOutcome : [Done, Found(FileInternal.File), Failed([NotGranted, KeyTooLong, DiskFull, Unreadable, Unavailable, Missing, TooManyHandles, Refused, FileGone, NotSaved, NotPermitted])]
 
 remembered_outcome : EngineHost.ServiceOutcome -> RememberedOutcome
 remembered_outcome = |outcome| match outcome {
@@ -841,10 +748,6 @@ remembered_outcome = |outcome| match outcome {
 	Answered({ tag: 13, payload: [9], handles: [] }) => Failed(FileGone)
 	Answered({ tag: 13, payload: [10], handles: [] }) => Failed(NotSaved)
 	Answered({ tag: 13, payload: [11], handles: [] }) => Failed(NotPermitted)
-	Answered({ tag: 13, payload: [12, .. as name], handles: [] }) => match ServiceWire.get_str(name, 0) {
-		Ok((disk, end)) if end == name.len() => Failed(NoDisk(disk))
-		_ => bad_answer("a missing disk needs its name")
-	}
 	_ => match stored_outcome(outcome) {
 		Done => Done
 		Found(file) => Found(file)
@@ -885,45 +788,29 @@ save_outcome = |outcome| match outcome {
 	_ => bad_answer("wrong outcome for a save")
 }
 
-## The handle kind of a `DropPlace`.
-drop_kind : U8
-drop_kind = 91
-
-drop_outcome : EngineHost.ServiceOutcome -> Try({}, FileInternal.FinishDropError)
-drop_outcome = |outcome| match outcome {
+## 1 and the file as it is now, or 0 when nobody can find it any more.
+changes_outcome : EngineHost.ServiceOutcome -> Try(FileInternal.Change, FileInternal.ChangesError)
+changes_outcome = |outcome| match outcome {
 	Refused => Err(Refused)
-	Answered({ tag: 29, payload: [], handles: [] }) => Ok({})
-	Answered({ tag: 30, payload: [], handles: [] }) => Err(DropOver)
-	Answered({ tag: 13, payload: [code], handles: [] }) => match code {
-		1 => Err(Unreadable)
-		3 | 7 => Err(Unavailable)
-		5 => Err(DiskFull)
-		9 => Err(AccessDenied)
-		_ => bad_answer("unknown reason for a dragged file")
+	Update({ tag: 77, payload: [0], handles: [] }) => Ok(Gone)
+	Update({ tag: 77, payload, handles: [handle] }) if payload.first() == Ok(1) => match decode_snapshot({ bytes: payload, offset: 1 }, handle) {
+		Ok({ file, rest }) if rest.offset == payload.len() => Ok(Changed(file))
+		_ => bad_answer("a changed file needs one whole record")
 	}
+	Answered({ tag: 13, payload: [3], handles: [] }) => Err(Unavailable)
+	Answered({ tag: 13, payload: [10], handles: [] }) => Err(NotSaved)
 	Answered({ tag: 253, payload: [], handles: [] }) => Err(NotGranted)
-	_ => bad_answer("wrong outcome for a dragged file")
+	_ => bad_answer("wrong outcome for the changes of a file")
 }
 
-expect FileInternal.drag_name("Ada/Bob: 1.vcf") == "Ada-Bob- 1.vcf"
-expect FileInternal.drag_name("..") == "Untitled"
-
-quick_look_outcome : EngineHost.ServiceOutcome -> Try([Closed], FileInternal.QuickLookError)
-quick_look_outcome = |outcome| match outcome {
-	Refused => Err(Refused)
-	Answered({ tag: 32, payload: [], handles: [] }) => Ok(Closed)
-	Answered({ tag: 33, payload: [1], handles: [] }) => Err(FileGone)
-	Answered({ tag: 33, payload: [2], handles: [] }) => Err(Unavailable)
-	Answered({ tag: 253, payload: [], handles: [] }) => Err(NotGranted)
-	_ => bad_answer("wrong outcome for a preview")
-}
-
+## What each answer about the changes of a file means.
 expect {
-	failed = |code| quick_look_outcome(Answered({ tag: 33, payload: [code], handles: [] }))
-	quick_look_outcome(Answered({ tag: 32, payload: [], handles: [] })) == Ok(Closed)
-		and [failed(1), failed(2)] == [Err(FileGone), Err(Unavailable)]
-		and quick_look_outcome(Answered({ tag: 253, payload: [], handles: [] })) == Err(NotGranted)
-		and quick_look_outcome(Refused) == Err(Refused)
+	handle = EngineHost.handle_from_box(Box.box(16842752.U64))
+	record = ServiceWire.put_str(ServiceWire.put_str(ServiceWire.put_u64([1], 3), "a.txt"), "text/plain")
+	shown = |outcome| Str.inspect(changes_outcome(outcome))
+	shown(Update({ tag: 77, payload: record, handles: [handle] })) == "Ok(Changed(File(\"a.txt\", 3 bytes)))"
+		and shown(Update({ tag: 77, payload: [0], handles: [] })) == "Ok(Gone)"
+		and [3, 10].map(|code| shown(Answered({ tag: 13, payload: [code], handles: [] }))) == ["Err(Unavailable)", "Err(NotSaved)"]
 }
 
 ## What each answer to a save means.
@@ -1057,15 +944,6 @@ expect {
 	actual == { equal: Bool.True, inspected: Bool.True, wire: Bool.True, parts: Bool.True }
 }
 
-## File task failures decode to their own result, a host refusal included.
-expect {
-	read = file_answer(18, |bytes| Ok(bytes))
-	[1, 2, 3, 4].map(|code| read(Answered({ tag: 13, payload: [code], handles: [] })))
-		== [Err(Unreadable), Err(TooLarge), Err(Unavailable), Err(Refused)]
-		and read(Refused) == Err(Refused)
-		and read(Answered({ tag: 18, payload: [7], handles: [] })) == Ok([7])
-}
-
 ## Each answer of the stored-file services has one meaning, and a file needs
 ## its whole record.
 expect {
@@ -1089,9 +967,9 @@ expect {
 	found and done and shown == ["Unreadable", "Unavailable", "DiskFull", "Missing", "TooManyHandles", "KeyTooLong"]
 }
 
-## A remembered file has the answers of a stored one and its own, and a missing disk has a name.
+## A remembered file has the answers of a stored one and its own.
 expect {
-	answers = [[8], [9], [10], [11], ServiceWire.put_str([12], "Songs")]
+	answers = [[8], [9], [10], [11]]
 	shown = answers.map(
 		|payload| match remembered_outcome(Answered({ tag: 13, payload, handles: [] })) {
 			Failed(reason) => Str.inspect(reason)
@@ -1102,5 +980,5 @@ expect {
 		Failed(NotGranted) => True
 		_ => False
 	}
-	denied and shown == ["KeyTooLong", "FileGone", "NotSaved", "NotPermitted", "NoDisk(\"Songs\")"]
+	denied and shown == ["KeyTooLong", "FileGone", "NotSaved", "NotPermitted"]
 }

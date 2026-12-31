@@ -19,7 +19,7 @@ GivenInternal := [].{
 	## A handler for a file picker, drop or paste event.
 	FilesHandler(ctx) : Upstream.HandlerOf(ctx, Received)
 
-	## Listen for files chosen in a file picker or dropped from Finder.
+	## Listen for files chosen in a file picker or dropped on the app.
 	on_files : [Change, Drop, Paste], FilesHandler(ctx) -> Upstream.Attr(ctx)
 	on_files = |event, handler| {
 		name : Upstream.EventType

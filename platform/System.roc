@@ -6,7 +6,7 @@ import WaitHost
 System := [].{
 
 	## The time on the clock of the waits, in milliseconds since the app
-	## started. Time that the Mac is asleep does not count. Marks compare only
+	## started. Time that the computer is asleep does not count. Marks compare only
 	## within one run of the app.
 	## A job can answer a mark, and the page can hand it to a later job.
 	Mark :: U64.{
@@ -69,8 +69,8 @@ System := [].{
 	}
 
 	## In a worker task, wait at least `ms` milliseconds, and at most about
-	## 49.7 days (4,294,967,295 ms). Time that the Mac is asleep does not
-	## count.
+	## 49.7 days (4,294,967,295 ms). Time that the computer is asleep does
+	## not count.
 	## A job that waits holds no worker, so other jobs run meanwhile. `0` is
 	## different: the running jobs go first, but the job keeps its worker, so
 	## a loop of these holds back the jobs that are queued. The page

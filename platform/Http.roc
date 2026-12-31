@@ -5,7 +5,7 @@ import FileInternal
 import HttpInternal
 import ServiceWire
 
-## HTTP requests and file uploads through macOS's native networking stack.
+## HTTP requests and file uploads.
 ## The app lists each origin in `Grants.http`.
 Http := [].{
 
