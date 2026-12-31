@@ -16,6 +16,9 @@ Scheme programs. A `;` starts a comment.
 against. Directories are relative to the application's own.
 `(storage "KEY" "VALUE")`:: What local storage holds when the application starts.
 The application must declare the key.
+`(live-effects tcp cmd)`:: Let worker jobs make connections, start programs, or
+both. Without it `Tcp` and `Cmd` answer `Unavailable(NoFixture)`, so that a run
+needs nothing outside the application.
 `(sizes SMALL MEDIUM LARGE)`:: Run three times, to see how costs grow. See
 <<measuring-scaling>>.
 `(sizes "KEY" SMALL MEDIUM LARGE)`:: The same, with the size in local storage

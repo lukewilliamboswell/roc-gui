@@ -56,6 +56,9 @@ Spec := [].{
 		## Other applications, by directory, that must behave alike.
 		peers : List(Str),
 		storage : List((Str, Str)),
+
+		## What worker jobs may reach outside of the application.
+		live : List(Str),
 		sizes : Sizes,
 		steps : List(Step),
 	}
@@ -73,7 +76,7 @@ Spec := [].{
 			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
 			other => return Err({ pos: Sexp.pos_of(other), message: usage })
 		}
-		none = { name, digest: digest_of(root), peers: [], storage: [], sizes: Once, steps: [] }
+		none = { name, digest: digest_of(root), peers: [], storage: [], live: [], sizes: Once, steps: [] }
 		parsed = match sections {
 			[Form([Sym("setup", _), .. as facts], _), Form([Sym("steps", _), .. as steps], _)] => {
 				setup = facts.fold_try(none, fact)?
@@ -138,7 +141,7 @@ Spec := [].{
 			Size(n) => (n.to_str(), n)
 			Whole => ("-", 1)
 		}
-		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value])))
+		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
 		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
 		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, shots))}")
 		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
@@ -196,9 +199,19 @@ fact = |parsed, sexp|
 				Err({ pos, message: "(peers DIRECTORY …) comes once and names at least one application" })
 			}
 		Form([Sym("storage", _), Text(key, _), Text(value, _)], _) => Ok({ ..parsed, storage: parsed.storage.append((key, value)) })
+		Form([Sym("live-effects", pos), .. as items], _) => {
+			effects = items.map_try(
+				|item| match item {
+					Sym("tcp", _) => Ok("tcp")
+					Sym("cmd", _) => Ok("cmd")
+					other => Err({ pos: Sexp.pos_of(other), message: "the effects of a specification are tcp and cmd" })
+				},
+			)?
+			if (parsed.live.is_empty() and !effects.is_empty()) Ok({ ..parsed, live: effects }) else Err({ pos, message: "(live-effects EFFECT …) comes once and names tcp, cmd or both" })
+		}
 		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
 		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
-		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE), (live-effects EFFECT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
 	}
 
 sizes = |parsed, pos, key, small, medium, large|

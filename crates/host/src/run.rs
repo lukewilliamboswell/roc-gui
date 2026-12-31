@@ -178,8 +178,8 @@ fn mount(script: Option<&Script>) -> Result<Mounted, Refused> {
     });
     let mut services = Services::new(outbox.clone());
     let workers = if grants.workers {
-        let (threads, facts) = if script.is_some() {
-            (STEPPED_THREADS, job_facts(&facts))
+        let (threads, facts) = if let Some(script) = script {
+            (STEPPED_THREADS, job_facts(&facts, script))
         } else {
             // One core is left for the page.
             let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
@@ -211,10 +211,13 @@ fn mount(script: Option<&Script>) -> Result<Mounted, Refused> {
     })
 }
 
-fn job_facts(facts: &Facts) -> requests::Facts {
+fn job_facts(facts: &Facts, script: &Script) -> requests::Facts {
+    let is_live = |effect: &str| script.live.iter().any(|live| live == effect);
     requests::Facts::Fixed {
         now_ms: u64::try_from(facts.now_ms).unwrap_or(0),
         seed: facts.seed,
+        tcp: is_live("tcp"),
+        programs: is_live("cmd"),
     }
 }
 

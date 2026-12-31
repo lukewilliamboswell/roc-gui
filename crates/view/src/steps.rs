@@ -27,6 +27,8 @@ pub struct Script {
     pub spec: Option<Spec>,
     /// What the application finds in local storage when it starts.
     pub storage: Vec<(String, String)>,
+    /// What worker jobs may reach outside of the application: `tcp`, `cmd`.
+    pub live: Vec<String>,
     pub steps: Vec<Line>,
 }
 
@@ -147,6 +149,7 @@ impl Script {
                     size,
                 });
             }
+            ["live-effects", effect @ ("tcp" | "cmd")] => self.live.push(effect.into()),
             ["storage", key, value] => self.storage.push((key.into(), value.into())),
             [first, ref rest @ ..] => {
                 let place = first
