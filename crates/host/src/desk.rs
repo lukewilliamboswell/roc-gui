@@ -1,9 +1,9 @@
 //! Carries out what services ask of the desktop, with GPUI.
 
 use async_channel::{Receiver, Sender};
-use gpui::{AnyWindowHandle, AppContext};
 use gpui::{
-    App, AsyncApp, ClipboardItem, ClipboardKind, Image, ImageFormat, PathPromptOptions, PromptLevel,
+    AnyWindowHandle, App, AppContext, AsyncApp, ClipboardItem, ClipboardKind, Image, ImageFormat,
+    PathPromptOptions, PromptButton, PromptLevel,
 };
 use roc_gui_services::desk::{Choice, Desk, Task};
 use std::path::{Path, PathBuf};
@@ -86,8 +86,8 @@ fn perform(task: Task, window: AnyWindowHandle, cx: &mut App) {
                 window.prompt(
                     PromptLevel::Warning,
                     "Leave without saving?",
-                    Some("What you changed since the last save will be lost."),
-                    &["Leave", "Stay"],
+                    Some("Your changes will be lost."),
+                    &[PromptButton::ok("Leave"), PromptButton::cancel("Stay")],
                     cx,
                 )
             });

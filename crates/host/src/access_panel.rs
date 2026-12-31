@@ -7,10 +7,10 @@
 
 use crate::run::Native;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, ElementId, FontWeight, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, StatefulInteractiveElement, Styled, Task,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, actions, div, px, rgb,
-    size,
+    AnyElement, App, AppContext, Bounds, Context, ElementId, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, StatefulInteractiveElement,
+    Styled, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, actions, div,
+    px, rgb, size,
 };
 use roc_gui_services::access::{Feature, Line};
 use roc_gui_services::stored::Remembered;
@@ -28,6 +28,7 @@ const BUTTON: u32 = 0x8a3a2e;
 
 struct Panel {
     native: Rc<Native>,
+    focus: FocusHandle,
     remembered: Vec<Remembered>,
 }
 
@@ -68,10 +69,13 @@ fn show(native: Rc<Native>, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Pa
         }),
         ..Default::default()
     };
-    cx.open_window(options, |_, cx| {
+    cx.open_window(options, |window, cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         cx.new(|_| Panel {
             remembered: native.outside.jobs.keeper.remembered(),
             native,
+            focus,
         })
     })
 }
@@ -114,9 +118,15 @@ impl Panel {
             .rounded(px(6.))
             .bg(rgb(BUTTON))
             .cursor_pointer()
+            .border_2()
+            .border_color(rgb(BUTTON))
+            .tab_index(0)
+            .focus(|style| style.border_color(rgb(INK)))
             .child(label)
             .on_click(cx.listener(move |panel, _, window, cx| {
                 act(panel, window, cx);
+                // The button may be gone, and keys go on from here.
+                window.focus(&panel.focus, cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -158,6 +168,17 @@ impl Render for Panel {
         }
         div()
             .id("access")
+            .track_focus(&self.focus)
+            .on_key_down(|press, window, cx| {
+                let held = press.keystroke.modifiers;
+                match press.keystroke.key.as_str() {
+                    "tab" if held.shift => window.focus_prev(cx),
+                    "tab" => window.focus_next(cx),
+                    "escape" => window.remove_window(),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            })
             .size_full()
             .overflow_y_scroll()
             .p(px(20.))
