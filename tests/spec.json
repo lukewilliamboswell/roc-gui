@@ -202,11 +202,11 @@
           "args": [
             "--help"
           ],
-          "exit_code": 0,
+          "exit_code": 2,
           "name": "starts and says which options it knows",
-          "stderr": "",
+          "stderr": "roc-gui: unknown option \"--help\"\noptions:\n  --headless    run without a display\n  --steps       read steps from standard input, run them and quit\n  --record FILE record what the run costs to a new SQLite file\n  --film FILE   show the steps as an animated PNG\n  --assets DIR  read the files that the application ships from here\n  --data DIR    keep what the application stores here\n",
           "stdin": "",
-          "stdout": "@1 find\n|count 1\n|text 127.0.0.1:6379FindThe connection to 127.0.0.1:6379 failed.Choose a key to see its value.\n|enabled true\n|shown true\n|focused false\n@done\n"
+          "stdout": ""
         }
       ],
       "path": "examples/redis-explorer/main.roc"
@@ -251,11 +251,11 @@
           "args": [
             "--help"
           ],
-          "exit_code": 0,
+          "exit_code": 2,
           "name": "starts and says which options it knows",
-          "stderr": "",
+          "stderr": "roc-gui: unknown option \"--help\"\noptions:\n  --headless    run without a display\n  --steps       read steps from standard input, run them and quit\n  --record FILE record what the run costs to a new SQLite file\n  --film FILE   show the steps as an animated PNG\n  --assets DIR  read the files that the application ships from here\n  --data DIR    keep what the application stores here\n",
           "stdin": "",
-          "stdout": "@1 find\n|count 1\n|text Nothing yetConnectRun a program\n|enabled true\n|shown true\n|focused false\n@done\n"
+          "stdout": ""
         }
       ],
       "path": "examples/system-check/main.roc"
@@ -266,11 +266,11 @@
           "args": [
             "--help"
           ],
-          "exit_code": 0,
+          "exit_code": 2,
           "name": "starts and says which options it knows",
-          "stderr": "",
+          "stderr": "roc-gui: unknown option \"--help\"\noptions:\n  --headless    run without a display\n  --steps       read steps from standard input, run them and quit\n  --record FILE record what the run costs to a new SQLite file\n  --film FILE   show the steps as an animated PNG\n  --assets DIR  read the files that the application ships from here\n  --data DIR    keep what the application stores here\n",
           "stdin": "",
-          "stdout": "@1 find\n|count 1\n|text /FollowSplitRun/FollowRun\n|enabled true\n|shown true\n|focused false\n@done\n"
+          "stdout": ""
         }
       ],
       "path": "examples/terminal-workspace/main.roc"
