@@ -8,7 +8,7 @@ platform ""
 		[State : st] for grants : Grants.Config,
 		main : Program.Program(State)
 	}
-	exposes [App, Clipboard, Clock, Cmd, Color, Effect, Files, Format, Grants, Http, Input, Layout, Signals, SignalsUi, Sqlite, Storage, Style, System, Tcp, Tea, TeaUi, Wire, Worker, Workspace]
+	exposes [App, Clipboard, Clock, Cmd, Color, Effect, Files, Format, Grants, Http, Image, Input, Layout, Shape, Signals, SignalsUi, Sqlite, Storage, Style, System, Tcp, Tea, TeaUi, Wire, Worker, Workspace]
 	packages { engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.12.0-rc1/engine-owLCHocYdfCxmR9gPQ1CovP1yASHdcndf9YXpCXxHzC.tar.zst", time: "https://github.com/lukewilliamboswell/roc-time/releases/download/0.6.1/roc-time-BXJSgpnY5WHHL3ww6LnqE4M8K3uYU8p9G5bvvn2pdQAb.tar.zst" }
 	provides {
 		"roc_engine_ask": ask_for_host!,
@@ -105,11 +105,13 @@ import GrantHost
 import Grants
 import Hosted
 import Http
+import Image
 import Input
 import JobInputHost
 import Layout
 import Program
 import ProgressHost
+import Shape
 import Signals
 import SignalsUi
 import Sqlite

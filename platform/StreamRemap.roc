@@ -485,7 +485,11 @@ StreamRemap := [].{
 			Err(OutsideIsland)
 		}
 
-	## Reverse-route an `effectNode` opportunity payload (`[255, generation:u64]`).
+	## The node id that a host's own records come to, such as a deferred task.
+	private_node : U32
+	private_node = 0xffffffff
+
+	## Reverse-route an opportunity payload to the private node (`[255, generation:u64]`).
 	route_opportunity : Offsets, List(U8) -> Try(List(U8), [NotOpportunity, OutsideIsland])
 	route_opportunity = |Offsets.({ req_offset, .. }), payload| {
 		if payload.len() != 9 or payload.first() != Ok(255) {
@@ -1047,7 +1051,7 @@ expect {
 				),
 			]),
 			view: Engine.element(
-				"ui-vstack",
+				"gui-column",
 				[],
 				[
 					Engine.element(
@@ -1129,7 +1133,7 @@ expect {
 	(d0, cmds0) = decode_batch(Dict.empty(), r0.bytes)?
 
 	# Root element must attach to parent_node_id=42 with node=1001; timer SERVICE_FX must be id=9001.
-	root_ok = cmds0.any(|c| c == Elem({ node: 1001, parent: 42, before: 0, name: "ui-vstack" }))
+	root_ok = cmds0.any(|c| c == Elem({ node: 1001, parent: 42, before: 0, name: "gui-column" }))
 	tpl_ok = cmds0.any(
 		|c| match c {
 			Template({ tpl, .. }) => tpl >= 500
@@ -1245,7 +1249,7 @@ expect {
 	view = |_| Engine.state(
 		([{ k: "a", v: "v1" }, { k: "b", v: "v2" }], Bool.True),
 		|st| Engine.element(
-			"ui-vstack",
+			"gui-column",
 			[
 				Engine.on(
 					"step",

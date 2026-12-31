@@ -1,10 +1,10 @@
 //! Pixels without a display. GPUI's headless windows have no glyph atlas, so
 //! a capture opens an offscreen window that has a renderer and draws the live
-//! tree there with the same view. What the first window alone knows, such as
-//! where the pointer is, does not show.
+//! tree there with the same view, scrolled, opened and focused as the first one
+//! is. Where the pointer is does not show.
 
 use gpui::{App, AppContext, Pixels, Size, TestAppContext};
-use roc_gui_view::{AppView, Host};
+use roc_gui_view::{AppView, Held, Host};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::session::Session;
 use std::cell::RefCell;
@@ -18,10 +18,15 @@ impl Host for Still {
     fn fault(&self, reason: &str, _: &mut App) {
         eprintln!("roc-gui: {reason}");
     }
+
+    fn primary_is_command(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
 }
 
 pub fn write(
     session: Rc<RefCell<Session>>,
+    held: Held,
     view_size: Size<Pixels>,
     path: &str,
 ) -> Result<(), String> {
@@ -31,7 +36,7 @@ pub fn write(
         .build();
     let window = cx
         .open_headless_window(view_size, |window, cx| {
-            cx.new(|cx| AppView::new(session, Rc::new(Still), window, cx))
+            cx.new(|cx| AppView::still(session, Rc::new(Still), held, window, cx))
         })
         .map_err(|error| format!("{error:#}"))?;
     let image = cx

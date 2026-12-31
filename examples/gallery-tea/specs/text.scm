@@ -1,0 +1,66 @@
+(test "text can be typed, and a program follows it"
+  (setup
+    (peers "../gallery-signals"))
+  (steps
+    (click (tab "Text"))
+    (screenshot "text-light")
+    (appearance dark)
+    (screenshot "text-dark")
+    (appearance light)
+    (click (textbox "Name"))
+    (type "Ada")
+    (expect-visible (text "Hello, Ada."))
+    (press "primary+a")
+    (type "Grace")
+    (expect-visible (text "Hello, Grace."))
+    (press "primary+z")
+    (expect-visible (text "Hello, Ada."))
+    (press "Enter")
+
+    ; A text that is only read takes no letters.
+    (press "Tab")
+    (expect-focused (textbox "Fixed"))
+    (type "x")
+    (expect-value (textbox "Fixed") "Read only")
+    (expect-disabled (textbox "Off") true)
+
+    (press "Tab")
+    (expect-focused (textbox "Notes"))
+    (press "primary+End")
+    (press "Enter")
+    (type "A third line.")
+    (screenshot "text-edited")
+    (expect-dump (window :gap 0 :open-height 640 :open-width 900 :title Gallery
+                   (tabs :label Pages :padding-left 12 :padding-top 6 :value text :on change
+                     (tab :value controls "Controls")
+                     (tab :value text "Text")
+                     (tab :value containers "Containers")
+                     (tab :value drawing "Drawing"))
+                   (scroll :gap 16 :grow true :label Page :padding 20
+                     (column :gap 14 :label Text
+                       (row :align center
+                         (text-field :label Name :placeholder "Your name" :value Ada :width 240 :on input :on submit)
+                         (text-field :label Fixed :read-only true :value "Read only" :on input)
+                         (text-field :enabled false :label Off :value Disabled :on input))
+                       (text "Hello, Ada.")
+                       (text-area :height 96 :label Notes :value "A text area keeps its lines.\nLong lines wrap at its edge, and a text that is taller than the area scrolls.\nA third line." :on input)
+                       (text :max-width 420
+                         (span "Rich text wraps as one text does, and has ")
+                         (span :font-weight 700 "bold")
+                         (span ", ")
+                         (span :italic true "italic")
+                         (span ", ")
+                         (span :underline true "underlined")
+                         (span ", ")
+                         (span :strike true "struck")
+                         (span ", ")
+                         (span :bg #e8e8ee/#3a3a3c :font-face monospace "monospaced")
+                         (span " and ")
+                         (span :fg #b3261e/#ff8a80 "colored")
+                         (span " pieces."))
+                       (divider)
+                       (text :text-overflow ellipsis :width 220 "This text is too long for its box and ends with a marker.")
+                       (text :text-align center "Centered")
+                       (text :font-face monospace "0123456789 monospaced")
+                       (text :font-size 24 :font-weight 700 "Large and bold")))
+                   (shortcut :keymap-down "pa-----2:F1" :on keydown)))))
