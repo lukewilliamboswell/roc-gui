@@ -103,6 +103,9 @@ fn options() -> Result<Options, String> {
     if out.film.is_some() && out.script.is_none() {
         return Err("--film shows what --steps do, so it needs them".into());
     }
+    if out.film.is_some() && !cfg!(feature = "film") {
+        return Err("this host was built without the film feature; `blueprint run build -- --host-only --film` builds one with it".into());
+    }
     Ok(out)
 }
 

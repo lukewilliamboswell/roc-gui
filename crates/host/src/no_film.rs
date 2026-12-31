@@ -17,7 +17,7 @@ impl Film {
         _: Held,
         _: Size<Pixels>,
     ) -> Result<Self, String> {
-        Err("this host was built without the film feature; `blueprint run build -- --host-only --film` builds one with it".into())
+        unreachable!("the options were refused")
     }
 
     pub fn see(&mut self, _: Rc<RefCell<Session>>, _: Held) -> Result<bool, String> {
