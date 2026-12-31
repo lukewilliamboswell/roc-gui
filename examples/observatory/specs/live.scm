@@ -10,8 +10,9 @@
     (await (text "The verdict"))
     (expect-count (text "unfinished") 2)
     (press "alt+2")
-    (await (within (list "Moments") (button 1)))
+    (await-jobs)
     (advance-time 5000)
+    (await-jobs)
     (expect-query (list "Moments") "moments" "early" :part 16)
 
     ; What the recorder adds shows by itself.

@@ -20,7 +20,9 @@ SELECT p.what || ' ' || p.id AS moment, ROUND(p.start_ns / 1e6, 2) AS at_ms,
            WHEN 'tick' THEN (
                SELECT t.kind || COALESCE(' ' || t.event || ' on ' || t.element, '')
                FROM turns AS t WHERE t.tick_id = p.id ORDER BY t.id LIMIT 1
-           )
+           ) || COALESCE((
+               SELECT ', ' || t.outcome FROM turns AS t WHERE t.tick_id = p.id AND t.outcome <> 'complete'
+           ), '')
            ELSE COALESCE((
                SELECT 'tick ' || group_concat(s.tick_id, ', ')
                FROM frame_syncs AS f JOIN syncs AS s ON s.id = f.sync_id WHERE f.frame_id = p.id

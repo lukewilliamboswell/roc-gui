@@ -221,6 +221,14 @@ impl Services {
         self.asked
     }
 
+    /// Whether a request of this kind still has an answer to come.
+    pub fn waits_for(&self, kind: u16) -> bool {
+        self.kinds.get(&kind).is_some_and(|service| {
+            let mut open = self.open.values();
+            open.any(|other| Rc::ptr_eq(other, service))
+        })
+    }
+
     /// Requests that still have an answer to come.
     pub fn open(&self) -> usize {
         self.open.len()

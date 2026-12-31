@@ -199,11 +199,15 @@ name, digest and size, and `final_state`.
 | What recording cost.
 
 | `ticks`
-| A tick, with its cause and span.
+| A tick, with its cause and span. A turn that is cut short ends its tick, which then
+has no sync.
 
 | `turns`
 | A turn, with its kind, the element, event, node and handler it was for, `roc_ns` in the
-application, `apply_ns` on its commands, their number and size, and allocations.
+application, `apply_ns` on its commands, their number and size, and allocations. Its
+`outcome` is `complete`, `crashed` when the application crashed in it, or `faulted` when
+its commands were refused. A turn that is cut short has no counts of commands, and one
+that crashed has no `apply_ns`.
 
 | `commands`
 | How often a turn used one opcode.

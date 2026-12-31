@@ -25,7 +25,7 @@ Pack := [].{
 
 	## `SCHEMA_VERSION` of `crates/observe/src/tables.rs`.
 	schema_version : Str
-	schema_version = "3"
+	schema_version = "4"
 
 	## Asks a file for its schema version. Another database has no such table.
 	version_sql : Str

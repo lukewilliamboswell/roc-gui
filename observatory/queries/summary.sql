@@ -7,7 +7,7 @@ durations (at, work, ns) AS (
     SELECT 1, 'tick', end_ns - start_ns FROM ticks
     UNION ALL SELECT 2, 'turn', end_ns - start_ns FROM turns
     UNION ALL SELECT 3, '  in the application', roc_ns FROM turns
-    UNION ALL SELECT 4, '  applying commands', apply_ns FROM turns
+    UNION ALL SELECT 4, '  applying commands', apply_ns FROM turns WHERE apply_ns IS NOT NULL
     UNION ALL SELECT 5, 'sync', end_ns - start_ns FROM syncs
     UNION ALL SELECT 6, 'frame', end_ns - start_ns FROM frames
     UNION ALL SELECT 7, '  making elements', build_ns FROM frames

@@ -75,9 +75,9 @@ Timeline := [].{
 	height : U32
 	height = 156
 
-	## `chosen` is a moment to mark.
-	shapes : Span, { width : U32, chosen : [Nothing, At(I64)] } -> List(Shape.Shape)
-	shapes = |span, { width, chosen }| {
+	## The bars and what they say, which stay while a person moves about.
+	shapes : Span, U32 -> List(Shape.Shape)
+	shapes = |span, width| {
 		most = span.bars.fold(0.0, |found, { longest, .. }| if (longest > found) longest else found)
 		wide = width.to_i32_wrap()
 		lanes = [("frame", 0.I32, Look.frame), ("tick", lane_height + lane_gap, Look.tick)]
@@ -104,14 +104,20 @@ Timeline := [].{
 		times = [("start", 0, span.from, Start), ("middle", wide // 2 - 60, (span.from + span.to) // 2, Center), ("end", wide - 120, span.to, End)].map(
 			|(key, x, time, align)| Shape.text({ key, x, y: height_of_times, width: 120, text: "${ms(time)} ms", align, fill: Look.faint }),
 		)
-		mark = match chosen {
+		drawn.concat(times)
+	}
+
+	## The lines at a chosen moment, which lie over the bars.
+	mark : Span, { width : U32, chosen : [Nothing, At(I64)] } -> List(Shape.Shape)
+	mark = |span, { width, chosen }| {
+		wide = width.to_i32_wrap()
+		match chosen {
 			At(moment) if moment >= span.from and moment <= span.to and span.to > span.from => {
 				x = ((moment - span.from) * wide.to_i64() // (span.to - span.from)).to_i32_wrap()
 				[0, lane_height + lane_gap].map(|top| Shape.line({ key: "chosen ${top.to_str()}", x1: x, y1: top + label_height, x2: x, y2: top + lane_height, stroke: Look.faint }))
 			}
 			_ => []
 		}
-		drawn.concat(times).concat(mark)
 	}
 }
 

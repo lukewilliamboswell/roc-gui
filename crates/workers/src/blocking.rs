@@ -37,17 +37,31 @@ pub fn submit(task: impl FnOnce() + Send + 'static) {
         FILLED.notify_one();
         return;
     }
-    let started = std::thread::Builder::new()
-        .name(format!("blocking {}", queue.threads))
-        .spawn(work);
-    match started {
-        Ok(_) => {
-            queue.threads += 1;
-            COUNTERS.threads.add(1);
-        }
-        // The threads that run will do it, if there is any.
-        Err(error) => assert!(queue.threads > 0, "the system starts no thread: {error}"),
+    let started = start(&mut queue);
+    // The threads that run will do it, if there is any.
+    assert!(
+        queue.threads > 0,
+        "the system starts no thread: {started:?}"
+    );
+}
+
+/// Start all threads now. How many a run needs depends on which of its calls
+/// happen to meet, and a run that is judged by its counts must not.
+pub fn start_all() -> std::io::Result<()> {
+    let mut queue = lock(&QUEUE);
+    while queue.threads < THREADS {
+        start(&mut queue)?;
     }
+    Ok(())
+}
+
+fn start(queue: &mut Queue) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(format!("blocking {}", queue.threads))
+        .spawn(work)?;
+    queue.threads += 1;
+    COUNTERS.threads.add(1);
+    Ok(())
 }
 
 fn work() {

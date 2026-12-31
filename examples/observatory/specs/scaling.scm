@@ -9,18 +9,30 @@
     (files "run.db")
     (await (text "The verdict"))
     (press "alt+2")
-    (await (within (list "Moments") (button 1)))
-    (await (button "Closer"))
+    ; The time line, the moments and the detail are asked for apart. Nothing in
+    ; sight says that the last one came.
+    (await-jobs)
+    (expect-visible (button "Closer"))
+
+    ; Nothing is chosen yet. The list goes to a chosen moment, and its place
+    ; among the longest is another in each recording.
+    (click (select "Order"))
+    (press "ArrowDown")
+    (press "Enter")
+    (await-jobs)
+    (expect-value (select "Order") "longest")
+    (expect-growth constant)
+
+    (click (select "Order"))
+    (press "ArrowUp")
+    (press "Enter")
+    (await-jobs)
     (press "alt+ArrowDown")
-    (await (within (list "Detail") (text "The tick")))
+    (await-jobs)
+    (expect-visible (within (list "Detail") (text "The tick")))
     (expect-work (turns <= 12) (nodes-changed <= 900) (frame-elements <= 700))
     (expect-growth constant)
 
     (scroll (list "Moments") 0 700)
-    (expect-growth constant)
-
-    (click (select "Order"))
-    (press "ArrowDown")
-    (press "Enter")
-    (await (within (list "Moments") (button 1)))
+    (await-jobs)
     (expect-growth constant)))

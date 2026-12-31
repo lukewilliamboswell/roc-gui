@@ -6,6 +6,7 @@ use crate::batch::{self, Applied, Effect, NAMES, OPCODES, Stage};
 use crate::event;
 use crate::tree::{Changes, EDITED_POLICY, Key, Tree};
 use roc_gui_observe::{self as observe, Recorder};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 /// The most deferred tasks that wait at once. A program has one, and so has
@@ -90,6 +91,112 @@ struct Call<'a> {
     payload_bytes: usize,
     /// The requests that it answers, whether for the last time, and the bytes.
     answers: &'a [(u64, bool, usize)],
+}
+
+/// A turn that is recorded and has not ended.
+struct UnderWay {
+    recorder: Recorder,
+    /// The turn's tick: its id, cause and start.
+    tick: (u64, &'static str, u64),
+    id: u64,
+    kind: &'static str,
+    element: Option<String>,
+    event: Option<String>,
+    target: Option<(u32, u32)>,
+    payload_bytes: u64,
+    start_ns: u64,
+    /// What the program had allocated before it.
+    before: Option<Allocations>,
+}
+
+/// How far a turn went once the program had it.
+struct Ran {
+    outcome: &'static str,
+    /// When the program was done.
+    ran: u64,
+    end_ns: u64,
+    /// The number and the bytes of the commands that were applied.
+    commands: Option<(u64, u64)>,
+    allocated: Option<Allocations>,
+}
+
+thread_local! {
+    /// The turn that a crash on this thread cuts short.
+    static UNDER_WAY: RefCell<Option<UnderWay>> = const { RefCell::new(None) };
+}
+
+impl UnderWay {
+    fn end(self, ran: Ran) {
+        let used = ran
+            .allocated
+            .zip(self.before)
+            .map(|(now, before)| Allocations {
+                calls: now.calls - before.calls,
+                bytes: now.bytes - before.bytes,
+                free_calls: now.free_calls - before.free_calls,
+                free_bytes: now.free_bytes - before.free_bytes,
+            });
+        // Without commands there was nothing to apply.
+        let apply_ns = (ran.outcome != CRASHED).then(|| ran.end_ns - ran.ran);
+        self.recorder.write(|| observe::Turn {
+            id: self.id,
+            tick_id: self.tick.0,
+            kind: self.kind,
+            element: self.element,
+            event: self.event,
+            node: self.target.map(|(node, _)| node.into()),
+            handler: self.target.map(|(_, handler)| handler.into()),
+            start_ns: self.start_ns,
+            end_ns: ran.end_ns,
+            outcome: ran.outcome,
+            roc_ns: ran.ran - self.start_ns,
+            apply_ns,
+            payload_bytes: self.payload_bytes,
+            commands: ran.commands.map(|(count, _)| count),
+            command_bytes: ran.commands.map(|(_, bytes)| bytes),
+            alloc_calls: used.map(|used| used.calls),
+            alloc_bytes: used.map(|used| used.bytes),
+            free_calls: used.map(|used| used.free_calls),
+            free_bytes: used.map(|used| used.free_bytes),
+        });
+    }
+
+    /// End the turn before the view could take anything in, and its tick too.
+    fn cut_short(self, ran: Ran) {
+        let (id, cause, start_ns) = self.tick;
+        let (recorder, end_ns) = (self.recorder.clone(), ran.end_ns);
+        self.end(ran);
+        recorder.write(|| observe::Tick {
+            id,
+            cause,
+            start_ns,
+            end_ns,
+        });
+    }
+
+    fn crash(self, allocated: Option<Allocations>) {
+        let Some(at) = self.recorder.now() else {
+            return;
+        };
+        self.cut_short(Ran {
+            outcome: CRASHED,
+            ran: at,
+            end_ns: at,
+            commands: None,
+            allocated,
+        });
+    }
+}
+
+const CRASHED: &str = "crashed";
+
+/// The program crashed on this thread and never returns. Record the turn that
+/// it was in as far as it went. `allocated` is what the program has allocated
+/// on this thread, as [`Program::allocations`] says it.
+pub fn crashed(allocated: Option<Allocations>) {
+    if let Some(turn) = UNDER_WAY.take() {
+        turn.crash(allocated);
+    }
 }
 
 impl Session {
@@ -320,7 +427,7 @@ impl Session {
         run: impl FnOnce(&mut dyn Program) -> Vec<u8>,
     ) -> Result<()> {
         self.healthy()?;
-        let measured = self.recorder.now().map(|start_ns| {
+        let under_way = self.recorder.now().map(|start_ns| {
             let target = call.target;
             let target = target.and_then(|(node, handler)| self.tree.listening(node, handler));
             let (element, event) = target.unzip();
@@ -328,11 +435,28 @@ impl Session {
             let tick = *self
                 .tick
                 .get_or_insert_with(|| (self.recorder.id(), call.kind, start_ns));
-            (id, tick.0, start_ns, element, event, self.allocations())
+            UnderWay {
+                recorder: self.recorder.clone(),
+                tick,
+                id,
+                kind: call.kind,
+                element,
+                event,
+                target: call.target,
+                payload_bytes: call.payload_bytes as u64,
+                start_ns,
+                before: self.allocations(),
+            }
         });
+        UNDER_WAY.set(under_way);
         let batch = run(&mut *self.program);
+        let under_way = UNDER_WAY.take();
         let ran = self.recorder.now();
         if let Some(reason) = self.program.fault() {
+            if let Some(turn) = under_way {
+                self.tick = None;
+                turn.crash(self.allocations());
+            }
             // The last batch was whole, so the tree stays to be looked at.
             self.fault = Some(reason.clone());
             self.effects.clear();
@@ -347,42 +471,30 @@ impl Session {
         let mut applied = match applied {
             Ok(applied) => applied,
             Err(error) => {
+                if let (Some(turn), Some(ran), Some(end_ns)) = (under_way, ran, self.recorder.now())
+                {
+                    turn.cut_short(Ran {
+                        outcome: "faulted",
+                        ran,
+                        end_ns,
+                        commands: None,
+                        allocated: self.allocations(),
+                    });
+                }
                 self.stop(&error);
                 return Err(error);
             }
         };
         self.count(&applied);
-        if let (Some((id, tick_id, start_ns, element, event, before)), Some(ran)) = (measured, ran)
-        {
+        if let (Some(turn), Some(ran)) = (under_way, ran) {
+            let id = turn.id;
             let end_ns = self.recorder.now().unwrap_or(ran);
-            let used = self
-                .allocations()
-                .zip(before)
-                .map(|(now, before)| Allocations {
-                    calls: now.calls - before.calls,
-                    bytes: now.bytes - before.bytes,
-                    free_calls: now.free_calls - before.free_calls,
-                    free_bytes: now.free_bytes - before.free_bytes,
-                });
-            self.recorder.write(|| observe::Turn {
-                id,
-                tick_id,
-                kind: call.kind,
-                element,
-                event,
-                node: call.target.map(|(node, _)| node.into()),
-                handler: call.target.map(|(_, handler)| handler.into()),
-                start_ns,
+            turn.end(Ran {
+                outcome: "complete",
+                ran,
                 end_ns,
-                roc_ns: ran - start_ns,
-                apply_ns: end_ns - ran,
-                payload_bytes: call.payload_bytes as u64,
-                commands: applied.commands,
-                command_bytes: applied.bytes as u64,
-                alloc_calls: used.map(|used| used.calls),
-                alloc_bytes: used.map(|used| used.bytes),
-                free_calls: used.map(|used| used.free_calls),
-                free_bytes: used.map(|used| used.free_bytes),
+                commands: Some((applied.commands, applied.bytes as u64)),
+                allocated: self.allocations(),
             });
             self.record_batch(id, end_ns, &call, &applied);
         }
@@ -590,12 +702,111 @@ mod tests {
         assert_eq!(of(Family::Turn, 2), text(["mount", "answers", "answers"]));
         // This program does not know what it allocates.
         assert_eq!(
-            of(Family::Turn, 14),
+            of(Family::Turn, column("alloc_calls")),
             [Value::Null, Value::Null, Value::Null]
         );
         // All turns came before the view took anything in: one tick.
         assert_eq!(of(Family::Tick, 1), [Value::Text("mount".into())]);
         assert_eq!(of(Family::Command, 2), [Value::Text("SERVICE_FX".into())]);
+    }
+
+    /// The turns and ticks of a run, each a row of values.
+    fn kept_rows(run: impl FnOnce(Recorder)) -> [Vec<Vec<Value>>; 2] {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let clock = std::sync::atomic::AtomicU64::new(0);
+        run(Recorder::start(
+            Box::new(Kept(kept.clone())),
+            Box::new(move || clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+            Vec::new(),
+            Vec::new(),
+        ));
+        let rows = kept.lock().unwrap();
+        [Family::Turn, Family::Tick].map(|family| {
+            let of = rows.iter().filter(|row| row.family == family);
+            of.map(|row| row.values.clone()).collect()
+        })
+    }
+
+    /// The place of a column of a turn.
+    fn column(name: &str) -> usize {
+        let mut columns = Family::Turn.columns().iter();
+        columns.position(|(known, _)| *known == name).unwrap()
+    }
+
+    /// The columns of a turn from `outcome` to `command_bytes`.
+    fn went(turn: &[Value]) -> &[Value] {
+        &turn[column("outcome")..=column("command_bytes")]
+    }
+
+    #[test]
+    fn a_crash_is_recorded_as_far_as_the_turn_went() {
+        let [turns, ticks] = kept_rows(|recorder| {
+            let mut session = Session::mount_recorded(Box::new(Crashes), &[], recorder).unwrap();
+            let _ = session.event(1, 1, &[7, 7]);
+        });
+        let word = |text: &str| Value::Text(text.into());
+        assert_eq!(turns.len(), 2);
+        assert_eq!(went(&turns[0])[0], word("complete"));
+        assert_eq!(
+            went(&turns[1]),
+            [
+                word("crashed"),
+                Value::Int(1),
+                Value::Null,
+                Value::Int(2),
+                Value::Null,
+                Value::Null
+            ]
+        );
+        // The program allocated twice before it crashed.
+        assert_eq!(turns[1][column("alloc_calls")], Value::Int(2));
+        // The mount and the event share the tick, which the crash ended.
+        assert_eq!(ticks.len(), 1);
+        assert_eq!(ticks[0][0], turns[1][1]);
+        assert_eq!(ticks[0][3], turns[1][column("end_ns")]);
+        // Without a turn under way a crash adds nothing.
+        crashed(None);
+    }
+
+    /// Says that it crashed in its first event, as the host does before the
+    /// process ends.
+    struct Crashes;
+
+    impl Program for Crashes {
+        fn mount(&mut self, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn event(&mut self, _: u32, _: u32, _: &[u8]) -> Vec<u8> {
+            crashed(Some(Allocations {
+                calls: 2,
+                ..Default::default()
+            }));
+            Vec::new()
+        }
+        fn handles(&mut self, _: u32, _: u32, _: &[u8], _: &[u64]) -> Vec<u8> {
+            unreachable!("this program only hears an event")
+        }
+        fn collect(&mut self, _: u64, _: &[u8], _: &[u64]) {}
+        fn settle(&mut self) -> Vec<u8> {
+            unreachable!("this program only hears an event")
+        }
+        fn allocations(&self) -> Option<Allocations> {
+            Some(Allocations::default())
+        }
+    }
+
+    #[test]
+    fn refused_commands_are_recorded_as_a_fault() {
+        let [turns, ticks] = kept_rows(|recorder| {
+            let program = Prepared(VecDeque::from([vec![255]]));
+            assert!(Session::mount_recorded(Box::new(program), &[], recorder).is_err());
+        });
+        assert_eq!((turns.len(), ticks.len()), (1, 1));
+        let [outcome, _, apply_ns, _, commands, _] = went(&turns[0]) else {
+            panic!("six columns");
+        };
+        assert_eq!(*outcome, Value::Text("faulted".into()));
+        assert_eq!((apply_ns, commands), (&Value::Int(1), &Value::Null));
     }
 
     #[test]
