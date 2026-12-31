@@ -238,13 +238,13 @@ impl List {
             return None;
         }
         // A page on either side, in steps, so that a small scroll asks for
-        // nothing new.
-        const STEP: usize = 20;
-        let room = (end - first).max(STEP);
-        let start = first.saturating_sub(room) / STEP * STEP;
+        // nothing new. Few rows in sight are tall ones, which cost more.
+        let step = if end - first < 10 { 4 } else { 20 };
+        let room = (end - first).max(step);
+        let start = first.saturating_sub(room) / step * step;
         // One step more covers what the start was rounded by, so that a page
         // is as long everywhere.
-        let long = (end - first + room * 2).div_ceil(STEP) * STEP + STEP;
+        let long = (end - first + room * 2).div_ceil(step) * step + step;
         let stop = (start + long).min(self.count);
         let page = (start, stop - start);
         if self.asked == Some(page) {

@@ -218,3 +218,25 @@ fn a_shortcut_has_a_key_before_the_list_scrolls() {
     bench.press("pagedown");
     assert!(seen(&mut bench)[0].0 > 5);
 }
+
+/// Tall rows are few in sight, and the program is asked for few.
+#[test]
+fn a_list_of_tall_rows_asks_for_a_few() {
+    let mut mount = Commands::new();
+    mount
+        .element(1, 0, 0, "gui-window")
+        .element(2, 1, 0, "gui-list")
+        .attr(2, "grow", Some("true"))
+        .attr(2, "row-height", Some("200"))
+        .attr(2, "start", Some("0"))
+        .attr(2, "count", Some("1000"))
+        .listen_with(2, 7, "window", TEXT, 0);
+    let mut bench = Bench::new(&mount, |_, _, _| Commands::new());
+    bench.draw();
+    let asked = bench.heard.borrow().last().unwrap().2.clone();
+    let asked = String::from_utf8(asked).unwrap();
+    let (start, count) = asked.split_once(' ').unwrap();
+    let count: u32 = count.parse().unwrap();
+    assert_eq!(start, "0");
+    assert!((8..=20).contains(&count), "asked for {count}");
+}
