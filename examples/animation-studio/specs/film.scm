@@ -1,6 +1,6 @@
 ; What `gui film` shows in the README.
 (test "a shape is given two places, and moves between them"
-  (setup (window 1180 738))
+  (setup (window 1280 800))
   (steps
     (drag (shape "Title card") 20 100)
     (click (button "Forward ten frames") :times 3)
