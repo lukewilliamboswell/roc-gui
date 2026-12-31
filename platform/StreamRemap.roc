@@ -1047,7 +1047,7 @@ expect {
 				),
 			]),
 			view: Engine.element(
-				"ui-vstack",
+				"gui-column",
 				[],
 				[
 					Engine.element(
@@ -1129,7 +1129,7 @@ expect {
 	(d0, cmds0) = decode_batch(Dict.empty(), r0.bytes)?
 
 	# Root element must attach to parent_node_id=42 with node=1001; timer SERVICE_FX must be id=9001.
-	root_ok = cmds0.any(|c| c == Elem({ node: 1001, parent: 42, before: 0, name: "ui-vstack" }))
+	root_ok = cmds0.any(|c| c == Elem({ node: 1001, parent: 42, before: 0, name: "gui-column" }))
 	tpl_ok = cmds0.any(
 		|c| match c {
 			Template({ tpl, .. }) => tpl >= 500
@@ -1245,7 +1245,7 @@ expect {
 	view = |_| Engine.state(
 		([{ k: "a", v: "v1" }, { k: "b", v: "v2" }], Bool.True),
 		|st| Engine.element(
-			"ui-vstack",
+			"gui-column",
 			[
 				Engine.on(
 					"step",

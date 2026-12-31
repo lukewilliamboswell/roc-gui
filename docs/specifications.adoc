@@ -68,6 +68,14 @@ fails when the element is outside the window.
 `Space`, `Backspace`, `Delete`, `Home`, `End`, `PageUp` or `PageDown`. Put
 modifiers before it, as in `"ctrl+shift+ArrowUp"`. They are `ctrl`, `alt`,
 `shift`, `cmd` and `primary`, which is `cmd` on a Mac and `ctrl` elsewhere.
+`(type "TEXT")`:: Type into the text field that has the focus, a letter at a
+time. It fails when no text field has it.
+`(scroll LOCATOR ACROSS DOWN)`:: Turn the wheel over the element, by this many
+pixels. Negative numbers go left and up.
+`(drag LOCATOR ACROSS DOWN)`:: Press on the element, move this many pixels and
+let go. A split is taken by its divider.
+`(appearance dark)`:: Be dark, or with `light` be light, whatever the system
+says.
 `(screenshot "NAME")`:: Write what is drawn to `NAME.png`.
 
 `(await LOCATOR)`:: Wait until the locator finds something, for up to a minute.
@@ -84,6 +92,10 @@ window.
 `(expect-absent LOCATOR)`:: Nothing is found.
 `(expect-count LOCATOR N)`:: Exactly N are found.
 `(expect-text LOCATOR "TEXT")`:: The element shows this text.
+`(expect-value LOCATOR "TEXT")`:: The control is set to this: its text, its
+number, its choice, or `true` or `false` for one that is on or off.
+`(expect-expanded LOCATOR true)`:: The select, menu or popover is open, or with
+`false` is closed.
 `(expect-disabled LOCATOR true)`:: The element is disabled, or with `false` can
 be used.
 `(expect-focused LOCATOR)`:: The element has the keyboard focus.
@@ -135,6 +147,9 @@ together share one turn:
 
 | `frame-elements`
 | The most elements that one frame made.
+
+| `frame-views`
+| The most views that one frame drew. A view that has no news is not drawn.
 
 | `allocations`, `allocated-bytes`
 | What Roc allocated on the page's thread.

@@ -102,6 +102,10 @@ impl Host for Native {
         end_jobs();
         observing::stop("faulted");
     }
+
+    fn primary_is_command(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
 }
 
 thread_local! {

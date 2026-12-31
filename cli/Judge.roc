@@ -148,6 +148,14 @@ values = |lines, key| lines.keep_if(|line| line.starts_with("${key} ")).map(|lin
 value : List(Str), Str -> Str
 value = |lines, key| values(lines, key).first() ?? ""
 
+## What an element is set to, or that it has no value at all.
+value_of : List(Str) -> Str
+value_of = |lines|
+	match values(lines, "value") {
+		[one, ..] => Sexp.quote(one)
+		[] => "none"
+	}
+
 with_nearest : Str, List(Str) -> Str
 with_nearest = |message, lines| {
 	near = Sexp.nearest(value(lines, "wanted"), values(lines, "candidate"))
@@ -165,13 +173,15 @@ met = |op, lines| {
 		}
 	property = |at, key, want, message| {
 		one(at)?
-		if (value(lines, key) == want) Ok({}) else Err("expected ${Spec.show_loc(at)} ${message}")
+		if (values(lines, key).first() == Ok(want)) Ok({}) else Err("expected ${Spec.show_loc(at)} ${message}")
 	}
 	match op {
 		ExpectVisible(at) => property(at, "shown", "true", "to be visible, but it is outside the window")
 		ExpectAbsent(at) => if (count == 0) Ok({}) else Err("expected no ${Spec.show_loc(at)}, saw ${count.to_str()}")
 		ExpectCount(at, want) => if (count == want) Ok({}) else Err(with_nearest("expected ${want.to_str()} of ${Spec.show_loc(at)}, saw ${count.to_str()}", if (count == 0) lines else []))
 		ExpectText(at, want) => property(at, "text", want, "to show ${Sexp.quote(want)}, saw ${Sexp.quote(value(lines, "text"))}")
+		ExpectValue(at, want) => property(at, "value", want, "to have the value ${Sexp.quote(want)}, but it has ${value_of(lines)}")
+		ExpectExpanded(at, want) => property(at, "expanded", if (want) "true" else "false", if (want) "to be open, but it is not" else "to be closed, but it is not")
 		ExpectDisabled(at, want) => property(at, "enabled", if (want) "false" else "true", if (want) "to be disabled, but it can be used" else "to be usable, but it is disabled")
 		ExpectFocused(at) => property(at, "focused", "true", "to have the keyboard focus, but it does not")
 		ExpectTree(at, { want, .. }) => {
@@ -233,6 +243,10 @@ found = ["count 1", "text Save\\tas", "enabled true", "shown true", "focused fal
 expect told("(expect-visible (button \"Save\"))", found) == []
 expect told("(expect-text (button \"Save\") \"Save\\tas\")", found) == []
 expect told("(expect-text (button) \"Go\")", found) == ["expected (button) to show \"Go\", saw \"Save\\tas\""]
+expect told("(expect-value (textbox) \"a\")", found.append("value a")) == []
+expect told("(expect-value (textbox) \"b\")", found.append("value a")) == ["expected (textbox) to have the value \"b\", but it has \"a\""]
+expect told("(expect-value (textbox) \"\")", found) == ["expected (textbox) to have the value \"\", but it has none"]
+expect told("(expect-expanded (select) true)", found.append("expanded false")) == ["expected (select) to be open, but it is not"]
 expect told("(expect-disabled (button) true)", found) == ["expected (button) to be disabled, but it can be used"]
 expect told("(expect-absent (button \"Save\"))", found) == ["expected no (button \"Save\"), saw 1"]
 expect told("(expect-visible (button \"Svae\"))", ["count 0", "wanted Svae", "candidate Open", "candidate Save"]) == ["expected one (button \"Svae\"), saw none; the nearest are \"Save\", \"Open\""]
