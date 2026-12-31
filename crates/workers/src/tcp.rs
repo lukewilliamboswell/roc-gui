@@ -13,17 +13,17 @@ use crate::handles::{self, exclusive, slot::Destroy};
 use crate::incoming::{Incoming, Line, MOST_LINE, PIECE};
 use crate::job::{Stopped, WakeCause};
 use crate::lock;
+use crate::net::{resolve, trust};
 use crate::reactor::{Ready, wait_for};
 use crate::requests::Facts;
 use roc_gui_reactor::time::Deadline;
 use roc_gui_wire::reader::Reader;
 use rustls::pki_types::pem::{PemObject, SectionKind};
 use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{CertificateError, ClientConfig, ClientConnection, RootCertStore};
+use rustls::{CertificateError, ClientConnection};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
-use std::ffi::CString;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::os::fd::AsFd;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -281,46 +281,6 @@ impl<'a> Request<'a> {
     }
 }
 
-/// Every address of a host, or the resolver's number for why it has none. This
-/// blocks.
-fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, i32> {
-    if let Ok(address) = host.parse::<IpAddr>() {
-        return Ok(vec![SocketAddr::new(address, port)]);
-    }
-    let name = CString::new(host).map_err(|_| libc::EAI_NONAME)?;
-    let mut found = std::ptr::null_mut();
-    // SAFETY: the hints are whole, and the list is freed below, once.
-    unsafe {
-        let mut hints: libc::addrinfo = std::mem::zeroed();
-        hints.ai_socktype = libc::SOCK_STREAM;
-        let status = libc::getaddrinfo(name.as_ptr(), std::ptr::null(), &hints, &mut found);
-        if status != 0 {
-            return Err(status);
-        }
-        let mut addresses = Vec::new();
-        let mut next = found;
-        while let Some(entry) = next.as_ref() {
-            match entry.ai_family {
-                libc::AF_INET => {
-                    let address = &*entry.ai_addr.cast::<libc::sockaddr_in>();
-                    let ip = Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr));
-                    addresses.push(SocketAddr::new(ip.into(), port));
-                }
-                libc::AF_INET6 => {
-                    let address = &*entry.ai_addr.cast::<libc::sockaddr_in6>();
-                    let ip = Ipv6Addr::from(address.sin6_addr.s6_addr);
-                    let scope = address.sin6_scope_id;
-                    addresses.push(std::net::SocketAddrV6::new(ip, port, 0, scope).into());
-                }
-                _ => {}
-            }
-            next = entry.ai_next;
-        }
-        libc::freeaddrinfo(found);
-        Ok(addresses)
-    }
-}
-
 /// `None` when the deadline passed.
 fn connect_to(
     address: SocketAddr,
@@ -367,39 +327,6 @@ fn own_roots(pem: &[u8]) -> Option<Vec<CertificateDer<'static>>> {
         roots.push(CertificateDer::from(der));
     }
     (1..=MOST_ROOTS).contains(&roots.len()).then_some(roots)
-}
-
-/// Who may vouch for a server. `None` when `more` can't be used. This reads
-/// files the first time.
-fn trust(more: Option<Vec<CertificateDer<'static>>>) -> Option<Arc<ClientConfig>> {
-    static SYSTEM: LazyLock<RootCertStore> = LazyLock::new(|| {
-        let mut roots = RootCertStore::empty();
-        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-        roots
-    });
-    static ALONE: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| configured(SYSTEM.clone()));
-    let Some(more) = more else {
-        return Some(ALONE.clone());
-    };
-    let mut roots = SYSTEM.clone();
-    for root in more {
-        roots.add(root).ok()?;
-    }
-    Some(configured(roots))
-}
-
-#[expect(
-    deprecated,
-    reason = "the provider that is not needs a C library of its own to link"
-)]
-fn configured(roots: RootCertStore) -> Arc<ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("the provider has every default version")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Arc::new(config)
 }
 
 impl Call<'_> {
