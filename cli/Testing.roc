@@ -289,7 +289,7 @@ keep! = |wanted, builds, options| {
 				return Err(App.unusable("the recording ${one.name} can't be made"))
 			}
 			if one.stopped {
-				_ = Reading.sqlite!(one.file, [], "DELETE FROM metadata WHERE key = 'final_state';")?
+				Reading.forget_end!(one.file)?
 			}
 			Ok({})
 		},
@@ -305,7 +305,7 @@ asked! = |run, lowered| {
 		op = match step.op {
 			ExpectQuery(at, query) => {
 				files = query.captures.map(|name| (run.kept.find_first(|(known, _)| known == name) ?? crash "the setup has it").1)
-				id = if (query.id.is_empty()) "" else Reading.sqlite!(files.first() ?? "", ["-readonly", "-list"], "${query.id};")?.trim()
+				id = if (query.id.is_empty()) "" else Reading.first!(files.first() ?? "", query.id)?
 				tables = match Reading.tables!(files, query.query, id) {
 					Ok(answers) => answers
 					Err(Stop({ message, .. })) => return Err(App.unusable(Judge.located(run.plan.file, { pos: step.pos, message })))

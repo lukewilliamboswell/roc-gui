@@ -5,7 +5,8 @@ A specification says what a user does and what should be true afterwards. The
 ship, and reports what did not hold. There is no test build: the steps arrive as
 the same pointer and key events that a person makes, and reach the same view.
 
-The tool is a Roc program in the platform's `cli/` directory. Build it once:
+Each release has the tool for its platform: <<use-a-released-platform>> says how to
+get it. In a checkout, build it once from `cli/`:
 
 [source,sh]
 ----

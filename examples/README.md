@@ -27,7 +27,6 @@ Start with a counter, then read `todos`.
 | [http-workbench](http-workbench/) | an HTTP client | Tea | requests to one server, and their answers |
 | [redis-explorer](redis-explorer/) | a reader of a Redis server | Tea | a protocol over TCP in jobs |
 | [terminal-workspace](terminal-workspace/) | two terminals | Signals | programs in jobs, and output as it comes |
-| [observatory](observatory/) | a viewer of recordings | Tea | SQLite in jobs, a drawn time line, long lists |
 
 These show the platform rather than a product:
 
@@ -36,3 +35,5 @@ These show the platform rather than a product:
 | [gallery-tea](gallery-tea/), [gallery-signals](gallery-signals/) | every element |
 | [service-check](service-check/) | one button for each service, and how each fails |
 | [no-grants](no-grants/) | the same requests without a grant |
+
+The viewer of recordings is an application too, in [observatory/viewer](../observatory/viewer/).

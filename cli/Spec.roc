@@ -220,7 +220,7 @@ Spec := [].{
 			Size(n) => (n.to_str(), n)
 			Whole => ("-", 1)
 		}
-		head = [fields(["spec", file, parsed.digest, suffix])].concat(parsed.storage.map(|value| (value.key, stored_value(value, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect]))).concat(
+		head = [fields(["protocol", protocol]), fields(["spec", file, parsed.digest, suffix])].concat(parsed.storage.map(|value| (value.key, stored_value(value, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect]))).concat(
 			parsed.servers.map(
 				|server| fields(
 					["server", server.address, "${home}/${server.file}"].concat(
@@ -257,6 +257,10 @@ Spec := [].{
 		"${counter} ${word} ${count.to_str()}"
 	}
 }
+
+## `PROTOCOL` of `crates/view/src/steps.rs`, which refuses any other.
+protocol : Str
+protocol = "1"
 
 digest_of : Sexp -> Str
 digest_of = |root| Crypto.SHA256.hash(Sexp.render(root).to_utf8()).to_hex()
@@ -730,7 +734,7 @@ fields = |words| Str.join_with(words.map(|word| word.replace_each("\\", "\\\\").
 lines_of : Str -> List(Str)
 lines_of = |source|
 	match Spec.parse(source) {
-		Ok(parsed) => Spec.lower(parsed, { file: "a", size: Spec.runs(parsed).first() ?? Whole, shots: "out", home: "/app", kept: parsed.recordings.map(|{ name, .. }| (name, "/kept/${name}.db")) }).input.split_on("\n").drop_first(1).drop_last(1)
+		Ok(parsed) => Spec.lower(parsed, { file: "a", size: Spec.runs(parsed).first() ?? Whole, shots: "out", home: "/app", kept: parsed.recordings.map(|{ name, .. }| (name, "/kept/${name}.db")) }).input.split_on("\n").drop_first(2).drop_last(1)
 		Err({ pos, message }) => ["${pos.line.to_str()}:${pos.column.to_str()}: ${message}"]
 	}
 

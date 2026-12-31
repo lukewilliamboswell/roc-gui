@@ -18,6 +18,10 @@ roc build --opt=dev --output=my-app main.roc
 ./my-app
 ----
 
+`gui-VERSION-<target>.tar.gz` holds the `gui` tool of this release, which runs,
+tests and records applications. The target is `x64glibc` for Linux, `arm64mac`
+for macOS, and `x64mingw` for Windows. It calls the `roc` on your `PATH`.
+
 The bundle supports Linux x86-64 with glibc, Apple silicon macOS, and
 Windows x86-64. On Linux, install Fontconfig and libxkbcommon from your
 distribution, and a Vulkan driver for your graphics.

@@ -189,22 +189,6 @@
           "name": "opens its window",
           "stderr": "",
           "stdin": "find\twindow*\t\n",
-          "stdout": "@1 find\n|count 1\n|text Open…Copy tablesOverviewTimelineQueriesCompareGrowthOpen a capture to beginRecord one with gui observe record. Open two to compare them, or three sizes of a specification for its growth.\n|enabled true\n|shown true\n|focused false\n@done\n"
-        }
-      ],
-      "path": "examples/observatory/main.roc"
-    },
-    {
-      "cases": [
-        {
-          "args": [
-            "--headless",
-            "--steps"
-          ],
-          "exit_code": 0,
-          "name": "opens its window",
-          "stderr": "",
-          "stdin": "find\twindow*\t\n",
           "stdout": "@1 find\n|count 1\n|text 127.0.0.1:6379FindThe connection to 127.0.0.1:6379 failed.Choose a key to see its value.\n|enabled true\n|shown true\n|focused false\n@done\n"
         }
       ],

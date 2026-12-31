@@ -1,6 +1,5 @@
-import cli.Cmd
-import cli.OsStr
 import cli.Path
+import cli.Sqlite
 import cli.Stdout
 import observatory.Compare
 import observatory.Growth
@@ -8,7 +7,7 @@ import observatory.Pack
 import App
 import Command
 
-## Read captures with the `sqlite3` program.
+## Read captures.
 Reading := [].{
 
 	query! : Str, Command.Query => Try({}, _)
@@ -65,21 +64,52 @@ Reading := [].{
 			_ => Err(App.unusable("there is no query ${name} of ${captures.len().to_str()} captures"))
 		}
 
-	## Run SQL on a capture, and give what `sqlite3` prints.
-	sqlite! : Str, List(Str), Str => Try(Str, _)
-	sqlite! = |capture, style, sql| {
-		# A name that starts with a dash is not an option.
-		file = if (capture.starts_with("-")) "./${capture}" else capture
-		args = ["-batch", "-bail"].concat(style).append(file)
-		match Cmd.new(OsStr.from_str("sqlite3")).args(args.map(OsStr.from_str)).stdin(Bytes(sql.to_utf8())).stdout(Capture).stderr(Capture).run!() {
-			Ok(output) if output.status == Exited(0) => Ok(output.stdout_utf8_lossy())
-			Ok(output) => Err(App.unusable("sqlite3 can't read ${capture}: ${output.stderr_utf8_lossy().trim()}"))
-			Err(CmdErr(StartFailed(_, _))) => Err(App.unusable("reading a capture needs the sqlite3 program, which is not on the PATH"))
-			Err(CmdErr(error)) => Err(App.defect("sqlite3 did not finish: ${error.to_str()}"))
-			Err(Interrupted) => Err(Interrupted)
-		}
+	## Run one statement on a capture, with the same value for each hole.
+	rows! : Str, Str, List(Sqlite.Value) => Try(List(Sqlite.Row), _)
+	rows! = |capture, sql, holes| {
+		db = opened!(capture, { mode: ReadOnly })?
+		answers = db.query_all!(Sqlite.Query.new(sql, holes), Sqlite.Decoder.row).map_err(|error| failed(capture, error))?
+		db.close!().map_err(|error| failed(capture, error))?
+		Ok(answers)
+	}
+
+	## The first cell of the first row, or nothing.
+	first! : Str, Str => Try(Str, _)
+	first! = |capture, sql| {
+		row = Reading.rows!(capture, sql, [])?.first()
+		Ok(row.map_ok(|{ values, .. }| values.first().map_ok(cell) ?? "") ?? "")
+	}
+
+	## Make a capture look as if its program was stopped before its end.
+	forget_end! : Str => Try({}, _)
+	forget_end! = |capture| {
+		db = opened!(capture, { mode: ReadWrite })?
+		db.execute!("DELETE FROM metadata WHERE key = 'final_state'").map_err(|error| failed(capture, error))?
+		db.close!().map_err(|error| failed(capture, error))
 	}
 }
+
+opened! : Str, Sqlite.OpenOptions => Try(Sqlite.Db, _)
+opened! = |capture, how| Sqlite.open!(Path.utf8(capture), how).map_err(|error| failed(capture, error))
+
+failed = |capture, error|
+	match error {
+		Interrupted => Interrupted
+		SqliteErr(found) => App.unusable("${capture} can't be read: ${found.to_str()}")
+		Closed => App.defect("${capture} was closed while it was read")
+		BadRow(_) => App.unusable("${capture} has text that is not UTF-8")
+	}
+
+## A cell as every reader shows it.
+cell : Sqlite.Value -> Str
+cell = |value|
+	match value {
+		Null => Pack.unknown
+		Integer(n) => n.to_str()
+		Real(x) => Pack.real(x)
+		String(text) => text
+		Bytes(_) => "bytes"
+	}
 
 sides! : Str => Try(List(Pack.Table), _)
 sides! = |capture| {
@@ -99,30 +129,19 @@ grown! = |captures| {
 	Growth.read($rows).map_err(App.unusable)
 }
 
-## Ends each cell and each answer. No capture holds these.
-cell_end : Str
-cell_end = "\u(1f)"
-
-answer_end : Str
-answer_end = "\u(1e)"
-
 ## The answers of a query, one for each statement.
 ask! : Str, Str, Str => Try(List(Pack.Table), _)
 ask! = |capture, name, id| {
-	statements = Pack.find(name).statements
-	given = if (id.is_empty()) "" else ".parameter set ?1 ${id}\n"
-	sql = "${given}${Str.join_with(statements.map(|asked| "${asked.sql};\n"), ".print ${answer_end}\n")}"
-	printed = Reading.sqlite!(capture, ["-readonly", "-header", "-list", "-separator", cell_end, "-nullvalue", Pack.unknown], sql)?
-	Ok(
-		List.map2(
-			statements,
-			printed.split_on("${answer_end}\n"),
-			|{ title, note, .. }, text| {
-				lines = text.split_on("\n").keep_if(|line| !line.is_empty()).map(|line| line.split_on(cell_end))
-				{ title, note, columns: lines.first() ?? [], rows: lines.drop_first(1) }
-			},
-		),
-	)
+	var $tables = []
+	for { title, note, sql, holes } in Pack.find(name).statements {
+		given = match I64.from_str(id) {
+			Ok(number) => Integer(number)
+			Err(_) => Null
+		}
+		found = Reading.rows!(capture, sql, List.repeat(given, holes))?
+		$tables = $tables.append({ title, note, columns: found.first().map_ok(|row| row.column_names) ?? [], rows: found.map(|row| row.values.map(cell)) })
+	}
+	Ok($tables)
 }
 
 ## Refuse what this version of the tool can't read.
@@ -131,8 +150,11 @@ check! = |capture| {
 	if !(Path.is_file!(Path.utf8(capture)) ?? Bool.False) {
 		return Err(App.unusable("there is no capture ${capture}"))
 	}
-	match Reading.sqlite!(capture, ["-readonly", "-list"], "${Pack.version_sql};") {
-		Ok(version) => Pack.readable(version.trim()).map_err(|why| App.unusable("${capture} can't be read: ${why}"))
+	match Reading.rows!(capture, Pack.version_sql, []) {
+		Ok(found) => {
+			version = found.first().map_ok(|{ values, .. }| values.map(cell)) ?? []
+			Pack.readable(Str.join_with(version, "")).map_err(|why| App.unusable("${capture} can't be read: ${why}"))
+		}
 		Err(Stop({ message, .. })) if message.contains("no such table") or message.contains("not a database") => Err(App.unusable("${capture} is not a capture"))
 		Err(other) => Err(other)
 	}

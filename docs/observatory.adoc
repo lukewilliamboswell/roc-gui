@@ -30,8 +30,8 @@ gui observe compare BEFORE AFTER
 gui observe growth SMALL MEDIUM LARGE
 ----
 
-Reading needs the `sqlite3` program, which the <<viewer,viewer>> does without. The
-queries are the files in `observatory/queries`, which also run without the tool:
+The queries are the files in `observatory/queries`. The `sqlite3` program runs them
+too:
 
 [source,sh]
 ----
@@ -108,7 +108,7 @@ a zero.
 
 [source,sh]
 ----
-gui dev examples/observatory
+gui dev observatory/viewer
 ----
 
 The viewer asks the same queries as the tool, so both show the same numbers. It
