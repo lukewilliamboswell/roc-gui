@@ -60,6 +60,8 @@ pub struct Shared {
     pub places: RefCell<HashMap<Key, Place>>,
     /// The dividers of splits.
     pub handles: RefCell<HashMap<Key, Bounds<Pixels>>>,
+    /// Where the pointer took hold of a divider, and how large its pane was.
+    pub taken: Cell<Option<(Point<Pixels>, f64)>>,
     pub focus: RefCell<HashMap<Key, FocusHandle>>,
     pub parts: RefCell<HashMap<Key, Entity<Part>>>,
     pub scrolls: RefCell<HashMap<Key, ScrollHandle>>,

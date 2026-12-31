@@ -6,11 +6,11 @@ use crate::part::Shared;
 use crate::semantics::Place;
 use crate::view::Say;
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, CursorStyle, DispatchPhase, Element, ElementId,
-    FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
-    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Position, ScrollEvent, Size, Style, Window, fill, point, px, quad, relative,
-    size, transparent_black,
+    AnyElement, App, AvailableSpace, BorderStyle, Bounds, CursorStyle, DispatchPhase, Element,
+    ElementId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    IntoElement, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Position, ScrollEvent, Size, Style, Window, fill, point, px, quad,
+    relative, size, transparent_black,
 };
 use roc_gui_wire::tree::Key;
 use std::rc::Rc;
@@ -420,7 +420,7 @@ pub struct Floating {
 pub const MARGIN: Pixels = px(8.);
 
 impl Element for Floating {
-    type RequestLayoutState = LayoutId;
+    type RequestLayoutState = ();
     type PrepaintState = ();
 
     no_identity!();
@@ -431,13 +431,12 @@ impl Element for Floating {
         _: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, LayoutId) {
-        let child = self.child.request_layout(window, cx);
+    ) -> (LayoutId, ()) {
         let style = Style {
             position: Position::Absolute,
             ..Style::default()
         };
-        (window.request_layout(style, [child], cx), child)
+        (window.request_layout(style, [], cx), ())
     }
 
     fn prepaint(
@@ -445,12 +444,15 @@ impl Element for Floating {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        child: &mut LayoutId,
+        (): &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        let own = window.layout_bounds(*child).size;
         let all = window.viewport_size();
+        // It is laid out in the window, not in the box that it came from.
+        let own = self
+            .child
+            .layout_as_root(all.map(AvailableSpace::Definite), window, cx);
         let origin = match self.to {
             Float::Window => Point::default(),
             Float::Beside { anchor, side, gap } => {
@@ -490,9 +492,7 @@ impl Element for Floating {
                 )
             }
         };
-        window.with_element_offset(origin - bounds.origin, |window| {
-            self.child.prepaint(window, cx)
-        });
+        self.child.prepaint_at(origin, window, cx);
     }
 
     fn paint(
@@ -500,7 +500,7 @@ impl Element for Floating {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
-        _: &mut LayoutId,
+        (): &mut (),
         (): &mut (),
         window: &mut Window,
         cx: &mut App,

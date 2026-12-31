@@ -327,6 +327,18 @@ impl Driver<'_> {
 
     /// Wait until the window has drawn everything that changed.
     async fn drawn(&mut self) -> Result<(), Trouble> {
+        // More than a list takes to come to rest.
+        const FRAMES: usize = 8;
+        for _ in 0..FRAMES {
+            self.frame().await?;
+            if !self.look(|view, _| view.moving())? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn frame(&mut self) -> Result<(), Trouble> {
         let (sent, received) = async_channel::bounded(1);
         self.look(|_, window| {
             window.on_next_frame(move |window, _| {

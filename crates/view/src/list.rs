@@ -158,8 +158,25 @@ impl List {
     }
 
     pub fn scroll_by(&mut self, distance: Pixels) {
-        self.goal = None;
         self.state.scroll_by(distance);
+        self.moved();
+    }
+
+    /// A person scrolled. Who comes to the end stays there, also when the rows
+    /// at the end turn out taller than the guess. Answers whether they did.
+    pub fn moved(&mut self) -> bool {
+        self.goal = None;
+        let reach = Self::reach(&self.state);
+        let ended = reach.most > px(0.) && reach.offset >= reach.most - px(0.5);
+        if ended {
+            self.to_end();
+        }
+        ended
+    }
+
+    /// Whether the list is still on its way to a row.
+    pub fn moving(&self) -> bool {
+        self.goal.is_some()
     }
 
     /// Correct the way to the goal, once the rows are laid out. Answers
@@ -225,10 +242,10 @@ impl List {
         const STEP: usize = 20;
         let room = (end - first).max(STEP);
         let start = first.saturating_sub(room) / STEP * STEP;
-        let stop = (end + room)
-            .div_ceil(STEP)
-            .saturating_mul(STEP)
-            .min(self.count);
+        // One step more covers what the start was rounded by, so that a page
+        // is as long everywhere.
+        let long = (end - first + room * 2).div_ceil(STEP) * STEP + STEP;
+        let stop = (start + long).min(self.count);
         let page = (start, stop - start);
         if self.asked == Some(page) {
             return None;

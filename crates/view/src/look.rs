@@ -3,7 +3,7 @@
 use gpui::{
     AlignItems, App, BoxShadow, DefiniteLength, Div, FlexDirection, FlexWrap, FontWeight, Hsla,
     InteractiveElement, JustifyContent, Length, Overflow, Pixels, Rgba, SharedString, Stateful,
-    StyleRefinement, Styled, TextAlign, TextOverflow, WhiteSpace, point, px, relative, rgb,
+    StyleRefinement, Styled, TextAlign, TextOverflow, WhiteSpace, point, px, relative, rgb, rgba,
 };
 use roc_gui_wire::Result;
 use roc_gui_wire::tree::Node;
@@ -16,6 +16,8 @@ pub struct Theme {
     pub ink: Rgba,
     /// Text that says less, such as a placeholder.
     pub faint: Rgba,
+    /// A scrollbar's thumb, which lies over the content.
+    pub thumb: Rgba,
     pub line: Rgba,
     /// The face of a control, and the face under a pointer and a press.
     pub face: Rgba,
@@ -36,6 +38,7 @@ impl Theme {
                 paper: rgb(0x1c1c1e),
                 ink: rgb(0xf2f2f7),
                 faint: rgb(0x98989f),
+                thumb: rgba(0x98989f99),
                 line: rgb(0x5c5c61),
                 face: rgb(0x3a3a3c),
                 over: rgb(0x48484a),
@@ -50,6 +53,7 @@ impl Theme {
                 paper: rgb(0xffffff),
                 ink: rgb(0x1c1c1e),
                 faint: rgb(0x6c6c72),
+                thumb: rgba(0x6c6c7299),
                 line: rgb(0xb4b4ba),
                 face: rgb(0xffffff),
                 over: rgb(0xf0f0f4),

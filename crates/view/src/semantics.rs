@@ -38,8 +38,12 @@ pub fn name(tree: &Tree, key: Key) -> String {
     }
 }
 
-/// What a control is set to: its text, number or choice, or whether it is on.
+/// What a control is set to: its text, number, size or choice, or whether it
+/// is on.
 pub fn value(node: &Node) -> Option<&str> {
+    if vocabulary::tag(node) == "gui-split" {
+        return node.attr("size");
+    }
     ["value", "checked", "pressed"]
         .iter()
         .find_map(|name| node.attr(name))

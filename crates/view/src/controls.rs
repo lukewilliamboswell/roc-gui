@@ -19,6 +19,10 @@ use roc_gui_wire::event::Modifiers;
 use roc_gui_wire::tree::{Key, Kind, Node, Tree};
 use std::rc::Rc;
 
+/// A knob is light in both appearances, as it lies on a colored track.
+const KNOB_FACE: u32 = 0xffffff;
+const KNOB_HELD: u32 = 0xe0e0e6;
+
 /// Small signs that a font may lack.
 #[derive(Clone, Copy)]
 enum Sign {
@@ -217,7 +221,7 @@ impl Draw<'_> {
             .bg(face);
         let mark = if switch {
             let knob = div().size(px(14.)).rounded(px(7.)).bg(if on {
-                theme.on_accent
+                gpui::rgb(KNOB_FACE)
             } else {
                 theme.faint
             });
@@ -286,9 +290,9 @@ impl Draw<'_> {
             .border_1()
             .border_color(theme.line)
             .bg(if state == State::Held {
-                theme.down
+                gpui::rgb(KNOB_HELD)
             } else {
-                theme.face
+                gpui::rgb(KNOB_FACE)
             });
         let track = div()
             .relative()
@@ -708,7 +712,7 @@ impl Draw<'_> {
                         }),
                     },
                     across: false,
-                    color: theme.faint.into(),
+                    color: theme.thumb.into(),
                 }
             }));
         if state == State::Disabled {

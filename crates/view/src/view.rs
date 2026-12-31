@@ -112,6 +112,7 @@ impl AppView {
             made: Made::default(),
             places: RefCell::new(held.places),
             handles: RefCell::default(),
+            taken: Cell::default(),
             focus: RefCell::default(),
             parts: RefCell::default(),
             scrolls: RefCell::default(),
@@ -190,6 +191,15 @@ impl AppView {
     /// Where `key` was last laid out, if it was.
     pub fn place(&self, key: Key) -> Option<Place> {
         self.shared.places.borrow().get(&key).copied()
+    }
+
+    /// Whether a list is on its way to a row, which takes it a few frames.
+    pub fn moving(&self) -> bool {
+        self.shared
+            .lists
+            .borrow()
+            .values()
+            .any(crate::list::List::moving)
     }
 
     /// Where a person takes hold of `key` to drag it: a split by its divider,

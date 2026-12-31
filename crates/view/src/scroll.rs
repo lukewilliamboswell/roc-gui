@@ -51,11 +51,31 @@ impl Draw<'_> {
         if down {
             view = view.overflow_y_scroll();
         }
-        let view = self.styled(view, node, direction, State::Idle).children(
-            node.children
-                .iter()
-                .filter_map(|&child| self.element(child, within, cx)),
-        );
+        let children = node
+            .children
+            .iter()
+            .filter_map(|&child| self.element(child, within, cx))
+            .collect::<Vec<_>>();
+        let mut view = self.styled(view, node, direction, State::Idle);
+        if across && down {
+            // The content is as wide as its widest child, and no narrower
+            // than the view.
+            let gap = node.attr("gap").and_then(look::number).unwrap_or(8.);
+            let mut content = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .min_w_full()
+                .gap(px(gap));
+            look::place(content.style(), node);
+            view = view
+                .flex_row()
+                .items_start()
+                .justify_start()
+                .child(content.children(children));
+        } else {
+            view = view.children(children);
+        }
         let bar = |across: bool| {
             let (read, write) = (handle.clone(), handle.clone());
             let shared = self.shared.clone();
@@ -70,7 +90,7 @@ impl Draw<'_> {
                     }),
                 },
                 across,
-                color: self.theme.faint.into(),
+                color: self.theme.thumb.into(),
             }
         };
         let focus = self.shared.focus(key, cx);
@@ -185,8 +205,17 @@ impl Draw<'_> {
             let held = matches!(press.phase, Phase::Down | Phase::Move);
             shared.hold(held.then_some(key), cx);
             let handle = shared.handles.borrow().get(&key).copied();
-            if let (Phase::Move, Some(handle)) = (press.phase, handle) {
-                split_drag(&shared, key, handle.origin + press.at, window, cx);
+            let Some(at) = handle.map(|handle| handle.origin + press.at) else {
+                return;
+            };
+            match press.phase {
+                Phase::Down => {
+                    let split = Split::of(&shared, key);
+                    let size = if split.folded { 0. } else { split.size };
+                    shared.taken.set(Some((at, size)));
+                }
+                Phase::Move => split_drag(&shared, key, at, window, cx),
+                Phase::Up | Phase::Cancel => shared.taken.set(None),
             }
         });
         self.styled(base, node, direction, State::Idle)
@@ -223,6 +252,21 @@ impl Draw<'_> {
             list
         });
         known.update(self.tree, key);
+        let shared = self.shared.clone();
+        known.state.set_scroll_handler(move |_, window, cx| {
+            // The state is in use until this event is over.
+            let shared = shared.clone();
+            window.defer(cx, move |_, cx| {
+                let stick = shared
+                    .lists
+                    .borrow_mut()
+                    .get_mut(&key)
+                    .is_some_and(List::moved);
+                if stick {
+                    shared.redraw(key, cx);
+                }
+            });
+        });
         let (state, rows, seen) = (known.state.clone(), known.rows.clone(), known.seen.clone());
         let (start, count) = (known.start, known.count);
         drop(lists);
@@ -309,7 +353,7 @@ impl Draw<'_> {
                     }),
                 },
                 across: false,
-                color: self.theme.faint.into(),
+                color: self.theme.thumb.into(),
             }
         };
         let focus = self.shared.focus(key, cx);
@@ -457,19 +501,23 @@ fn split_drag(shared: &Shared, key: Key, at: Point<Pixels>, window: &mut Window,
     let Some(bounds) = place.map(|place| place.bounds) else {
         return;
     };
-    let raw = match (split.across, split.second) {
-        (true, false) => at.x - bounds.left(),
-        (true, true) => bounds.right() - at.x,
-        (false, false) => at.y - bounds.top(),
-        (false, true) => bounds.bottom() - at.y,
+    let Some((from, before)) = shared.taken.get() else {
+        return;
     };
+    let moved = if split.across {
+        at.x - from.x
+    } else {
+        at.y - from.y
+    };
+    let moved = f64::from(moved);
+    let raw = before + if split.second { -moved } else { moved };
     // The divider keeps some room for the other pane.
     let long = if split.across {
         bounds.size.width
     } else {
         bounds.size.height
     };
-    let raw = f64::from(raw.min(long - px(24.)));
+    let raw = raw.min(f64::from(long - px(24.)));
     let folded = split.folds && raw < split.min / 2.;
     let size = if folded { split.size } else { raw };
     split.ask(size, folded, shared, key, window, cx);
