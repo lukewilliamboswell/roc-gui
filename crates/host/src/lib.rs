@@ -48,5 +48,6 @@ fn stop(reason: &str) -> ! {
 /// `std::env` instead.
 #[unsafe(no_mangle)]
 extern "C" fn main(_argc: i32, _argv: *const *const std::ffi::c_char) -> i32 {
+    roc_gui_workers::net::survive_broken_pipes();
     run::main()
 }

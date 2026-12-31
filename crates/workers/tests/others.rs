@@ -351,6 +351,46 @@ fn a_tls_connection_carries_bytes_both_ways_and_checks_the_server() {
     server.join().unwrap().unwrap();
 }
 
+/// The test harness ignores the signal of a broken pipe, and an application's own
+/// `main` starts without that. So this runs itself again as such a program.
+#[test]
+fn a_server_that_has_gone_does_not_end_the_application() {
+    const NAME: &str = "a_server_that_has_gone_does_not_end_the_application";
+    const AGAIN: &str = "ROC_GUI_TEST_AGAIN";
+    let _turn = turn();
+    if std::env::var_os(AGAIN).is_none() {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        let ended = again.args(["--exact", NAME]).env(AGAIN, "").output();
+        let ended = ended.unwrap();
+        assert!(ended.status.success(), "{ended:?}");
+        return;
+    }
+    // SAFETY: this only sets what the system does by default.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    roc_gui_workers::net::survive_broken_pipes();
+    let certified = rcgen::generate_simple_self_signed(["localhost".into()]).unwrap();
+    let mut trusting = vec![2];
+    put_str(&mut trusting, &certified.cert.pem());
+    let (port, server) = tls_server(&certified);
+    run(move || {
+        let server = token(&connect(&to("localhost", port, 5_000, &trusting)));
+        // The server closes after its answer to so much.
+        assert_eq!(write(server, &vec![b'a'; 200_000]), [0]);
+        assert_eq!(line(server).len(), 200_001);
+        let failure = loop {
+            match &write(server, b"more")[..] {
+                [0] => std::thread::sleep(Duration::from_millis(1)),
+                failure => break failure.to_vec(),
+            }
+        };
+        assert!(matches!(failure[..], [72 | 74]), "{failure:?}");
+        // A program has the signal, so that `yes | head` ends.
+        assert_eq!(output(&shell("kill -s PIPE $$", 0)), ended(1, 13, "", ""));
+        Vec::new()
+    });
+    server.join().unwrap().unwrap();
+}
+
 // -- Programs --
 
 /// An order for the shell. `errors` is 0 for a pipe, 1 for nothing and 2 for

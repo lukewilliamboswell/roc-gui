@@ -22,7 +22,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, LazyLock, Mutex, Once};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// Programs of the process, and of one job.
 const MOST: u32 = 256;
@@ -338,12 +338,6 @@ impl Order {
 }
 
 fn run(mut command: Command, errors: Errors, has_input: bool) -> io::Result<Program> {
-    static PIPES: Once = Once::new();
-    PIPES.call_once(|| {
-        // A write to a pipe that nobody reads then fails, and does not end the
-        // application. SAFETY: ignoring a signal runs nothing.
-        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
-    });
     let (output, output_end) = io::pipe()?;
     let (error_pipe, error_end) = match errors {
         Errors::Pipe => {
