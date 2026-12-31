@@ -161,7 +161,8 @@ fn soon_open(most: u32) -> bool {
 fn a_job_gives_up_each_file_when_it_drops_it() {
     let _turn = turn();
     run(|| {
-        for _ in 0..100 {
+        // More than one job may have at once.
+        for _ in 0..5_000 {
             free(build(b"some text"));
         }
         in_job(|call| Ok(call.clock_monotonic()));
@@ -612,6 +613,20 @@ fn a_job_runs_a_limited_number_of_programs() {
         }
         let one_more = in_job(|call| call.cmd_spawn(&shell("exit", 1)));
         assert_eq!(one_more.unwrap().unwrap(), [165, 16, 0, 0, 0, 0, 0, 0, 0]);
+        Vec::new()
+    });
+}
+
+#[test]
+fn a_job_at_its_limit_starts_a_program_for_each_that_it_gives_up() {
+    let _turn = turn();
+    run(|| {
+        let sleeper = shell("exec sleep 60", 1);
+        let mut running: Vec<_> = (0..16).map(|_| Token(spawn(&sleeper))).collect();
+        for _ in 0..30 {
+            free(running.remove(0));
+            running.push(Token(spawn(&sleeper)));
+        }
         Vec::new()
     });
 }

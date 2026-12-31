@@ -39,6 +39,10 @@ const IDLE: usize = 8;
 /// Slots that a job may open before the list of them is first tidied.
 const TIDY_AT: usize = 256;
 
+/// How long a job at a limit waits for the end of what was dropped, such as a
+/// program that still has to die.
+const PATIENCE: Duration = Duration::from_secs(5);
+
 static KEPT_INPUTS: LazyLock<Arc<KindTable<KeptHandle>>> =
     LazyLock::new(|| register(exclusive(88, 65_536, 1)));
 
@@ -713,12 +717,26 @@ impl Attempt {
     pub(crate) fn mint<T: Destroy + 'static>(
         &self,
         table: &KindTable<T>,
-        resource: T,
+        mut resource: T,
     ) -> Result<Result<Token, u32>, Stopped> {
-        Ok(match self.instance.mint(table, resource) {
-            Ok(token) => Ok(token),
-            Err(Refused::AtCap { limit, .. }) => Err(limit),
-        })
+        self.publish();
+        let until = Instant::now() + PATIENCE;
+        loop {
+            match self.instance.mint(table, resource) {
+                Ok(token) => return Ok(Ok(token)),
+                Err(Refused::AtCap {
+                    pending,
+                    limit,
+                    resource: back,
+                }) => {
+                    if !pending || Instant::now() >= until {
+                        return Ok(Err(limit));
+                    }
+                    resource = back;
+                }
+            }
+            job::sleep(Duration::from_millis(1))?;
+        }
     }
 
     fn record(&self, ended: Ended, spent: Spent) {
