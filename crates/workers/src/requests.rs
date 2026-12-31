@@ -105,10 +105,17 @@ pub(crate) struct Central {
     pub(crate) started: Instant,
     outbox: Arc<Outbox>,
     recorder: Recorder,
-    /// The job of each request.
-    jobs: Mutex<HashMap<u64, u32>>,
+    /// The requests whose jobs have not ended. A cancelled one can be here, and
+    /// its id never comes again.
+    jobs: Mutex<HashMap<u64, Open>>,
     /// Oldest first.
     idle: Mutex<Vec<Prepared>>,
+}
+
+struct Open {
+    /// The number that the pool gave the job.
+    job: u32,
+    updates: Option<Arc<Updates>>,
 }
 
 impl Workers {
@@ -142,9 +149,37 @@ impl Workers {
         }
     }
 
-    /// Stop every job but those that quitting waits for, wait for the end of
-    /// all, and give up every prepared state.
+    /// How many jobs quitting still waits for (`on_quit: Finish`). The answer of
+    /// each is in the outbox before it is no longer counted here.
+    pub fn must_finish(&self) -> usize {
+        self.central.pool.must_finish()
+    }
+
+    /// Stop every job but those that quitting waits for. The page can go on to
+    /// take answers and to ask.
+    pub fn stop_others(&self) {
+        self.central.pool.stop_others();
+    }
+
+    /// Stop the jobs that quitting waits for too.
+    pub fn stop_all(&self) {
+        self.central.pool.stop_all();
+    }
+
+    /// The page reads and asks nothing any more. Stop every job but those that
+    /// quitting waits for, wait for the end of all, and give up every prepared
+    /// state.
     pub fn close(&self) {
+        self.stop_others();
+        let updates: Vec<_> = {
+            let mut jobs = lock(&self.central.jobs);
+            jobs.values_mut()
+                .filter_map(|open| open.updates.take())
+                .collect()
+        };
+        for updates in updates {
+            updates.close();
+        }
         self.central.pool.close();
         lock(&self.central.idle).clear();
     }
@@ -317,7 +352,9 @@ impl Workers {
         // The lock keeps the job from ending before it is listed. The pool
         // calls nothing here while it is asked, as it is not full.
         let mut jobs = lock(&central.jobs);
-        jobs.insert(id, central.pool.ask(terms, attempt));
+        let updates = attempt.updates.clone();
+        let job = central.pool.ask(terms, attempt);
+        jobs.insert(id, Open { job, updates });
         Ok(Ok(()))
     }
 
@@ -360,7 +397,7 @@ impl Service for Workers {
     }
 
     fn cancel(&self, id: u64) {
-        let job = lock(&self.central.jobs).get(&id).copied();
+        let job = lock(&self.central.jobs).get(&id).map(|open| open.job);
         if let Some(job) = job {
             self.central.pool.cancel(job);
         }
@@ -569,10 +606,10 @@ impl Instance {
     }
 }
 
-/// One job of the program.
 /// Stands for no start.
 const NOT_STARTED: u64 = u64::MAX;
 
+/// One job of the program.
 pub(crate) struct Attempt {
     pub(crate) id: u64,
     kind: u16,

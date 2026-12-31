@@ -6,6 +6,7 @@ use roc_gui_observe::Recorder;
 use roc_gui_wire::batch::{Call, Effect};
 use roc_gui_wire::reader::{Reader, put_str};
 use roc_gui_workers::calls::{self, in_job};
+use roc_gui_workers::counters::COUNTERS;
 use roc_gui_workers::grants::Grants;
 use roc_gui_workers::handles;
 use roc_gui_workers::pool::Pool;
@@ -14,9 +15,9 @@ use roc_gui_workers::service::{Answer, Outbox, Services};
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 const TASK: u16 = 8;
 const STREAM: u16 = 184;
@@ -25,13 +26,17 @@ const KEEP: u16 = 185;
 /// How often a state was prepared.
 static PREPARED: AtomicU32 = AtomicU32::new(0);
 
+/// How many floods came to their end.
+static FLOODED: AtomicU32 = AtomicU32::new(0);
+
 /// Handles belong to the process, so one test runs at a time.
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-struct Program;
+/// What it holds lives as long as any job of it.
+struct Program(#[expect(dead_code)] Arc<()>);
 
 /// What a job answers when it has no handles for the page.
 fn plain(output: &[u8]) -> Vec<u8> {
@@ -57,6 +62,15 @@ impl Entries for Program {
                 for n in 0..100_u8 {
                     assert_eq!(in_job(|call| call.emit(vec![n])), Some(0));
                 }
+                plain(b"")
+            }
+            // More than the page may leave unread.
+            "flood" => {
+                for n in 0..1_000_u32 {
+                    let emitted = in_job(|call| call.emit(n.to_le_bytes().to_vec()));
+                    assert_eq!(emitted, Some(0));
+                }
+                FLOODED.fetch_add(1, Ordering::Relaxed);
                 plain(b"")
             }
             "progress" => {
@@ -112,6 +126,7 @@ struct Page {
     workers: Rc<Workers>,
     woken: Receiver<()>,
     next: u64,
+    program: Weak<()>,
 }
 
 struct Ask<'a> {
@@ -121,6 +136,7 @@ struct Ask<'a> {
     handles: Vec<u64>,
     timeout_ms: u32,
     progress_ms: u32,
+    finish_on_quit: bool,
     /// The form of the preparation, and what follows it.
     preparation: Vec<u8>,
 }
@@ -134,6 +150,7 @@ impl Default for Ask<'_> {
             handles: Vec::new(),
             timeout_ms: 0,
             progress_ms: 0,
+            finish_on_quit: false,
             preparation: vec![0],
         }
     }
@@ -153,9 +170,11 @@ impl Page {
             servers: Vec::new(),
             programs: true,
         };
+        let held = Arc::new(());
+        let program = Arc::downgrade(&held);
         let workers = Rc::new(Workers::new(
             Arc::new(Pool::start(2).unwrap()),
-            Box::new(Program),
+            Box::new(Program(held)),
             Grants::default(),
             facts,
             outbox,
@@ -167,6 +186,7 @@ impl Page {
             workers,
             woken,
             next: 1,
+            program,
         }
     }
 
@@ -187,7 +207,7 @@ impl Page {
         }
         body.extend(ask.timeout_ms.to_le_bytes());
         body.extend(0_u32.to_le_bytes());
-        body.extend([1, 1]);
+        body.extend([1 + u8::from(ask.finish_on_quit), 1]);
         body.extend(ask.preparation);
         self.send(ask.kind, body, ask.handles, ask.progress_ms)
     }
@@ -251,6 +271,9 @@ impl Page {
         self.workers.close();
         handles::publish_page();
         assert_eq!(handles::settle(Duration::from_secs(5)), []);
+        let program = self.program.clone();
+        drop(self);
+        assert!(program.upgrade().is_none(), "a job was never given up");
     }
 }
 
@@ -477,5 +500,84 @@ fn a_page_that_was_stopped_leaves_no_job_and_no_handle() {
     page.services.perform(held).unwrap();
     page.services.close();
     assert_eq!(page.services.open(), 0);
+    page.close();
+}
+
+fn until(condition: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "it never happened"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Do `test` elsewhere, and fail when it takes far too long.
+fn in_time(test: impl FnOnce() + Send + 'static) {
+    let (done, waits) = channel();
+    let test = std::thread::spawn(move || {
+        test();
+        let _ = done.send(());
+    });
+    if let Err(RecvTimeoutError::Timeout) = waits.recv_timeout(Duration::from_secs(20)) {
+        panic!("it never ends");
+    }
+    test.join().unwrap();
+}
+
+#[test]
+fn a_stream_that_must_finish_does_so_without_a_reader() {
+    let _turn = turn();
+    in_time(|| {
+        let mut page = Page::open();
+        let before = FLOODED.load(Ordering::Relaxed);
+        let flood = |finish_on_quit| Ask {
+            kind: STREAM,
+            task: "flood",
+            finish_on_quit,
+            ..Ask::default()
+        };
+        let parked = COUNTERS.parked.get();
+        page.ask(flood(true));
+        page.ask(flood(false));
+        // The page is there and may read, so both wait for it.
+        until(|| COUNTERS.parked.get() == parked + 2);
+        assert_eq!(page.workers.must_finish(), 1);
+        page.workers.close();
+        assert_eq!(page.workers.must_finish(), 0);
+        assert_eq!(FLOODED.load(Ordering::Relaxed) - before, 1);
+        page.services.close();
+        page.close();
+    });
+}
+
+/// The page lives on while such jobs finish, until the person quits without
+/// them.
+#[test]
+fn quitting_waits_for_the_jobs_that_must_finish_until_it_must_not() {
+    let _turn = turn();
+    let mut page = Page::open();
+    let sleep = |finish_on_quit| Ask {
+        task: "sleep",
+        finish_on_quit,
+        ..Ask::default()
+    };
+    page.ask(sleep(true));
+    page.ask(sleep(false));
+    page.workers.stop_others();
+    // The page can ask for the next one, and gets its answer.
+    let next = page.answer(Ask {
+        input: b"saved",
+        finish_on_quit: true,
+        ..Ask::default()
+    });
+    assert_eq!(next.1, b"saved");
+    until(|| page.workers.must_finish() == 1);
+    page.workers.stop_all();
+    page.workers.close();
+    assert_eq!(page.workers.must_finish(), 0);
+    page.services.close();
     page.close();
 }

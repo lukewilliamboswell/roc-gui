@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex};
 pub trait Service {
     /// Answer `call` through the outbox, with this id. Every request gets one
     /// last answer, unless it is cancelled. The error is a sentence about a
-    /// malformed call, and ends the application.
+    /// malformed call, and ends the application. An id never comes again, also
+    /// after its last answer.
     fn request(&self, id: u64, call: Call) -> Result<(), String>;
 
     /// Nobody waits for the answers of `id` any more. The service may give up
