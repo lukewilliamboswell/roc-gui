@@ -110,7 +110,9 @@ def check_candidate(archive, target, roc, root=ROOT, source_companion=None):
         for name in PLATFORM_FILES[target]:
             shutil.copyfile(extracted / "targets" / target / name, target_directory / name)
         # In the checkout's layout, so that its platform is the staged one.
-        shutil.copytree(root / "examples/counter-tea", stage / "examples/counter-tea")
+        # The counters are peers: one specification runs both.
+        for name in ("counter-tea", "counter-signals"):
+            shutil.copytree(root / "examples" / name, stage / "examples" / name, ignore=shutil.ignore_patterns(".gui"))
         tool = [roc, str(root / "cli/main.roc")]
         if target == "wasm32":
             if not os.environ.get("CHROME"):

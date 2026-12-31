@@ -308,7 +308,7 @@ drawing_page =
 			),
 			Ui.text(cells.hover.signal().map(Samples.hover_words), { style: Samples.quiet }),
 			Ui.row(
-				{ label: say("Pad"), on_hover: Handled(keep(cells.inside)), on_size: Handled(keep(cells.size)), style: { ..Samples.card, width: Px(240) } },
+				{ label: say("Pad"), on_hover: Handled(keep(cells.inside)), on_size: Handled(keep(cells.size)), style: { ..Samples.card, width: Px(240), height: Px(80) } },
 				[Ui.text({ inside: cells.inside.signal(), size: cells.size.signal() }.Signal.map(|{ inside, size }| Samples.pad_words(inside, size)), {})],
 			),
 		],

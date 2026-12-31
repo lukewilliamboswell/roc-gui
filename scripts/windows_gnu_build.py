@@ -288,12 +288,12 @@ def execute(output, *, jobs=2, cargo_target=None, debug=False, extra_env=None):
                    cwd=ROOT / "crates/host/windows", check=True)
     shaders = output / "shaders"
     shaders.mkdir()
-    # gpui_windows owns the build script that compiles the HLSL shaders.
-    for directory in (cargo_target / TRIPLE / profile / "build").glob("gpui_windows-*/out"):
+    # gpui_renderer_d3d11 owns the build script that compiles the HLSL shaders.
+    for directory in (cargo_target / TRIPLE / profile / "build").glob("gpui_renderer_d3d11-*/out"):
         for path in directory.iterdir():
             if path.is_file():
                 shutil.copyfile(path, shaders / (directory.parent.name + "-" + path.name))
-    if not debug and not list(shaders.glob("*-shaders_bytes.rs")):
+    if not debug and not list(shaders.glob("*.cso")):
         raise ValueError("optimized GPUI shader evidence missing")
     receipt = {"schema_version": 1, "target": "x64mingw", "rust_target": TRIPLE, "profile": profile,
                "versions": versions, "zig_archive_sha256": ZIG_SHA, "tools": inventory,

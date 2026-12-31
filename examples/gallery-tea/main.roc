@@ -322,7 +322,7 @@ drawing_page = |model|
 			),
 			Ui.text(Samples.hover_words(model.hover), { style: Samples.quiet }),
 			Ui.row(
-				{ label: "Pad", on_hover: Handled(|now| Inside(now)), on_size: Handled(|now| Sized(now)), style: { ..Samples.card, width: Px(240) } },
+				{ label: "Pad", on_hover: Handled(|now| Inside(now)), on_size: Handled(|now| Sized(now)), style: { ..Samples.card, width: Px(240), height: Px(80) } },
 				[Ui.text(Samples.pad_words(model.inside, model.size), {})],
 			),
 		],

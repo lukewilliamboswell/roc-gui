@@ -31,6 +31,6 @@
                          (shape :draw "rect 160 60 64 36 6" :fill #ffb300 :key card :label Card)
                          (shape :draw "text 160 70 64 12 center" :fill #1c1c1e :key caption :text "Drag me"))
                        (text :fg #6c6c72/#98989f "The pointer is at 93, 39, on caption.")
-                       (row :bg #f3f3f7/#2c2c2e :border-color #d9d9df/#48484a :border-width 1 :label Pad :padding 12 :radius 8 :width 240 :on inside :on size
-                         (text "The pointer is outside. 240 by 49."))))
+                       (row :bg #f3f3f7/#2c2c2e :border-color #d9d9df/#48484a :border-width 1 :height 80 :label Pad :padding 12 :radius 8 :width 240 :on inside :on size
+                         (text "The pointer is outside. 240 by 80."))))
                    (shortcut :keymap-down "pa-----2:F1" :on keydown)))))
