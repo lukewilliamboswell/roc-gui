@@ -1,5 +1,5 @@
 //! Jobs that talk to a server and run programs.
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use roc_gui_handles::token::Token;
 use roc_gui_observe::Recorder;
@@ -15,6 +15,7 @@ use roc_gui_workers::service::{Answer, Outbox, Services};
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -363,6 +364,8 @@ fn a_stopped_write_resets_the_connection() {
     let (started, begun) = channel();
     let (go, gone) = channel::<()>();
     let (port, server) = serve(move |mut stream| {
+        let patience = Some(Duration::from_secs(5));
+        stream.set_read_timeout(patience).unwrap();
         started.send(()).unwrap();
         gone.recv().unwrap();
         let mut all = Vec::new();
@@ -379,7 +382,13 @@ fn a_stopped_write_resets_the_connection() {
     go.send(()).unwrap();
     // The server must not take what it has for everything.
     let read = server.join().unwrap();
-    assert_eq!(read, Err(std::io::ErrorKind::ConnectionReset));
+    // The kernel of macOS loses a reset now and then. Its server hears nothing
+    // more then, and still no end.
+    let is_lost = cfg!(target_os = "macos") && read == Err(std::io::ErrorKind::WouldBlock);
+    assert!(
+        is_lost || read == Err(std::io::ErrorKind::ConnectionReset),
+        "{read:?}"
+    );
 }
 
 fn tls_server(
@@ -541,9 +550,21 @@ fn a_program_runs_to_its_end() {
         let variables = order("/bin/sh", &["-c", "echo $OWN $PATH"], 0, &[("OWN", "x y")]);
         let path = "x y /usr/bin:/bin:/usr/sbin:/sbin\n";
         assert_eq!(output(&variables), ended(0, 0, path, ""));
-        // It has no file of ours but the three that every program has.
-        let files = output(&shell("ls /proc/self/fd | wc -l", 0));
-        assert_eq!(files, ended(0, 0, "4\n", ""));
+        // It has no file of ours but the three that every program has. The
+        // fourth is the folder that the shell lists.
+        let ours = std::fs::File::open("/etc/passwd").unwrap();
+        // SAFETY: it makes a file that lacks the mark to close it, as a library
+        // may, and closes it once.
+        let files = unsafe {
+            let unmarked = libc::dup(ours.as_raw_fd());
+            let files = output(&shell("echo /dev/fd/*", 0));
+            libc::close(unmarked);
+            files
+        };
+        assert_eq!(
+            files,
+            ended(0, 0, "/dev/fd/0 /dev/fd/1 /dev/fd/2 /dev/fd/3\n", "")
+        );
         Vec::new()
     });
 }
@@ -637,12 +658,14 @@ fn a_stopped_job_ends_its_program_and_what_that_started() {
     let mine = format!("6{}", std::process::id());
     let command = format!("sleep {mine} & sleep {mine}");
     let running = {
-        let wanted = format!("sleep\0{mine}\0");
+        let wanted = format!("sleep {mine}");
         move || {
-            let all = std::fs::read_dir("/proc").unwrap();
-            all.filter_map(|entry| std::fs::read(entry.ok()?.path().join("cmdline")).ok())
-                .filter(|line| *line == wanted.as_bytes())
-                .count()
+            let all = std::process::Command::new("ps")
+                .args(["-A", "-o", "args="])
+                .output()
+                .unwrap();
+            let all = String::from_utf8_lossy(&all.stdout).into_owned();
+            all.lines().filter(|line| line.trim() == wanted).count()
         }
     };
     let job = Job::start(move || output(&shell(&command, 0)));

@@ -352,6 +352,8 @@ fn run(mut command: Command, errors: Errors, has_input: bool) -> io::Result<Prog
         .stdout(output_end)
         .stderr(error_end)
         .process_group(0);
+    #[cfg(target_os = "macos")]
+    close_at_start(&mut command)?;
     #[cfg(target_os = "linux")]
     // SAFETY: the child makes one system call. The program must not get files
     // of the application that lack the mark to close them.
@@ -394,8 +396,10 @@ fn run(mut command: Command, errors: Errors, has_input: bool) -> io::Result<Prog
         let _ = child.kill();
         let _ = child.wait();
     });
-    #[cfg_attr(not(target_os = "linux"), expect(unused_variables))]
+    #[cfg(target_os = "linux")]
     let end = end?;
+    #[cfg(not(target_os = "linux"))]
+    end?;
     let stream = |pipe| {
         Mutex::new(Stream {
             pipe,
@@ -411,6 +415,55 @@ fn run(mut command: Command, errors: Errors, has_input: bool) -> io::Result<Prog
         output: stream(Some(Arc::new(output))),
         errors: stream(error_pipe.map(Arc::new)),
     })
+}
+
+/// The program must not get files of the application that lack the mark to
+/// close them. No call here marks them all, and a pipe lacks the mark for a
+/// moment after it is made, so the child marks each file that it has.
+#[cfg(target_os = "macos")]
+fn close_at_start(command: &mut Command) -> io::Result<()> {
+    /// Room for files that other threads open before the child is there.
+    const MORE: usize = 1024;
+    const EACH: usize = size_of::<libc::proc_fdinfo>();
+    // SAFETY: without a buffer the call only answers how many bytes it needs.
+    let needs = unsafe {
+        let own = libc::getpid();
+        libc::proc_pidinfo(own, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0)
+    };
+    if needs <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let none = libc::proc_fdinfo {
+        proc_fd: 0,
+        proc_fdtype: 0,
+    };
+    let mut files = vec![none; needs as usize / EACH + MORE];
+    // SAFETY: the child makes system calls alone, and writes to room that was
+    // there before it.
+    unsafe {
+        command.pre_exec(move || {
+            let room = size_of_val(&files[..]) as libc::c_int;
+            let into = files.as_mut_ptr().cast();
+            let own = libc::getpid();
+            let filled = libc::proc_pidinfo(own, libc::PROC_PIDLISTFDS, 0, into, room);
+            if filled <= 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if filled == room {
+                // There may be more, which the program would get.
+                return Err(io::Error::from_raw_os_error(libc::EMFILE));
+            }
+            for file in &files[..filled as usize / EACH] {
+                if file.proc_fd > libc::STDERR_FILENO
+                    && libc::fcntl(file.proc_fd, libc::F_SETFD, libc::FD_CLOEXEC) == -1
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    Ok(())
 }
 
 /// A file that is ready to read when the program has ended.
