@@ -111,17 +111,19 @@ mod signal {
     #[cfg(target_os = "macos")]
     use libc::__error as last_error;
 
-    /// The part of the program that has its instructions. The loader lists the
-    /// libraries too.
+    /// The executable segments of the program. Roc's code has one of its own
+    /// beside `__TEXT`. The loader lists the libraries too.
     #[cfg(target_os = "macos")]
     fn code() -> Vec<Range<usize>> {
         const EXECUTABLE: u32 = 2;
         const SEGMENT: u32 = 0x19;
+        const RUNS: u32 = 4;
         unsafe extern "C" {
             fn _dyld_image_count() -> u32;
             fn _dyld_get_image_header(index: u32) -> *const u8;
             fn _dyld_get_image_vmaddr_slide(index: u32) -> isize;
         }
+        let mut out = Vec::new();
         // SAFETY: the loader keeps the header of the program, and the fields
         // are at the places that the file format gives them.
         unsafe {
@@ -134,18 +136,17 @@ mod signal {
                 }
                 let mut command = header.add(32);
                 for _ in 0..word(header.add(16)) {
-                    let name = std::slice::from_raw_parts(command.add(8), 7);
-                    if word(command) == SEGMENT && name == b"__TEXT\0" {
+                    // The protection that the segment begins with.
+                    if word(command) == SEGMENT && word(command.add(60)) & RUNS != 0 {
                         let start = long(command.add(24))
                             .wrapping_add_signed(_dyld_get_image_vmaddr_slide(image));
-                        let end = start + long(command.add(32));
-                        return std::iter::once(start..end).collect();
+                        out.push(start..start + long(command.add(32)));
                     }
                     command = command.add(word(command.add(4)) as usize);
                 }
             }
         }
-        Vec::new()
+        out
     }
 
     /// The executable segments of the program, which the loader lists first.
