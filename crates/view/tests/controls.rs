@@ -267,6 +267,12 @@ fn a_popover_floats_beside_its_anchor_and_asks_to_close() {
     bench.click_at(point(px(700.), px(500.)));
     assert_eq!(bench.said(), said(8, &[""]));
     assert_eq!(bench.place(5), None);
+    // The focus is on the button, not in the panel.
+    bench.click(3);
+    bench.said();
+    bench.press("escape");
+    assert_eq!(bench.said(), said(8, &[""]));
+    assert_eq!(bench.place(5), None);
 }
 
 #[test]

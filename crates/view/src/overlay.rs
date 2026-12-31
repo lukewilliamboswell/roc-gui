@@ -142,22 +142,22 @@ impl Draw<'_> {
                 .on_hover(move |&over, _, cx| shared.hover_card(key, 2, over, cx));
             return element.child(self.beside(key, side, px(0.), bridge.into_any_element()));
         }
-        let panel = panel
-            .on_mouse_down_out({
-                let shared = shared.clone();
-                move |event: &MouseDownEvent, window, cx| {
-                    // A press on the anchor is the anchor's to answer.
-                    if !shared.is_at(key, event.position) {
-                        shared.close(key, window, cx);
-                    }
-                }
-            })
-            .on_key_down(move |press: &KeyDownEvent, window, cx| {
-                if press.keystroke.key == "escape" {
-                    cx.stop_propagation();
+        let panel = panel.on_mouse_down_out({
+            let shared = shared.clone();
+            move |event: &MouseDownEvent, window, cx| {
+                // A press on the anchor is the anchor's to answer.
+                if !shared.is_at(key, event.position) {
                     shared.close(key, window, cx);
                 }
-            });
+            }
+        });
+        // The focus stays on the anchor, so Escape is heard there too.
+        element = element.on_key_down(move |press: &KeyDownEvent, window, cx| {
+            if press.keystroke.key == "escape" {
+                cx.stop_propagation();
+                shared.close(key, window, cx);
+            }
+        });
         element.child(self.beside(key, side, px(6.), panel.into_any_element()))
     }
 
