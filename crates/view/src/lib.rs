@@ -13,6 +13,7 @@ mod look;
 pub mod observe;
 mod overlay;
 mod part;
+pub mod prompt;
 mod scroll;
 pub mod semantics;
 pub mod steps;

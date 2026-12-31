@@ -19,7 +19,7 @@ use roc_gui_services::outside::{Edges, ForJobs, Outside};
 use roc_gui_services::place::Place;
 use roc_gui_services::timers::Time;
 use roc_gui_view::steps::{self, Script};
-use roc_gui_view::{AppView, Host, WindowRequest};
+use roc_gui_view::{AppView, Host, WindowRequest, prompt};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations};
 use roc_gui_wire::session::Session;
@@ -626,6 +626,10 @@ fn start(
     *kept.borrow_mut() = Some(native.clone());
     let opening = open(session, native.clone(), cx);
     access_panel::install(native.clone(), cx);
+    if cfg!(target_os = "linux") {
+        // The other desktops have a dialog of their own.
+        prompt::install(cx);
+    }
     let result = status.clone();
     cx.spawn(async move |cx| {
         let window = match opening.await {

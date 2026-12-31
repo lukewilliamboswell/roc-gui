@@ -306,6 +306,11 @@ impl AppView {
         at.find(tree, &|key| self.closed(tree, key, window))
     }
 
+    /// Whether the window is dark now.
+    pub fn is_dark(&self, window: &Window) -> bool {
+        self.shared.is_dark(window)
+    }
+
     /// Take this for what the system says, or `None` for what it does say. An
     /// application that chose its appearance keeps it.
     pub fn set_dark(&mut self, dark: Option<bool>, window: &mut Window) {
