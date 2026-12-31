@@ -94,7 +94,7 @@ def cargo_graph(notice, metadata, host_id, target):
     if len(roots) != len(names):
         raise ValueError("native inventory needs each package that a host is built from")
     selected = set(packages) | roots
-    connected = set()
+    connected, resolved = set(), {}
     for node in metadata["resolve"]["nodes"]:
         if node["id"] not in selected:
             continue
@@ -105,12 +105,18 @@ def cargo_graph(notice, metadata, host_id, target):
             kinds = {kind["kind"] for kind in dependency["dep_kinds"]}
             proc_macro = any("proc-macro" in t["kind"] for t in metadata_packages[dependency["pkg"]]["targets"])
             scope = "build" if proc_macro or None not in kinds else "runtime"
-            relationships.append(edge(origin, identifiers[dependency["pkg"]], scope=scope,
-                                      basis="Cargo resolved edge between packages observed in the sealed compilation"))
+            # The page has two roots, which share packages, and a package can have
+            # another under two names. One edge stands for all of them.
+            pair = (origin, identifiers[dependency["pkg"]])
+            if resolved.get(pair) != "runtime":
+                resolved[pair] = scope
             connected.add(dependency["pkg"])
+    relationships += [edge(origin, destination, scope=scope,
+                           basis="Cargo resolved edge between packages observed in the sealed compilation")
+                      for (origin, destination), scope in resolved.items()]
     # A package compiled solely as a build-script input remains build-only,
     # even when Cargo's target-filtered metadata omits its incoming edge.
-    for key in set(identifiers) - connected:
+    for key in sorted(set(identifiers) - connected):
         relationships.append(edge(host_id, identifiers[key], scope="build", basis="Sealed Cargo compilation set; no normal dependency edge established"))
     return components, relationships
 
