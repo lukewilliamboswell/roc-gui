@@ -3,6 +3,7 @@ import FileInternal
 import GivenInternal
 import Image
 import Input
+import InputWords
 import Layout
 import Shape
 import Style
@@ -130,7 +131,7 @@ TeaUi := [].{
 	split = |props, first, second| {
 		facts = Words.split({ size: props.size, min: props.min, max: props.max, step: props.step, axis: props.axis, pane: props.pane, collapsible: props.collapsible, collapsed: props.collapsed })
 		resize = props.on_resize
-		make("gui-split", { key: props.key, ref: "" }, styled(props.style, words(Words.split_names.append("label"), facts.append(Words.some(props.label)))), [text_event("resize", |word| resize(Input.read_resize(word)))], [first, second])
+		make("gui-split", { key: props.key, ref: "" }, styled(props.style, words(Words.split_names.append("label"), facts.append(Words.some(props.label)))), [text_event("resize", |word| resize(InputWords.read_resize(word)))], [first, second])
 	}
 
 	DividerProps := {
@@ -174,7 +175,7 @@ TeaUi := [].{
 		facts = Words.page(props.page).concat([Words.some(props.label), Words.number(props.row_height), Words.reveal(props.reveal)])
 		heard = match props.on_window {
 			Ignored => []
-			Handled(f) => [text_event("window", |word| f(Input.read_window(word)))]
+			Handled(f) => [text_event("window", |word| f(InputWords.read_window(word)))]
 		}
 		make("gui-list", props, styled(props.style, words(["start", "count", "label", "row-height", "reveal"], facts)), heard, rows)
 	}
@@ -338,7 +339,7 @@ TeaUi := [].{
 	slider : F64, SliderProps(msg) -> View(msg)
 	slider = |value, props| {
 		change = props.on_change
-		make("gui-slider", props, styled(props.style, words(["value", "min", "max", "step", "label", "enabled", "tooltip"], [Present(value.to_str()), Present(props.min.to_str()), Present(props.max.to_str()), Present(props.step.to_str()), Words.some(props.label), Words.enabled(props.enabled), Words.some(props.tooltip)])), [text_event("change", |word| change(Input.read_number(word)))], [])
+		make("gui-slider", props, styled(props.style, words(["value", "min", "max", "step", "label", "enabled", "tooltip"], [Present(value.to_str()), Present(props.min.to_str()), Present(props.max.to_str()), Present(props.step.to_str()), Words.some(props.label), Words.enabled(props.enabled), Words.some(props.tooltip)])), [text_event("change", |word| change(InputWords.read_number(word)))], [])
 	}
 
 	SelectProps(msg) := {
@@ -451,9 +452,9 @@ TeaUi := [].{
 	canvas : List(Shape.Shape), CanvasProps(msg) -> View(msg)
 	canvas = |shapes, props| {
 		heard = [
-			read_event("pointer", props.on_pointer, Input.read_press),
-			read_event("hover", props.on_hover, Input.read_hover),
-			read_event("wheel", props.on_wheel, Input.read_wheel),
+			read_event("pointer", props.on_pointer, InputWords.read_press),
+			read_event("hover", props.on_hover, InputWords.read_hover),
+			read_event("wheel", props.on_wheel, InputWords.read_wheel),
 			size_event(props.on_size),
 		].join()
 		make("gui-canvas", props, styled(props.style, words(["label"], [Words.some(props.label)])), heard, shapes.map(|shape|
@@ -584,10 +585,10 @@ editor_names = ["value", "label", "placeholder", "enabled", "read-only", "toolti
 
 box : Str, TeaUi.BoxProps(msg), List(TeaRuntime.VNode(msg)) -> TeaRuntime.VNode(msg)
 box = |tag, props, kids|
-	make(tag, props, styled(props.style, words(["label", "tooltip"], [Words.some(props.label), Words.some(props.tooltip)])), [read_event("pointer", props.on_pointer, Input.read_press), read_event("inside", props.on_hover, Input.read_flag), size_event(props.on_size)].join(), kids)
+	make(tag, props, styled(props.style, words(["label", "tooltip"], [Words.some(props.label), Words.some(props.tooltip)])), [read_event("pointer", props.on_pointer, InputWords.read_press), read_event("inside", props.on_hover, InputWords.read_flag), size_event(props.on_size)].join(), kids)
 
 toggle : Str, Str, TeaUi.ToggleProps(msg) -> TeaRuntime.VNode(msg)
 toggle = |tag, caption, props| {
 	change = props.on_change
-	make(tag, props, styled(props.style, words(["checked", "label", "enabled", "tooltip"], [Words.flag(props.checked), Words.some(props.label), Words.enabled(props.enabled), Words.some(props.tooltip)])), [text_event("change", |word| change(Input.read_flag(word)))], [TeaRuntime.text(caption)])
+	make(tag, props, styled(props.style, words(["checked", "label", "enabled", "tooltip"], [Words.flag(props.checked), Words.some(props.label), Words.enabled(props.enabled), Words.some(props.tooltip)])), [text_event("change", |word| change(InputWords.read_flag(word)))], [TeaRuntime.text(caption)])
 }

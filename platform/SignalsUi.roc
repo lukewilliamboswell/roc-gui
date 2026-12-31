@@ -3,6 +3,7 @@ import FileInternal
 import GivenInternal
 import Image
 import Input
+import InputWords
 import Layout
 import Shape
 import Signals exposing [Elem, HandlerOf, Signal]
@@ -145,7 +146,7 @@ SignalsUi := [].{
 			[
 				EngineHost.attrs_s(facts, attr_names(Words.split_names), Words.split),
 				word_s("label", props.label, Words.some),
-				text_event("resize", props.on_resize, Input.read_resize),
+				text_event("resize", props.on_resize, InputWords.read_resize),
 				styled(props.style, props.restyle),
 			],
 			[first, second],
@@ -199,7 +200,7 @@ SignalsUi := [].{
 				word_s("label", props.label, Words.some),
 				fixed("row-height", Words.number(props.row_height)),
 				word_s("reveal", props.reveal, Words.reveal),
-			].concat(read_event("window", props.on_window, Input.read_window)),
+			].concat(read_event("window", props.on_window, InputWords.read_window)),
 			rows,
 		)
 
@@ -398,7 +399,7 @@ SignalsUi := [].{
 				word_s("label", props.label, Words.some),
 				word_s("enabled", props.enabled, Words.enabled),
 				word_s("tooltip", props.tooltip, Words.some),
-				text_event("change", props.on_change, Input.read_number),
+				text_event("change", props.on_change, InputWords.read_number),
 			],
 			[],
 		)
@@ -558,9 +559,9 @@ SignalsUi := [].{
 	canvas = |shapes, props| {
 		heard = [
 			[word_s("label", props.label, Words.some)],
-			read_event("pointer", props.on_pointer, Input.read_press),
-			read_event("hover", props.on_hover, Input.read_hover),
-			read_event("wheel", props.on_wheel, Input.read_wheel),
+			read_event("pointer", props.on_pointer, InputWords.read_press),
+			read_event("hover", props.on_hover, InputWords.read_hover),
+			read_event("wheel", props.on_wheel, InputWords.read_wheel),
 			size_event(props.on_size),
 		].join()
 		make(
@@ -689,8 +690,8 @@ box = |tag, props, kids|
 		props,
 		[
 			[word_s("label", props.label, Words.some), word_s("tooltip", props.tooltip, Words.some)],
-			read_event("pointer", props.on_pointer, Input.read_press),
-			read_event("inside", props.on_hover, Input.read_flag),
+			read_event("pointer", props.on_pointer, InputWords.read_press),
+			read_event("inside", props.on_hover, InputWords.read_flag),
 			size_event(props.on_size),
 		].join(),
 		kids,
@@ -718,7 +719,7 @@ toggle = |tag, caption, props|
 			word_s("label", props.label, Words.some),
 			word_s("enabled", props.enabled, Words.enabled),
 			word_s("tooltip", props.tooltip, Words.some),
-			text_event("change", props.on_change, Input.read_flag),
+			text_event("change", props.on_change, InputWords.read_flag),
 		],
 		[Upstream.text_s(caption)],
 	)

@@ -18,8 +18,8 @@ Worker := [].{
 	##
 	## - `Failed(error)` carries the error that `run!` returned.
 	## - `NotSent(why)` and `Refused` mean that no job got the request, and that
-	##   this request took no handle. `Refused` means the engine
-	##   reached its in-flight request limit.
+	##   this request took no handle. `Refused` means that
+	##   as many requests as `max_inflight` allows were waiting.
 	## - `Timeout` means the deadline expired.
 	## - `TooDeep` means the result exceeded 128 nested levels of
 	##   lists, sets, dictionaries, records, tuples, tags with a payload or files.

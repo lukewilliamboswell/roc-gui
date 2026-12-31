@@ -17,7 +17,7 @@ Color := [Default, Rgb(U32), Adaptive({ light : U32, dark : U32 })].{
 	adaptive : U32, U32 -> Color
 	adaptive = |light, dark| Adaptive({ light, dark })
 
-	## The wire word: `#rrggbb`, or `#rrggbb/#rrggbb` for light and dark.
+	## The colour as an attribute's text: `#rrggbb`, or `#rrggbb/#rrggbb` for light and dark.
 	## The host's own colour has no word.
 	word : Color -> [Absent, Present(Str)]
 	word = |color| match color {

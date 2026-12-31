@@ -64,6 +64,7 @@ Shape := [Rect(Rect), Ellipse(Ellipse), Line(Line), Path(Path), Label(Label)].{
 	names : List(Str)
 	names = ["draw", "key", "label", "text", "fill", "stroke", "stroke-width"]
 
+	## A shape's attributes, in the order of `names`.
 	values : Shape -> List([Absent, Present(Str)])
 	values = |shape| match shape {
 		Rect(s) => figure("rect ${numbers([s.x, s.y])} ${sizes([s.width, s.height, s.radius])}", s.key, s.label, s.fill, s.stroke, s.stroke_width)
