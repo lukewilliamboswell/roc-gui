@@ -3,7 +3,16 @@
 import { App } from "./app.mjs";
 import init, { start } from "./host.js";
 
-const FONTS = ["IBMPlexSans-Regular.ttf", "IBMPlexSans-SemiBold.ttf", "Lilex-Regular.ttf", "Lilex-Bold.ttf"];
+const FONTS = [
+  "IBMPlexSans-Regular.ttf",
+  "IBMPlexSans-Italic.ttf",
+  "IBMPlexSans-SemiBold.ttf",
+  "IBMPlexSans-SemiBoldItalic.ttf",
+  "Lilex-Regular.ttf",
+  "Lilex-Italic.ttf",
+  "Lilex-Bold.ttf",
+  "Lilex-BoldItalic.ttf",
+];
 
 async function font(name) {
   const response = await fetch(`fonts/${name}`);

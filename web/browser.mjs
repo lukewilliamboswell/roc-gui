@@ -29,7 +29,7 @@ export class Browser {
     // installed. This one opens nothing but the page under check.
     const args = ["--headless", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run"];
     // Emulating the scale over the protocol would not reach a canvas's own pixels.
-    args.push(`--force-device-scale-factor=${scale}`, "--window-size=800,600");
+    args.push(`--force-device-scale-factor=${scale}`, "--window-size=900,700");
     const child = spawn(executable, [...args, ...GRAPHICS[graphics], "about:blank"], {
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -47,7 +47,7 @@ export class Browser {
     const page = pages.find((target) => target.type === "page");
     const browser = new Browser(child, profile, new WebSocket(page.webSocketDebuggerUrl));
     await once(browser.socket, "open");
-    for (const domain of ["Page", "Runtime", "Log"]) await browser.send(`${domain}.enable`);
+    for (const domain of ["Page", "Runtime", "Log", "DOM"]) await browser.send(`${domain}.enable`);
     return browser;
   }
 
@@ -113,6 +113,22 @@ export class Browser {
     const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers };
     await this.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...event });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  }
+
+  /** Call a function on an element that the accessibility tree names. */
+  async callOn(node, declaration, ...args) {
+    const { object } = await this.send("DOM.resolveNode", { backendNodeId: node.backendDOMNodeId });
+    const { exceptionDetails } = await this.send("Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: declaration,
+      arguments: args.map((value) => ({ value })),
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+  }
+
+  /** Be dark, or light. */
+  async appearance(value) {
+    await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
   }
 
   async screenshot() {

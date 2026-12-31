@@ -5,4 +5,5 @@
 #![cfg(target_family = "wasm")]
 
 mod app;
+mod mirror;
 mod run;
