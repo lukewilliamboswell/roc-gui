@@ -7,13 +7,8 @@
 //! `emit` until the page's pump *takes* it, and *unread* from then until
 //! the pump's next `take`, which the pump makes only once it has run every
 //! turn it was handed. When the buffer is full, `emit` keeps the update as
-//! the producer's *held* update and the job waits through the wait primitive
-//! ; the `take` that makes room moves the held update
-//! into the queue and says the producer is to be woken.
-//!
-//! With [`Keep::Latest`] the queue holds at most one update and a newer one
-//! replaces it, so the producer never waits and the page sees the newest
-//! update at each turn.
+//! the producer's *held* update and the job waits; the `take` that makes room moves the
+//! held update into the queue and says that the producer is to be woken.
 //!
 //! No lost wake: the producer arms its latch with nothing held, then
 //! [`Delivery::arm`] under the same lock as `take` either records it as
@@ -26,16 +21,6 @@
 
 use std::collections::VecDeque;
 
-/// What a stream keeps of the updates the page has not read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Keep {
-    /// Every update, in order. The producer waits while the buffer is full.
-    All,
-    /// Only the newest update the pump has not taken. The producer never
-    /// waits; an update the page never saw is dropped for a newer one.
-    Latest,
-}
-
 /// The buffer's bounds, counting queued and unread updates together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -47,21 +32,11 @@ pub struct Limits {
     pub bytes: usize,
 }
 
-impl Limits {
-    /// Eight updates and 4 MiB.
-    pub const DEFAULT: Self = Self {
-        updates: 8,
-        bytes: 4 << 20,
-    };
-}
-
 /// What [`Delivery::emit`] did with an update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Emit {
     /// Queued for the page.
     Queued,
-    /// Replaced the newest queued update ([`Keep::Latest`]).
-    Replaced,
     /// The buffer is full: the update is held, and the producer must arm
     /// its latch and call [`Delivery::arm`].
     Held,
@@ -103,7 +78,6 @@ pub struct Taken {
 /// the producer's hosted call and the page's pump.
 #[derive(Debug)]
 pub struct Delivery {
-    keep: Keep,
     limits: Limits,
     queued: VecDeque<Vec<u8>>,
     queued_bytes: usize,
@@ -115,10 +89,9 @@ pub struct Delivery {
 }
 
 impl Delivery {
-    pub fn new(keep: Keep, limits: Limits) -> Self {
+    pub fn new(limits: Limits) -> Self {
         assert!(limits.updates >= 1, "a stream buffers at least one update");
         Self {
-            keep,
             limits,
             queued: VecDeque::new(),
             queued_bytes: 0,
@@ -143,28 +116,13 @@ impl Delivery {
         if update.len() > self.limits.bytes {
             return Emit::TooLarge;
         }
-        match self.keep {
-            Keep::Latest => {
-                if let Some(newest) = self.queued.back_mut() {
-                    self.queued_bytes = self.queued_bytes - newest.len() + update.len();
-                    *newest = update;
-                    Emit::Replaced
-                } else {
-                    self.push(update);
-                    Emit::Queued
-                }
-            }
-            Keep::All => {
-                if self.has_room(update.len()) {
-                    self.push(update);
-                    Emit::Queued
-                } else {
-                    self.held = Some(update);
-                    self.producer = Producer::Blocked;
-                    Emit::Held
-                }
-            }
+        if self.has_room(update.len()) {
+            self.push(update);
+            return Emit::Queued;
         }
+        self.held = Some(update);
+        self.producer = Producer::Blocked;
+        Emit::Held
     }
 
     /// The producer, holding an update, has armed its latch.
@@ -224,41 +182,26 @@ impl Delivery {
         self.queued.is_empty() && self.unread == 0 && self.held.is_none()
     }
 
+    #[cfg(test)]
     pub fn producer(&self) -> Producer {
         self.producer
     }
 
     /// Updates and bytes queued or unread.
-    pub fn in_flight(&self) -> (usize, usize) {
+    fn in_flight(&self) -> (usize, usize) {
         (
             self.queued.len() + self.unread,
             self.queued_bytes + self.unread_bytes,
         )
     }
 
-    /// The buffer bound holds: at most `updates` and `bytes` queued or
-    /// unread (one update past the byte bound is allowed only alone), at
-    /// most one queued update when keeping the latest, and an update is
-    /// held only by a waiting producer.
+    /// The buffer's bounds hold, and an update is held only by a producer that
+    /// waits.
+    #[cfg(test)]
     pub fn check_invariants(&self) -> Result<(), String> {
         let (count, bytes) = self.in_flight();
-        let bound = match self.keep {
-            Keep::All => self.limits.updates,
-            Keep::Latest => 2,
-        };
-        if count > bound {
-            return Err(format!("{count} updates in flight past {bound}"));
-        }
-        let byte_bound = match self.keep {
-            Keep::All if count > 1 => self.limits.bytes,
-            Keep::All => usize::MAX,
-            Keep::Latest => 2 * self.limits.bytes,
-        };
-        if bytes > byte_bound {
-            return Err(format!("{bytes} bytes in flight past {byte_bound}"));
-        }
-        if self.keep == Keep::Latest && self.queued.len() > 1 {
-            return Err("more than one queued update kept as latest".into());
+        if count > self.limits.updates || bytes > self.limits.bytes {
+            return Err(format!("{count} updates with {bytes} bytes in flight"));
         }
         if self.held.is_some() != (self.producer != Producer::Running) {
             return Err(format!(
@@ -297,7 +240,7 @@ mod tests {
 
     #[test]
     fn a_full_buffer_holds_the_update_until_the_page_reads() {
-        let mut d = Delivery::new(Keep::All, small());
+        let mut d = Delivery::new(small());
         assert_eq!(d.emit(vec![1]), Emit::Queued);
         assert_eq!(d.emit(vec![2]), Emit::Queued);
         assert_eq!(d.emit(vec![3]), Emit::Held);
@@ -317,7 +260,7 @@ mod tests {
 
     #[test]
     fn a_take_before_the_latch_is_armed_is_not_a_lost_wake() {
-        let mut d = Delivery::new(Keep::All, small());
+        let mut d = Delivery::new(small());
         d.emit(vec![1]);
         d.emit(vec![2]);
         d.take();
@@ -332,7 +275,7 @@ mod tests {
 
     #[test]
     fn bytes_bound_the_buffer_and_one_large_update_fits_alone() {
-        let mut d = Delivery::new(Keep::All, small());
+        let mut d = Delivery::new(small());
         assert_eq!(d.emit(vec![0; 9]), Emit::TooLarge);
         assert_eq!(d.emit(vec![0; 8]), Emit::Queued);
         assert_eq!(d.emit(vec![0; 1]), Emit::Held);
@@ -340,23 +283,8 @@ mod tests {
     }
 
     #[test]
-    fn keeping_the_latest_never_waits() {
-        let mut d = Delivery::new(Keep::Latest, small());
-        for n in 0..10 {
-            assert!(matches!(d.emit(vec![n]), Emit::Queued | Emit::Replaced));
-        }
-        assert_eq!(d.take().updates, vec![vec![9]]);
-        assert_eq!(d.emit(vec![10]), Emit::Queued);
-        assert_eq!(d.emit(vec![11]), Emit::Replaced);
-        d.check_invariants().unwrap();
-        assert_eq!(d.take().updates, vec![vec![11]]);
-        d.take();
-        assert!(d.quiet());
-    }
-
-    #[test]
     fn a_closed_stream_drops_everything() {
-        let mut d = Delivery::new(Keep::All, small());
+        let mut d = Delivery::new(small());
         d.emit(vec![1]);
         d.emit(vec![2]);
         d.emit(vec![3]);

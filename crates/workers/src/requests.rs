@@ -346,7 +346,6 @@ impl Workers {
             central: central.clone(),
         });
         let terms = Terms {
-            task: question.task.to_owned(),
             input_bytes: question.input.len() as u64,
             timeout: (question.timeout_ms > 0)
                 .then(|| Duration::from_millis(question.timeout_ms.into())),

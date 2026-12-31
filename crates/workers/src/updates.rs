@@ -7,7 +7,7 @@ use crate::job::{Stopped, Waker, wait};
 use crate::lock;
 use crate::pool::Pool;
 use crate::service::{Answer, Outbox, Pending};
-use roc_gui_scheduler::stream::{Arm, Delivery, Emit, Keep, Limits};
+use roc_gui_scheduler::stream::{Arm, Delivery, Emit, Limits};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -99,7 +99,7 @@ impl Updates {
                 every: PAUSE,
             },
             state: Mutex::new(Stream {
-                delivery: Delivery::new(Keep::All, limits),
+                delivery: Delivery::new(limits),
                 turn: Turn::default(),
                 producer: None,
             }),
@@ -117,7 +117,7 @@ impl Updates {
             emitted
         };
         match emitted {
-            Emit::Queued | Emit::Replaced | Emit::Closed => {}
+            Emit::Queued | Emit::Closed => {}
             Emit::TooLarge => return Ok(Err(TooLarge)),
             Emit::Held => {
                 wait(None, |waker| {
