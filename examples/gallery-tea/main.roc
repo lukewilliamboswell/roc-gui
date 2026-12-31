@@ -166,6 +166,7 @@ controls_page = |model|
 					Ui.button("Press", { on_press: News("The button was pressed."), tooltip: "A plain button" }),
 					Ui.button("Disabled", { on_press: News("This can't happen."), enabled: Bool.False }),
 					Ui.button("Bold", { on_press: Bold, pressed: if (model.bold) On else Off }),
+					Ui.button("Learn more", { on_press: News("The plain button was pressed."), style: Samples.link }),
 					Ui.content_button(
 						{ label: "Open the report", on_press: News("The report was opened."), style: { gap: 2, align: Start } },
 						[Ui.column({ style: { gap: 2 } }, [Ui.text("Report", { style: { font_weight: 600 } }), Ui.text("4 pages", { style: { ..Samples.quiet, font_size: 12 } })])],

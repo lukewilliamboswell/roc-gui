@@ -389,6 +389,9 @@ length is a whole number of pixels, or `fill`. A color is `#rrggbb`, or
 element that grows or fills may become smaller than its content, and one with a
 size keeps it.
 
+A control or a panel has a face of the host's own, which the style changes part
+by part. With `plain` it has none, and only what the style says is drawn.
+
 In `Signals`, `style` is fixed and `restyle` follows a signal. Only the
 properties whose words change are sent.
 

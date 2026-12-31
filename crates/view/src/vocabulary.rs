@@ -50,6 +50,7 @@ pub const STYLE: &[&str] = &[
     "justify",
     "wrap",
     "text-align",
+    "plain",
 ];
 
 /// What an attribute's value can be.

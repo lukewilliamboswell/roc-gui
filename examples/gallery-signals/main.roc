@@ -129,6 +129,7 @@ controls_page =
 					Ui.button(say("Press"), { on_press: news("The button was pressed."), tooltip: say("A plain button") }),
 					Ui.button(say("Disabled"), { on_press: news("This can't happen."), enabled: Signals.const(Bool.False) }),
 					Ui.button(say("Bold"), { on_press: Signals.handle(|_| [cells.bold.update(|bold| !bold)]), pressed: cells.bold.signal().map(|bold| if (bold) On else Off) }),
+					Ui.button(say("Learn more"), { on_press: news("The plain button was pressed."), style: Samples.link }),
 					Ui.content_button(
 						{ label: say("Open the report"), on_press: news("The report was opened."), style: { gap: 2, align: Start } },
 						[Ui.column({ style: { gap: 2 } }, [Ui.text(say("Report"), { style: { font_weight: 600 } }), Ui.text(say("4 pages"), { style: { ..Samples.quiet, font_size: 12 } })])],

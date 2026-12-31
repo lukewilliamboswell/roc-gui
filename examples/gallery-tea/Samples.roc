@@ -41,6 +41,10 @@ Samples := [].{
 	danger : Style.Style
 	danger = { bg: 0xc62828, hover_bg: 0xb71c1c, active_bg: 0x8e1414, fg: 0xffffff, border_color: 0xc62828 }
 
+	## The style of a button that looks like a link.
+	link : Style.Style
+	link = { plain: Bool.True, fg: Color.adaptive(0x0a66d6, 0x3d9bff) }
+
 	line : Color.Color
 	line = Color.adaptive(0xd9d9df, 0x48484a)
 

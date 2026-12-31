@@ -71,6 +71,11 @@ Span := {
 ## `shadow_alpha` percent; `shadow: 0` paints none. `wrap` lets a row or a
 ## column continue on a further line when its children don't fit on one.
 ##
+## `plain` takes away what a control or a panel is drawn with by itself:
+## padding, border, corners, background, shadow, and the colors under a pointer
+## and of a pressed toggle. Only what the style says is left, and the text has
+## the color around it. The ring of the keyboard's focus stays.
+##
 ## An element that is `Px` along its container's layout axis keeps that size.
 ## One that is `Fill` or grows takes the space that is left, and may become
 ## smaller than its content. `focus_color` is the ring around a control that
@@ -117,6 +122,7 @@ Style := {
 	justify : Justify ?? Default,
 	wrap : Bool ?? False,
 	text_align : TextAlign ?? Start,
+	plain : Bool ?? False,
 }.{
 	is_eq : _
 
@@ -183,6 +189,7 @@ Style := {
 		"justify",
 		"wrap",
 		"text-align",
+		"plain",
 	]
 
 	## One word for each name. A property at its default is absent, so the
@@ -255,6 +262,7 @@ Style := {
 			Center => Present("center")
 			End => Present("end")
 		},
+		if (s.plain) Present("true") else Absent,
 	]
 }
 

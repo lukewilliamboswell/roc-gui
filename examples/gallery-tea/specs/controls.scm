@@ -17,6 +17,9 @@
     (click (button "Open the report"))
     (expect-visible (text "The report was opened."))
 
+    (click (button "Learn more"))
+    (expect-visible (text "The plain button was pressed."))
+
     ; Toggles.
     (click (checkbox "I agree"))
     (expect-value (checkbox "I agree") "true")
@@ -91,6 +94,7 @@
                          (button :tooltip "A plain button" :on click "Press")
                          (button :enabled false :on click "Disabled")
                          (button :pressed false :on click "Bold")
+                         (button :fg #0a66d6/#3d9bff :plain true :on click "Learn more")
                          (button :align start :gap 2 :label "Open the report" :on click
                            (column :gap 2
                              (text :font-weight 600 "Report")

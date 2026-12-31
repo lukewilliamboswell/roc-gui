@@ -2,7 +2,7 @@
 //! and dialogs.
 
 use crate::frame::{Float, Floating, Frame, MARGIN, Side};
-use crate::look::{Around, State};
+use crate::look::{Around, State, is_plain};
 use crate::part::Draw;
 use crate::semantics;
 use crate::vocabulary;
@@ -14,8 +14,18 @@ use gpui::{
 use roc_gui_wire::tree::{Key, Node};
 
 impl Draw<'_> {
+    /// The face of the floating panel that `node` styles.
+    fn face(&self, node: &Node, radius: f32, padding: f32) -> Stateful<Div> {
+        let element = div().id("panel");
+        if is_plain(node) {
+            return element.occlude();
+        }
+        let element = self.panel(element);
+        element.rounded(px(radius)).p(px(padding))
+    }
+
     /// The face of a floating panel.
-    pub fn panel(&self, element: Stateful<Div>) -> Stateful<Div> {
+    fn panel(&self, element: Stateful<Div>) -> Stateful<Div> {
         element
             .occlude()
             .bg(self.theme.panel)
@@ -115,7 +125,7 @@ impl Draw<'_> {
         let room = self.room();
         let panel = self
             .styled(
-                self.panel(div().id("panel")).p(px(12.)),
+                self.face(node, 8., 12.),
                 node,
                 FlexDirection::Column,
                 State::Idle,
@@ -170,7 +180,7 @@ impl Draw<'_> {
         };
         let focus = self.shared.focus(key, cx);
         let room = self.room();
-        let mut panel = self.panel(div().id("panel")).rounded(px(12.)).p(px(20.));
+        let mut panel = self.face(node, 12., 20.);
         if node.attr("width").is_none() {
             panel = panel.w(px(420.));
         }
