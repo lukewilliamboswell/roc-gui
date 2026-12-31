@@ -23,7 +23,6 @@ standard-library copyright report and license texts, and the original Zig source
 distribution for its license and source-level notices. These are notice-review
 inputs, not a declaration of the components linked into a host. The toolchain
 collector verifies the distribution hashes and retains exact notice bytes.
-Contributor commands are documented in `www/content/docs/contributing.md`.
 
 `review.json` selects original source files and upstream declarations for crates
 whose published archives lack standalone notice files. Every selection binds the

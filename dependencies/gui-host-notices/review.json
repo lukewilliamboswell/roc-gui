@@ -86,26 +86,6 @@
       },
       "upstream_files": []
     },
-    "objc2@0.6.4": {
-      "crate_sha256": "3a12a8ed07aefc768292f076dc3ac8c48f3781c8f2d5851dd3d98950e8c5a89f",
-      "source_revision": "8852b424193ca41602281b3d7540d7c8ed51e49a",
-      "category": "upstream_apple_sdk_caveat",
-      "source_files": {
-        "Cargo.toml": {
-          "sha256": "74bfa13bee2c7362432f22886f9749743c78d32eed5916e26a06ff56ae84c901"
-        },
-        "Cargo.toml.orig": {
-          "sha256": "edff06609a6f76ba4aa4ead2f6219826f6c4fd82075fa178029085f37f931536"
-        }
-      },
-      "upstream_files": [
-        {
-          "path": "declarations/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
-          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
-          "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md"
-        }
-      ]
-    },
     "objc2-app-kit@0.3.2": {
       "crate_sha256": "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c",
       "source_revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
@@ -257,43 +237,6 @@
         },
         "Cargo.toml.orig": {
           "sha256": "dd213de338ca98b7ef7a2562bcf4e4214d215d1a8277750a6a72b4e809c8d0dd"
-        }
-      },
-      "upstream_files": []
-    },
-    "simd_helpers@0.1.0": {
-      "crate_sha256": "95890f873bec569a0362c235787f3aca6e1e887302ba4840839bcc6459c42da6",
-      "source_revision": "ca1a2f84aa386d758e98f8a609d990263932fb85",
-      "category": "metadata_only_in_reviewed_archive",
-      "source_files": {
-        "Cargo.toml.orig": {
-          "sha256": "b41497677a5498040f2eb3fc089e3c2c38c413dca64f41dc57a115e26480461d"
-        },
-        "Cargo.toml": {
-          "sha256": "42364d200c5cc7792960bdf10354a108b6c68ca49f2e1567967e2d5b1dba37a6"
-        }
-      },
-      "upstream_files": []
-    },
-    "zune-inflate@0.2.54": {
-      "crate_sha256": "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02",
-      "source_revision": "69502ce83fdfecdd0beefd677e2abb3781b29d98",
-      "category": "original_source_notices",
-      "source_files": {
-        "Cargo.toml": {
-          "sha256": "f3da162dd3818fcdf23c9ce34930d66064106873a692d6994abd49b80e60ea66"
-        },
-        "Cargo.toml.orig": {
-          "sha256": "a7e3d8fd82218e7f9f2172d41a048e4879abc81228589539e1ec750d72811f90"
-        },
-        "src/encoder/fast_match_finder.rs": {
-          "sha256": "67bcc3602a1705dd375128526d99334aee78777dc19bcc622757d78c43af90d6"
-        },
-        "src/encoder.rs": {
-          "sha256": "c99d7afda5c50bc52efc5d8e788da6a884d0e13b3b38865f760f5ed3d9fc65bd"
-        },
-        "src/lib.rs": {
-          "sha256": "ee2b5b58f48ee36835bd4e312a26dace36be39d1c4af956f4e2e04d0620667f9"
         }
       },
       "upstream_files": []
