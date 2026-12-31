@@ -118,6 +118,8 @@ Style := {
 	wrap : Bool ?? False,
 	text_align : TextAlign ?? Start,
 }.{
+	is_eq : _
+
 	TextAlign : TextAlign
 	Span : Span
 	Align : Align

@@ -495,8 +495,9 @@ add_words = |attrs, names, values| {
 	$out
 }
 
+## Most elements have the default style, which says nothing.
 styled : Style.Style, List(TeaRuntime.Attr) -> List(TeaRuntime.Attr)
-styled = |style, attrs| add_words(attrs, Style.names, Style.values(style))
+styled = |style, attrs| if (style == {}) attrs else add_words(attrs, Style.names, Style.values(style))
 
 text_event : Str, (Str -> msg) -> TeaRuntime.Listener(msg)
 text_event = |event, f| { event, kind: 1, policies: 0, handler: Text(f) }
