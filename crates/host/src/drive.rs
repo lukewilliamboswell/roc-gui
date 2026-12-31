@@ -321,6 +321,7 @@ impl Driver<'_> {
                 shown.lines().map(str::to_owned).collect()
             }),
             Step::Work(_) => {
+                self.wait_for_stopped_jobs().await?;
                 let now = self.counts(false)?;
                 // Before any action the cost is that of starting.
                 let before = |name| self.mark.iter().find(|(known, _)| *known == name);
@@ -364,6 +365,20 @@ impl Driver<'_> {
             }
             self.cx.background_executor().timer(LOOK).await;
         }
+    }
+
+    /// Wait until each job that was stopped has ended. How long that takes
+    /// depends on the machine, and what is counted must not.
+    async fn wait_for_stopped_jobs(&mut self) -> Result<(), Trouble> {
+        let started = Instant::now();
+        while self.native.stops_jobs() {
+            if started.elapsed() > PATIENCE {
+                let reason = format!("stopped jobs still run after {} s", PATIENCE.as_secs());
+                return Err(reason.into());
+            }
+            self.cx.background_executor().timer(LOOK).await;
+        }
+        Ok(())
     }
 
     /// Wait until no job is left, and none that an answer or the frame which

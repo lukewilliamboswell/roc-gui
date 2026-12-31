@@ -200,6 +200,11 @@ impl Workers {
         self.central.pool.jobs() > 0
     }
 
+    /// Whether a job was stopped and has not ended.
+    pub fn stopping(&self) -> bool {
+        self.central.pool.stopping() > 0
+    }
+
     fn answer(&self, id: u64, tag: u16, body: Vec<u8>) {
         self.central.outbox.send(Answer::last(id, tag, body));
     }

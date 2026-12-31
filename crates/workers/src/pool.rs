@@ -160,6 +160,13 @@ impl Pool {
         self.shared.lock().jobs.len()
     }
 
+    /// Jobs that were stopped and have not ended.
+    pub fn stopping(&self) -> usize {
+        let state = self.shared.lock();
+        let jobs = state.jobs.values();
+        jobs.filter(|entry| entry.job.stopped().is_some()).count()
+    }
+
     /// Jobs that quitting waits for and that have not ended.
     pub fn must_finish(&self) -> usize {
         let state = self.shared.lock();

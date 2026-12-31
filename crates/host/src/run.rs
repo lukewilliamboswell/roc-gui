@@ -163,6 +163,11 @@ impl Native {
         busy || self.services.borrow().waits_for(requests::KINDS[0])
     }
 
+    /// Whether a job was stopped and has not ended.
+    pub fn stops_jobs(&self) -> bool {
+        WORKERS.with_borrow(|workers| workers.as_ref().is_some_and(|all| all.stopping()))
+    }
+
     pub fn has_ended(&self) -> bool {
         self.ended.get()
     }
