@@ -216,8 +216,7 @@ impl Given {
         let mut body = Reader::new(&call.body);
         let (start, len) = (body.u64()?, body.u64()?);
         let name = body.str()?;
-        let is_name = name.len() <= 255 && !name.contains([':', '\\', '\n']);
-        if !is_name || crate::place::names(&name).is_none_or(|names| names.len() != 1) {
+        if !is_name(&name) {
             return Err("a save proposes what is no file name".into());
         }
         let part = page_part(&call.handles, start, len)?;
@@ -242,6 +241,13 @@ impl Given {
         self.desk.perform(Task::PickPlace { name, done });
         Ok(())
     }
+}
+
+/// Whether a name can be a file's on some computer. `is_file_name` in
+/// `platform/FileInternal.roc` is the same rule.
+fn is_name(name: &str) -> bool {
+    let is_place = ["", ".", ".."].contains(&name);
+    !is_place && name.len() <= 255 && !name.contains(['/', '\0'])
 }
 
 /// Save a copy where the person chose. Where a link is, the file behind it is
@@ -385,7 +391,12 @@ pub(crate) mod tests {
         let answer = page.wait().pop().unwrap();
         assert_eq!(answer.tag, FILE);
         assert_eq!(std::fs::read(&target).unwrap(), b"234");
-        for name in ["", "..", "a/b", "a:b"] {
+        for name in ["a:b", "a\\b", "a\nb"] {
+            page.ask(6, with_handles(65, body(0, 1, name), file()));
+            hands.answer(Asked::Place, Choice::Canceled).unwrap();
+            assert_eq!(page.wait().pop().unwrap().tag, CANCELED);
+        }
+        for name in ["", ".", "..", "a/b", "a\0b", &"a".repeat(256)] {
             assert!(
                 page.try_ask(2, with_handles(65, body(0, 1, name), file()))
                     .is_err()
