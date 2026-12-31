@@ -342,7 +342,8 @@ Escape to close
 |===
 
 A dialog keeps the focus and the shortcuts inside it, and gives the focus back
-when it goes. A `shortcut` works wherever the focus is. One that would type a
+when it goes. A `shortcut` works wherever the focus is, and has a key before a
+scroll or a list does, so an application can move its selection with the arrows. One that would type a
 character, such as a letter alone, is left to the text field that has the
 focus.
 

@@ -629,17 +629,7 @@ impl AppView {
     /// Take a key press that no control took: a shortcut first, and then Tab,
     /// which moves the focus.
     fn key_down(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let typing = self
-            .focused(window)
-            .and_then(|key| self.shared.editors.borrow().get(&key).cloned());
-        // The input method has the keys until it is done.
-        if typing
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).is_composing())
-        {
-            return;
-        }
-        if self.hear(press, typing.is_some(), window, cx) {
+        if self.offer(press, window, cx) {
             return;
         }
         let held = press.keystroke.modifiers;
@@ -649,6 +639,24 @@ impl AppView {
             window.prevent_default();
             cx.stop_propagation();
         }
+    }
+
+    /// Offer a key press to an input method and to the shortcuts. Answers
+    /// whether one took it.
+    pub(crate) fn offer(
+        &mut self,
+        press: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let typing = self
+            .focused(window)
+            .and_then(|key| self.shared.editors.borrow().get(&key).cloned());
+        // The input method has the keys until it is done.
+        typing
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).is_composing())
+            || self.hear(press, typing.is_some(), window, cx)
     }
 
     /// The element that has the window to itself: the topmost dialog, if there
