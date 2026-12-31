@@ -315,7 +315,7 @@ told : Str, List(Str) -> List(Str)
 told = |given, lines| {
 	parsed = Spec.parse("(test \"t\" (steps ${given}))") ?? crash "the test's own specification"
 	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
-	printed = Str.join_with(["@2 answer"].concat(lines.map(|line| "|${line}")).append("@done"), "\n")
+	printed = Str.join_with(["@3 answer"].concat(lines.map(|line| "|${line}")).append("@done"), "\n")
 	match Judge.judge(spec, Judge.read(printed)) {
 		Passed => []
 		Failed(problems) => problems.map(|problem| problem.message)
@@ -348,8 +348,8 @@ expect {
 	parsed = Spec.parse("(test \"t\" (steps (click (button \"a\")) (expect-visible (button \"b\"))))") ?? crash "parse"
 	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
 	judged = |printed| Judge.judge(spec, Judge.read(printed))
-	judged("@2 failed\n|no (button \"a\")\n") == Failed([{ pos: { line: 1, column: 18 }, message: "no (button \"a\")" }])
-		and judged("@2 unusable\n|there is no role \"button\"\n") == Unusable([{ pos: { line: 1, column: 18 }, message: "there is no role \"button\"" }])
+	judged("@3 failed\n|no (button \"a\")\n") == Failed([{ pos: { line: 1, column: 18 }, message: "no (button \"a\")" }])
+		and judged("@3 unusable\n|there is no role \"button\"\n") == Unusable([{ pos: { line: 1, column: 18 }, message: "there is no role \"button\"" }])
 		and judged("") == Unfinished([])
 }
 
@@ -359,6 +359,6 @@ expect {
 	source = "(test \"t\"\n  (steps\n    (expect-dump _) ; first\n    (expect-tree (row) (row _))))"
 	parsed = Spec.parse(source) ?? crash "parse"
 	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
-	run = Judge.read("@2 tree\n|(window\n|  (text \"é\"))\n@3 tree\n|(row 1)\n@done\n")
+	run = Judge.read("@3 tree\n|(window\n|  (text \"é\"))\n@4 tree\n|(row 1)\n@done\n")
 	Judge.update(source, spec, run) == "(test \"t\"\n  (steps\n    (expect-dump (window\n                   (text \"é\"))) ; first\n    (expect-tree (row) (row _))))"
 }

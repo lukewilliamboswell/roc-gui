@@ -21,11 +21,13 @@ on:
       - docs/releases/**
       - link-inputs.lock.json
       - sbom/**
+      - scripts/build_gui.py
       - scripts/bundle_platform.py
       - scripts/native_inventory.py
       - scripts/release.roc
       - scripts/release_version.roc
       - scripts/sbom_composition.roc
+      - scripts/test_gui.py
 
 permissions: {}
 
@@ -165,7 +167,7 @@ jobs:
   # Nothing is built here but applications, against the exact bundle.
   test:
     name: Test the exact bundle (${{ matrix.target }})
-    needs: build
+    needs: [validate, build]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     permissions:
@@ -204,6 +206,11 @@ jobs:
           RP_CASE_TIMEOUT_MS: '300000'
           RP_DIRECTORY: ${{ runner.temp }}/archive-test
         run: blueprint run release-package -- test-archive
+      - name: Use the published tool as someone without a checkout would
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: python3 scripts/test_gui.py dist "$VERSION" "$TARGET"
       - name: Run every specification against the platform in the bundle
         run: |
           (cd "$RUNNER_TEMP" && roc unbundle "$GITHUB_WORKSPACE"/dist/*.tar.zst)

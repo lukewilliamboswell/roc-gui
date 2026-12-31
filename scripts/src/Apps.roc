@@ -1,14 +1,14 @@
 import cli.Path
 
-## The applications of this repository: the directories under `examples` and
-## `benchmarks` with a `main.roc`.
+## The applications of this repository: the directories under `examples`,
+## `benchmarks` and `observatory` with a `main.roc`.
 Apps := [].{
 
 	## Every application's directory, in a stable order.
 	all! : () => Try(List(Str), _)
 	all! = || {
 		var $found = []
-		for group in ["examples", "benchmarks"] {
+		for group in ["examples", "benchmarks", "observatory"] {
 			for entry in Path.list!(Path.utf8(group))? {
 				folder = Path.display(entry)
 				if Path.is_file!(Path.utf8("${folder}/main.roc")) ?? False {

@@ -42,7 +42,7 @@ main! = |args| {
 		{ name: "Host bindings", program: "roc-stable", args: ["scripts/regenerate_glue.roc", "--check"] },
 		{ name: "Release and dependency tests", program: "python3", args: ["-m", "unittest", "discover", "-s", "scripts"] },
 		{ name: "Format of scripts", program: "roc-stable", args: ["fmt", "--check", "scripts"] },
-		{ name: "Format", program: "roc", args: ["fmt", "--check", "platform", "cli", "examples", "benchmarks", "glue", ".docs-out/samples"] },
+		{ name: "Format", program: "roc", args: ["fmt", "--check", "platform", "cli", "observatory", "examples", "benchmarks", "glue", ".docs-out/samples"] },
 	].concat(modules.map(|name| { name: "Test ${name}", program: "roc-stable", args: ["test", "scripts/src/${name}.roc"] })).concat(scripts.map(|script| { name: "Check ${script}", program: "roc-stable", args: ["check", script] })).concat(samples.map(|root| { name: "Samples ${root}", program: "roc", args: ["check", "--no-cache", root] })).concat(roots.map(|root| { name: "Check ${root}", program: "roc", args: ["check", "--no-cache", root] })).concat(roots.map(|root| { name: "Test ${root}", program: "roc", args: ["test", "--no-cache", root] }))
 
 	failed = Checks.run!(checks, 700)?

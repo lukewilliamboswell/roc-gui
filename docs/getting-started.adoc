@@ -189,6 +189,7 @@ one specification can test both. Name the second one in `counting.scm`:
     (expect-visible (text "2"))))
 ----
 
+[#use-a-released-platform]
 == Use a released platform
 
 An application outside of a checkout names a release by its URL. Take the URL from the
@@ -199,6 +200,20 @@ with which Roc the release was tested. `roc build` downloads the platform with i
 ----
 app [grants, main] { pf: platform "https://github.com/lukewilliamboswell/roc-gui/releases/download/<version>/<bundle>.tar.zst" }
 ----
+
+The `gui` tool of the same release needs no checkout either. Take the archive for your
+system, `x64glibc` for Linux, `arm64mac` for macOS or `x64mingw` for Windows:
+
+[source,sh]
+----
+curl -LO https://github.com/lukewilliamboswell/roc-gui/releases/download/<version>/gui-<version>-<target>.tar.gz
+tar -xf gui-<version>-<target>.tar.gz
+./gui test counter
+----
+
+It calls `roc`, which must be on your `PATH`. `gui version` says its release. Use the tool
+and the platform of one release: an application refuses a tool that writes its steps in
+another way.
 
 Each release also has an archive of the examples, which already name it.
 

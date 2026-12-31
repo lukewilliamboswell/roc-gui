@@ -14,6 +14,9 @@ test = false
 doctest = false
 
 [features]
+# Every host has it, so that a release draws and does what its tests saw. On
+# macOS it also brings the fonts, without which GPUI draws no text.
+default = ["capture"]
 # The `capture` step, which writes what is drawn to a PNG file.
 capture = ["dep:png", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/text-system"]
 

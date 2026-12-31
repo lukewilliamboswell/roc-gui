@@ -12,6 +12,11 @@ use crate::vocabulary;
 use gpui::{Keystroke, OperatingSystem};
 use roc_gui_wire::tree::{Key, Kind, ROOT, Tree};
 
+/// The version of the steps and of the answers to them. An application has a
+/// host of one release and may be driven by the `gui` tool of another. Raise
+/// it here and in `cli/Spec.roc` when a line of either changes or is added.
+pub const PROTOCOL: &str = "1";
+
 /// What `secondary-` means in a keystroke.
 const OS: OperatingSystem = if cfg!(target_os = "macos") {
     OperatingSystem::Mac
@@ -270,6 +275,14 @@ impl Script {
         let fields: Vec<String> = line.split('\t').map(unescape).collect();
         let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
         match fields[..] {
+            // The tool says it first, so nothing that it means otherwise is read.
+            ["protocol", spoken] => {
+                if spoken != PROTOCOL {
+                    return Err(format!(
+                        "this gui tool speaks version {spoken} of the steps, and the application's platform speaks {PROTOCOL}; use the gui tool of the platform's own release"
+                    ));
+                }
+            }
             ["spec", name, digest, size] => {
                 let size = match size {
                     "-" => None,
@@ -765,6 +778,14 @@ mod tests {
                 (6, None, "tree")
             ]
         );
+    }
+
+    #[test]
+    fn another_protocol_is_refused_before_its_steps() {
+        assert!(parse(&format!("protocol\t{PROTOCOL}\ntree")).is_ok());
+        let refused = parse("protocol\t0\nno such step").unwrap_err();
+        assert_eq!(refused.line, 1);
+        assert!(refused.reason.contains("platform's own release"));
     }
 
     #[test]
