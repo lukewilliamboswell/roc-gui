@@ -2,9 +2,12 @@
 ## GIF, JPEG, PNG, SVG, TIFF and WebP, and tells them apart by their bytes.
 ##
 ## Making one costs a pass over the bytes. Make it once, where the bytes
-## arrive, and keep it in the model.
+## arrive, and keep it in the model. A worker job can make one and answer with
+## it, so that a large picture costs the page nothing.
 Image :: { word : Str }.{
 	is_eq : _
+	encoder_for : _
+	parser_for : _
 
 	## A picture from a file's bytes, such as those of
 	## `import "logo.svg" as logo : List(U8)`.
