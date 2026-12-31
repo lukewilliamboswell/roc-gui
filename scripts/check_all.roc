@@ -62,7 +62,7 @@ samples! = || {
 	}
 	var $apps = []
 	for chapter in Path.list!(Path.utf8("docs"))?.keep_if(|path| Path.display(path).ends_with(".adoc")) {
-		name = Path.display(chapter).drop_prefix("docs/").drop_suffix(".adoc")
+		name = Path.filename(chapter).map_ok(Path.display)?.drop_suffix(".adoc")
 		for file in Samples.files(name, Path.read_utf8!(chapter)?) {
 			folder = ".docs-out/samples/${file.folder}"
 			Path.create_all!(Path.utf8(folder))?
@@ -112,7 +112,7 @@ machine_code! = |scope| {
 		bytes = match scope {
 			Staged => Cmd.new("git").args(["show", ":${path}"]).run!()?.require_success()?.stdout_bytes
 			# A file that is deleted and not yet staged has no bytes.
-			Tracked => if (Path.is_file!(Path.unix(path)) ?? False) Path.read_bytes!(Path.unix(path))? else []
+			Tracked => if (Path.is_file!(Path.utf8(path)) ?? False) Path.read_bytes!(Path.utf8(path))? else []
 		}
 		match MachineCode.kind(bytes) {
 			Some(kind) => {
@@ -129,7 +129,10 @@ machine_code! = |scope| {
 
 # The `.roc` files directly inside `directory`, in a stable order.
 roc_files! : Str => Try(List(Str), _)
-roc_files! = |directory| Ok(Path.list!(Path.unix(directory))?.map(Path.display).keep_if(|path| path.ends_with(".roc")).sort_with(Apps.by_name))
+roc_files! = |directory| {
+	names = Path.list!(Path.utf8(directory))?.map_try(|entry| Path.filename(entry).map_ok(Path.display))?
+	Ok(names.keep_if(|name| name.ends_with(".roc")).map(|name| "${directory}/${name}").sort_with(Apps.by_name))
+}
 
 fail! = |message| {
 	Stderr.line!("error: ${message}")?

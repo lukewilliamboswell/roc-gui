@@ -10,7 +10,8 @@ Apps := [].{
 		var $found = []
 		for group in ["examples", "benchmarks", "observatory"] {
 			for entry in Path.list!(Path.utf8(group))? {
-				folder = Path.display(entry)
+				# Windows separates the names in a path of its own with `\`.
+				folder = "${group}/${Path.filename(entry).map_ok(Path.display)?}"
 				if Path.is_file!(Path.utf8("${folder}/main.roc")) ?? False {
 					$found = $found.append(folder)
 				}
