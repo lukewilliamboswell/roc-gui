@@ -5,12 +5,12 @@
 //! of the answers is in `platform/Tcp.roc`.
 
 use crate::blocking;
-use crate::calls::{Call, NOT_IN_A_TASK, done};
+use crate::calls::{Call, NOT_IN_A_TASK, coded, done, numbered};
 use crate::clock;
 use crate::handles::table::KindTable;
 use crate::handles::token::Token;
 use crate::handles::{self, exclusive, slot::Destroy};
-use crate::incoming::{Incoming, Line, MOST_LINE, PIECE};
+use crate::incoming::{Incoming, PIECE, wait_for_some};
 use crate::job::{Stopped, WakeCause};
 use crate::lock;
 use crate::net::{resolve, trust};
@@ -172,18 +172,6 @@ fn until_done<R>(
             Err(error) => return Ok(Err(error)),
         }
     }
-}
-
-fn numbered(tag: u8, number: u64) -> Vec<u8> {
-    let mut answer = vec![tag];
-    answer.extend_from_slice(&number.to_le_bytes());
-    answer
-}
-
-fn coded(tag: u8, kind: u8, code: i32) -> Vec<u8> {
-    let mut answer = vec![tag, kind];
-    answer.extend_from_slice(&code.to_le_bytes());
-    answer
 }
 
 /// Why a connection failed, in the numbers of `connect`.
@@ -413,21 +401,10 @@ impl Call<'_> {
         if most == 0 {
             return Ok(done(&[]));
         }
-        loop {
-            let ready = {
-                let mut connection = lock(&shared);
-                match connection.incoming.is_empty() {
-                    false => Some(connection.incoming.take(most)),
-                    true => None,
-                }
-            };
-            if let Some(bytes) = ready {
-                return Ok(done(&bytes));
-            }
-            if let Some(answer) = more(&shared)? {
-                return Ok(answer);
-            }
-        }
+        wait_for_some(
+            || lock(&shared).incoming.answer_some(most),
+            || more(&shared),
+        )
     }
 
     pub fn tcp_line(&self, token: u64) -> Result<Vec<u8>, Stopped> {
@@ -437,23 +414,14 @@ impl Call<'_> {
         let Some(shared) = self.connection(token) else {
             return Ok(vec![48]);
         };
-        loop {
-            let line = lock(&shared).incoming.line();
-            match line {
-                Line::Whole(line) => return Ok(done(&line)),
-                Line::TooLong => return Ok(numbered(76, MOST_LINE as u64)),
-                Line::Open => {}
-            }
-            if let Some(answer) = more(&shared)? {
-                let mut connection = lock(&shared);
-                if answer == [CLOSED] && !connection.incoming.is_empty() {
-                    let mut unended = vec![78];
-                    unended.extend(connection.incoming.take(usize::MAX));
-                    return Ok(unended);
-                }
-                return Ok(answer);
-            }
+        let answer = wait_for_some(|| lock(&shared).incoming.answer_line(76), || more(&shared))?;
+        let mut connection = lock(&shared);
+        if answer == [CLOSED] && !connection.incoming.is_empty() {
+            let mut unended = vec![78];
+            unended.extend(connection.incoming.take(usize::MAX));
+            return Ok(unended);
         }
+        Ok(answer)
     }
 
     pub fn tcp_write(&self, token: u64, bytes: &[u8]) -> Result<Vec<u8>, Stopped> {

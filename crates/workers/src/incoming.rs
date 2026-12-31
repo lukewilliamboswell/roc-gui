@@ -1,5 +1,8 @@
 //! Bytes that have come and that the program has not read yet.
 
+use crate::calls::{done, numbered};
+use crate::job::Stopped;
+
 /// The most bytes of a line, without its end.
 pub(crate) const MOST_LINE: usize = 1 << 20;
 
@@ -16,11 +19,27 @@ pub(crate) struct Incoming {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Line {
+enum Line {
     Whole(Vec<u8>),
     /// Its end has not come.
     Open,
     TooLong,
+}
+
+/// Answer what `take` finds, and wait with `more` as long as that is nothing.
+/// `more` answers what to tell the program when nothing comes any more.
+pub(crate) fn wait_for_some(
+    mut take: impl FnMut() -> Option<Vec<u8>>,
+    mut more: impl FnMut() -> Result<Option<Vec<u8>>, Stopped>,
+) -> Result<Vec<u8>, Stopped> {
+    loop {
+        if let Some(answer) = take() {
+            return Ok(answer);
+        }
+        if let Some(answer) = more()? {
+            return Ok(answer);
+        }
+    }
 }
 
 impl Incoming {
@@ -45,6 +64,20 @@ impl Incoming {
         taken
     }
 
+    /// Answer up to `most` bytes, if there are any.
+    pub(crate) fn answer_some(&mut self, most: usize) -> Option<Vec<u8>> {
+        (!self.is_empty()).then(|| done(&self.take(most)))
+    }
+
+    /// Answer the next line if it is there, or the limit under `too_long`.
+    pub(crate) fn answer_line(&mut self, too_long: u8) -> Option<Vec<u8>> {
+        match self.line() {
+            Line::Whole(line) => Some(done(&line)),
+            Line::TooLong => Some(numbered(too_long, MOST_LINE as u64)),
+            Line::Open => None,
+        }
+    }
+
     fn skip_to(&mut self, at: usize) {
         self.start = at;
         self.searched = self.searched.max(at);
@@ -54,7 +87,7 @@ impl Incoming {
     }
 
     /// The next line without its `\n` or `\r\n`. One that is too long stays.
-    pub(crate) fn line(&mut self) -> Line {
+    fn line(&mut self) -> Line {
         let found = self.bytes[self.searched..]
             .iter()
             .position(|&byte| byte == b'\n');

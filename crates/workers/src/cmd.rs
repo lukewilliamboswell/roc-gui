@@ -5,12 +5,12 @@
 //! protocol of the answers is in `platform/Cmd.roc`.
 
 use crate::blocking;
-use crate::calls::{Call, NOT_IN_A_TASK, done};
+use crate::calls::{Call, NOT_IN_A_TASK, coded, done, numbered};
 use crate::files::{FileData, Part};
 use crate::handles::table::KindTable;
 use crate::handles::token::Token;
 use crate::handles::{self, exclusive, slot::Destroy};
-use crate::incoming::{Incoming, Line, MOST_LINE, PIECE};
+use crate::incoming::{Incoming, MOST_LINE, PIECE, wait_for_some};
 use crate::job::Stopped;
 use crate::lock;
 use crate::reactor::{Ready, wait_for};
@@ -159,41 +159,33 @@ fn try_read(pipe: &PipeReader, bytes: &mut [u8]) -> io::Result<Option<usize>> {
     }
 }
 
-/// Wait for more bytes of a stream. False when it has ended.
-fn more(stream: &Mutex<Stream>) -> Result<io::Result<bool>, Stopped> {
+/// Wait for more bytes. Answers what to tell the program when none come.
+fn more(stream: &Mutex<Stream>) -> Result<Option<Vec<u8>>, Stopped> {
     let Some(pipe) = lock(stream).pipe.clone() else {
-        return Ok(Ok(false));
+        return Ok(Some(vec![CLOSED]));
     };
     let mut bytes = vec![0; PIECE];
     loop {
         match try_read(&pipe, &mut bytes) {
             Ok(Some(0)) => {
                 lock(stream).pipe = None;
-                return Ok(Ok(false));
+                return Ok(Some(vec![CLOSED]));
             }
             Ok(Some(count)) => {
                 lock(stream).incoming.push(&bytes[..count]);
-                return Ok(Ok(true));
+                return Ok(None);
             }
             Ok(None) => {}
-            Err(error) => return Ok(Err(error)),
+            Err(error) => return Ok(Some(failure(&error))),
         }
         if let Err(error) = wait_for(&[(pipe.as_fd(), Ready::Read)], None)? {
-            return Ok(Err(error));
+            return Ok(Some(failure(&error)));
         }
     }
 }
 
-fn numbered(tag: u8, number: u64) -> Vec<u8> {
-    let mut answer = vec![tag];
-    answer.extend_from_slice(&number.to_le_bytes());
-    answer
-}
-
 fn failure(error: &io::Error) -> Vec<u8> {
-    let mut answer = vec![167, 1];
-    answer.extend_from_slice(&error.raw_os_error().unwrap_or(0).to_le_bytes());
-    answer
+    coded(167, 1, error.raw_os_error().unwrap_or(0))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -539,17 +531,7 @@ impl Call<'_> {
             return Ok(vec![CLOSED]);
         };
         let stream = program.stream(stream);
-        loop {
-            let bytes = lock(stream).incoming.take(PIECE);
-            if !bytes.is_empty() {
-                return Ok(done(&bytes));
-            }
-            match more(stream)? {
-                Ok(true) => {}
-                Ok(false) => return Ok(vec![CLOSED]),
-                Err(error) => return Ok(failure(&error)),
-            }
-        }
+        wait_for_some(|| lock(stream).incoming.answer_some(PIECE), || more(stream))
     }
 
     pub fn cmd_line(&self, token: u64) -> Result<Vec<u8>, Stopped> {
@@ -559,27 +541,18 @@ impl Call<'_> {
         let Some(program) = self.program(token) else {
             return Ok(vec![CLOSED]);
         };
-        loop {
-            let line = lock(&program.output).incoming.line();
-            match line {
-                Line::Whole(line) => return Ok(done(&line)),
-                Line::TooLong => return Ok(numbered(166, MOST_LINE as u64)),
-                Line::Open => {}
-            }
-            match more(&program.output)? {
-                Ok(true) => {}
-                // A last line needs no end.
-                Ok(false) => {
-                    let rest = lock(&program.output).incoming.take(usize::MAX);
-                    return Ok(match rest.len() {
-                        0 => vec![CLOSED],
-                        1..=MOST_LINE => done(&rest),
-                        _ => numbered(166, MOST_LINE as u64),
-                    });
-                }
-                Err(error) => return Ok(failure(&error)),
-            }
+        let output = &program.output;
+        let answer = wait_for_some(|| lock(output).incoming.answer_line(166), || more(output))?;
+        if answer != [CLOSED] {
+            return Ok(answer);
         }
+        // A last line needs no end.
+        let rest = lock(output).incoming.take(usize::MAX);
+        Ok(match rest.len() {
+            0 => answer,
+            1..=MOST_LINE => done(&rest),
+            _ => numbered(166, MOST_LINE as u64),
+        })
     }
 
     pub fn cmd_write(&self, token: u64, bytes: &[u8]) -> Result<Vec<u8>, Stopped> {

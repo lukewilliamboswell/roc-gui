@@ -451,3 +451,17 @@ pub fn done(value: &[u8]) -> Vec<u8> {
     answer.extend_from_slice(value);
     answer
 }
+
+/// An answer that names a limit or a place.
+pub(crate) fn numbered(tag: u8, number: u64) -> Vec<u8> {
+    let mut answer = vec![tag];
+    answer.extend_from_slice(&number.to_le_bytes());
+    answer
+}
+
+/// An answer with the system's own number of a failure.
+pub(crate) fn coded(tag: u8, kind: u8, code: i32) -> Vec<u8> {
+    let mut answer = vec![tag, kind];
+    answer.extend_from_slice(&code.to_le_bytes());
+    answer
+}
