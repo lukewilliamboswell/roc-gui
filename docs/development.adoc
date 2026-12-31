@@ -1,96 +1,99 @@
 = Contributing
 
-Read `AGENTS.md` before changing the platform. The central constraint is “test
-what we fly”: tests and measurements drive the production implementation and
-never reproduce it.
+Read `AGENTS.md` before changing the platform. The core principle is "test what
+we fly": tests and benchmarks drive the production host and view, never
+alternate implementations.
 
 == Development environment
 
-`Blueprint.roc` declares the environment and `Blueprint.lock` fixes it. Commit
-both; `.blueprint/` holds generated files. Install the released `blueprint`
-binary, and the latest numbered Roc release as `roc`. Then run tasks from the
-repository root:
+`Blueprint.roc` declares the development environment and `Blueprint.lock` pins
+it. Commit both; `.blueprint/` holds local generated files. Install the
+released `blueprint` binary and the latest numbered Roc release as `roc`, then
+run tasks from the repository root:
 
 [cols="1,3",options="header"]
 |===
 | Task | What it does
 
 | `blueprint run check`
-| Checks the compiler pins, the repository policy, tracked machine code, the
-host bindings, the scripts and their tests, the samples of the manual, and the format,
-types and tests of every application and the command line tool. Independent checks run side by side.
+| Checks compiler pins, repository policy, tracked machine code, generated host
+bindings, scripts and their unit tests, manual code listings, and formatting,
+type-checking, and unit tests for every application and the `gui` CLI.
+Independent checks run in parallel.
 
 | `blueprint run build`
-| Builds the native host and every application. After `--`, `--debug` builds
-the host without optimization and `--host-only` leaves the applications out.
+| Builds the native host and every application. Pass `-- --debug` for an
+unoptimized host or `-- --host-only` to skip building applications.
 
 | `blueprint run test`
-| Runs every application's specifications through the production host. After
-`--`, name the applications to run and pass options such as `--window`.
+| Runs every application's specifications against the production host. Pass
+specific app paths and flags (such as `--window`) after `--`.
 
 | `blueprint run example NAME`
-| Opens an application of `examples/`, and opens it again after each change to it. Without
-a name it lists them.
+| Runs an example from `examples/` with live reload on edit. Omit `NAME` to
+list available examples.
 
 | `blueprint run test-rust`
-| Runs the tests of the host's crates.
+| Runs unit and integration tests for all native Rust host crates.
 
 | `blueprint run lint`
-| Runs rustfmt and Clippy over every crate, with warnings as errors.
+| Runs `rustfmt` and Clippy across every crate with warnings treated as errors.
 
 | `blueprint run web`
-| Builds some examples as web pages and drives them in the Chromium that the
-`CHROME` environment variable names. `-- build` stops after the build.
+| Builds web examples and drives them in headless Chromium (`CHROME` env var).
+Pass `-- build` to stop after building.
 
 | `blueprint run gallery`
-| Films the `specs/film.scm` of each example into `.docs-out/site/gallery`, for the
-README. It needs a host from `blueprint run build -- --host-only --film`.
+| Films each example's `specs/film.scm` into `.docs-out/site/gallery/` for the
+README. Requires a host built with `blueprint run build -- --host-only --film`.
 
 | `blueprint run observe -- <command>`
-| Records, queries and compares captures; see <<understanding-captures>>.
+| Records, queries, and compares SQLite captures; see
+<<understanding-captures>>.
 
 | `blueprint run docs`
-| Builds the documentation.
+| Builds the HTML manual, PDF, static Markdown, and compiler API reference.
 
 | `blueprint shell`
-| Starts a shell in the development environment.
+| Opens an interactive shell with the development toolchain on `PATH`.
 |===
 
-`check`, `test`, `gallery` and `observe` need no Nix: they fetch their tools as verified
-binaries and expect `roc`, `git` and Python 3.12 or newer on the machine.
-`build`, `test-rust`, `lint` and `web` take their libraries and tools from the
-pinned Nix package set on Linux and macOS. macOS also needs Xcode with its Metal
-compiler, which `xcodebuild -downloadComponent MetalToolchain` installs. On Windows,
-install the Windows SDK, `rustup` and Zig 0.17.1. `rustup` installs the Rust that
-`rust-toolchain.toml` names.
+`check`, `test`, `gallery`, and `observe` do not require Nix: they download
+verified tool binaries and expect `roc`, `git`, and Python 3.12+ on your
+machine. `build`, `test-rust`, `lint`, and `web` pull native libraries and
+tools from the pinned Nixpkgs revision on Linux and macOS. macOS also requires
+Xcode and its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+Windows requires the Windows SDK, `rustup`, and Zig 0.17.1. `rustup` installs
+the Rust toolchain pinned in `rust-toolchain.toml`.
 
-The first build downloads the linker inputs that `link-inputs.lock.json` names,
-verifies them and keeps them under `~/.cache/roc-gui`.
+The first build downloads and verifies the linker inputs listed in
+`link-inputs.lock.json` and caches them under `~/.cache/roc-gui`.
 
-Install the repository hooks with `pre-commit install`. They run the same tasks.
+Install Git hooks with `pre-commit install` so local commits run the same
+policy and formatting checks.
 
-=== Two compilers
+=== Compiler pins
 
-The platform, its applications, its benchmarks and the command line tool name
-no compiler. They are written for the latest numbered Roc release, which is
-bare `roc`, and `roc-policy` refuses a pin in them.
+The platform, examples, benchmarks, and `gui` CLI do not pin a compiler; they
+target the latest numbered Roc release (`roc`), and `roc-policy` rejects pins
+in those directories.
 
-`roc-stable` is the one pinned compiler. `Blueprint.roc` fetches it, and every
-script under `scripts/` names the same release in its `roc` header field. It
-runs the repository's own scripts only. To move it, change the release in
-`Blueprint.roc` and in every script header, run `blueprint update`, format the
-scripts with `roc-stable fmt scripts`, and merge once CI passes.
+Repository scripts under `scripts/` pin one release (`roc-stable`), fetched by
+`Blueprint.roc` and declared in each script's `roc` header. To bump
+`roc-stable`, update the version in `Blueprint.roc` and every script header,
+run `blueprint update`, format with `roc-stable fmt scripts`, and merge after
+CI passes.
 
-=== Scripts
+=== Scripts and shared tooling
 
-Roc scripts own what the tasks do. Python adapters own native file formats,
-the toolchains and their evidence, and the admission of artifacts. Prefer a
-shared tool or action from
-https://github.com/lukewilliamboswell/roc-automation[roc-automation] to a
-script here: it supplies the policy check, documentation, release packages,
-SBOMs, publication and compatibility runs.
+Roc scripts orchestrate repository tasks. Python modules handle native binary
+formats, toolchain evidence, and artifact verification. Before adding a new
+script here, check whether
+https://github.com/lukewilliamboswell/roc-automation[roc-automation] already
+provides a shared tool or GitHub Action (policy checks, docs rendering,
+release packaging, SBOMs, publishing, and compatibility checks).
 
-== Validate a change
+== Validating changes
 
 [source,sh]
 ----
@@ -100,54 +103,56 @@ blueprint run test -- examples/counter-tea
 blueprint run check
 ----
 
-`roc check` answers whether a program type-checks, which is not the same
-question as whether it compiles. A change to the shape of a platform type can
-leave every example checking cleanly while code generation for one of them fails
-to terminate, so validate a change to `platform/` by building an application.
-The specification runner builds every application it runs.
+`roc check` verifies type-checking but does not run code generation. A type
+change in `platform/` can pass `roc check` everywhere while hanging or failing
+during code generation, so always compile at least one application after
+editing `platform/`. `blueprint run test` builds every application it runs.
 
-Clippy sees only the code of the system it runs on.
-`python3 scripts/check_host_targets.py` also lints the host for the other
-systems. It needs Zig, and `llvm-rc` for Windows.
+`blueprint run lint` runs Clippy only for your host OS. Run
+`python3 scripts/check_host_targets.py` to cross-lint all targets (requires Zig,
+plus `llvm-rc` for Windows).
 
-Run the affected benchmark family when a change touches rendering, routing,
-graph work, allocation, recording, or a scaling-sensitive data structure. Run
-the complete specification suite before integrating a cross-cutting change.
+Run the relevant benchmark suite whenever you change rendering, event routing,
+signal graphs, allocation paths, capture recording, or scaling-sensitive data
+structures. Run the full specification suite before merging cross-cutting
+changes.
 
-When changing an effect, review the resource model and the
-https://github.com/lukewilliamboswell/roc-gui/issues/1[resource authority issue] after reading
-the public API, hosted ABI, native owner, configuration source, and verifying
-specifications. Mark missing enforcement or evidence `Unverified`; never infer security
-from an absent public function or an opaque Roc type.
+When modifying an effect or service, review <<resource-access>> and the
+https://github.com/lukewilliamboswell/roc-gui/issues/1[resource authority issue]
+after inspecting the public Roc API, hosted ABI, native implementation, grant
+configuration, and specifications. Mark unverified enforcement or missing test
+evidence explicitly as `Unverified`; never assume an omitted function or opaque
+Roc type guarantees security.
 
-== Complete a platform feature
+== Feature completion checklist
 
-A new element, property, event, or state mechanism is complete when it has:
+A new UI element, property, event, or state primitive is complete when it has:
 
-. a Roc API in both frontends, with one form on the wire;
-. behaviour in the one tree and the one view;
-. semantic locators, operations, and assertions where users need to observe it;
-. deterministic counters and timing spans recorded by the work owner;
-. behaviour, ambiguity, and failure specifications;
-. a realistic scaling case for every dimension that can grow;
-. focused SQLite reporting for evidence that production code populates;
+. a Roc API in both `TeaUi` and `SignalsUi` sharing one wire representation;
+. implementation in the single `crates/wire` tree and `crates/view` renderer;
+. accessibility metadata, semantic locators, actions, and assertions;
+. deterministic counters and timing spans recorded by the component that owns
+  the work;
+. specifications covering normal behavior, ambiguity, and failure cases;
+. a realistic scaling specification for every dimension that can grow;
+. SQLite observatory queries covering only columns populated by production
+  code;
 . application-facing documentation.
 
-A resource feature additionally requires trusted authorisation, OS-enforced
-scope, derivation and lifetime rules, revocation semantics, privacy review, and
-platform-boundary tests. The Resource access chapter
-describes them.
+A resource or service feature also requires trusted authorization, OS-enforced
+scoping, handle lifetime and derivation rules, revocation support, privacy
+review, and platform-boundary tests (see <<resource-access>>).
 
-After a change to recording, try a run that records nothing, one that records, one
-whose writer falls behind, one that is stopped by force and one that can't write.
-Timing is not a correctness assertion.
+After changing capture recording, verify five cases: recording disabled,
+normal recording, writer backpressure, forceful termination, and an unwritable
+output path. Never use wall-clock timing as a correctness assertion.
 
 [#generated-bindings]
 == Generated bindings
 
-`crates/host/src/roc_platform_abi.rs` is generated from the platform by
-`glue/RustGlue.roc`. Generate it again when a hosted function or a type that
-crosses the boundary changes:
+`glue/RustGlue.roc` generates `crates/host/src/roc_platform_abi.rs` from
+`platform/main.roc`. Regenerate it whenever a hosted function or cross-boundary
+type changes:
 
 [source,sh]
 ----
@@ -155,18 +160,18 @@ blueprint shell
 scripts/regenerate_glue.roc
 ----
 
-`check` generates the bindings afresh and fails when the committed ones differ.
+`blueprint run check` regenerates the bindings in check mode and fails if the
+committed file is out of date.
 
 == Documentation
 
-Keep documentation focused on current reader tasks. Remove superseded guidance
-and status narratives; keep release changes in release records and
-investigations or unresolved work in issues. Follow the
+Keep documentation focused on current reader tasks. Delete obsolete guidance
+and status narratives; put release changes in `docs/releases/` and open
+investigations or gaps in GitHub issues. Follow the
 https://lukewilliamboswell.github.io/roc-automation/documentation.html#write-project-documentation[shared documentation guide].
 
-AsciiDoc sources live in `docs/`; `docs/index.adoc` is the complete book.
-`blueprint run docs` builds the HTML site, the PDF, static Markdown and the API
-reference with the released `roc-docs`:
+AsciiDoc sources live in `docs/`, assembled into one book by `docs/index.adoc`.
+Build and verify the manual with:
 
 [source,sh]
 ----
@@ -174,157 +179,162 @@ blueprint run docs
 python3 scripts/check_docs.py
 ----
 
-The site is in `.docs-out/site/` and the manual at `.docs-out/roc-gui.pdf`.
-The second command checks links, listings, the API reference and the PDF.
-Pass options for the renderer after `--`.
+`blueprint run docs` writes the HTML site to `.docs-out/site/` (including
+static Markdown and the compiler API reference) and the standalone PDF to
+`.docs-out/roc-gui.pdf`. `check_docs.py` verifies internal links, anchors,
+source listing fidelity, the API reference, diagrams, and the PDF. Pass extra
+renderer flags after `--`.
 
-The films in the README are on the site and not in the repository. After the first command,
-which empties the site, `blueprint run gallery` makes them; `python3 scripts/check_docs.py
---gallery` checks that each is there, moves, and has at most 1 MB, and all of them 8 MB. CI
-does this for each change and publishes them with the site. See <<film>>.
+The animated PNGs shown in `README.md` live on the published docs site rather
+than in Git. Because `blueprint run docs` clears `.docs-out/site/`, run
+`blueprint run gallery` afterward to regenerate them, then verify with
+`python3 scripts/check_docs.py --gallery` (each film must be an animated PNG
+under 1 MB, and all films combined under 8 MB). CI runs this on every change
+and publishes the gallery alongside the manual (see <<film>>).
 
-`blueprint run check` compiles every listing that is marked `[source,roc]`. One that
-starts with `app` is a whole application. The others are top-level definitions that leave
-out their imports: `Ui` is `SignalsUi` where the listing uses `Signals`, and `TeaUi`
-elsewhere. Write another kind of fragment without the mark.
+`blueprint run check` compiles every `[source,roc]` block in `docs/*.adoc`.
+Blocks starting with `app ` compile as standalone applications; all other
+`[source,roc]` blocks compile as top-level modules with platform imports added
+automatically (`Ui` maps to `SignalsUi` if the snippet references `Signals.`,
+and `TeaUi` otherwise). Omit `[source,roc]` on non-compilable fragments.
 
-Mermaid source stays beside the prose, and the renderer draws it. Headings
-receive IDs automatically. Use those IDs in cross-references and reserve
-explicit IDs for intentional permalinks.
+Keep Mermaid diagrams inline beside the prose so the docs build renders them.
+AsciiDoc assigns heading IDs automatically; rely on those IDs for internal
+links and reserve explicit `[#id]` anchors for stable permalinks.
 
-Documentation describes the product and its enduring contracts. Put defects,
-missing capabilities, and implementation tasks in GitHub issues, then
-remove entries when they are resolved.
+Document the intended, enduring contracts. Track defects, missing features, and
+unfinished work in GitHub issues, and close them once fixed.
 
 == Continuous integration
 
-Each CI job sets up Blueprint and Roc with the shared actions and calls a task.
-Every action and shared workflow is pinned by a full commit SHA, and a
-workflow grants no permission outside the job that needs it.
+CI jobs install Blueprint and Roc via shared actions and invoke Blueprint
+tasks. Every third-party action and reusable workflow is pinned to a full
+commit SHA, and permissions are scoped strictly to the job that needs them.
 
-CI produces each target's native host once per run and exercises those exact
-bytes everywhere. The host workflow fingerprints the host's sources. When an
-earlier run sealed a host with the same fingerprint and the same linker-input
-lock, that host is restored and nothing native is compiled. Otherwise the job
-tests the crates, builds the host with its evidence, and seals the staged
-`platform/targets/<target>` with the fingerprint and the digest of every file.
+CI compiles each target's native host at most once per run and tests those
+exact bytes across every downstream job. The host workflow fingerprints all
+host sources and `link-inputs.lock.json`: if a sealed host with the same
+fingerprint already exists, CI restores it without recompiling. Otherwise it
+runs `test-rust`, builds the host with build evidence, and seals
+`platform/targets/<target>` with its fingerprint and per-file digests.
 
-The jobs that run specifications admit that sealed host with
-`scripts/ci_host.py admit`, which refuses another fingerprint or a changed byte.
-When a host is built rather than restored, a candidate job composes its notices,
-source companion and archive from the same sealed build, so the archive that a
-release would bundle is the one the specifications exercised.
+Specification jobs admit the sealed host via `scripts/ci_host.py admit`, which
+rejects any fingerprint or byte mismatch. When a host is freshly built, a
+candidate job packages its notices, source companion, and archive from that
+same sealed build so the archive eligible for release is byte-identical to what
+the specifications exercised.
 
-What web pages are made of is one more target, `wasm32`: the archive that Roc links into an
-application, and the files of a page. `blueprint run web-host` builds them on Linux
-with the same evidence as a native host. `blueprint run web-candidate` composes their
-archive, builds a counter from it with the `gui` tool, and drives the page in Chromium.
+Web builds follow the same pipeline as the `wasm32` target (`libwebapp.a` plus
+static page files). `blueprint run web-host` builds them on Linux with full
+build evidence; `blueprint run web-candidate` packs the archive, builds a
+counter with the `gui` CLI, and tests the result in headless Chromium.
 
-A scheduled workflow runs the examples of the published release on the latest
-numbered Roc release, and another one on the latest nightly, on Linux, macOS
+Scheduled workflows verify the latest published release's examples against both
+the latest numbered Roc release and the latest Roc nightly across Linux, macOS,
 and Windows.
 
 == Releases
 
-A platform release holds:
+Each platform release publishes:
 
 [cols="2,3",options="header"]
 |===
-| File | Contents
+| Artifact | Contents
 
-| the bundle, named by its content hash
-| The platform, the hosts, their linker inputs and every notice.
+| Platform bundle (`<content-hash>.tar.zst`)
+| Roc platform sources, native hosts, linker inputs, and third-party notices.
 
 | `roc-gui-examples-<version>.zip`
-| Every tracked file under `examples/`, with the released platform in each
-header, and `spec.json`: what each application prints when it is run.
+| Every tracked file under `examples/` rewritten to point at the released
+platform URL, plus `spec.json` recording expected startup output.
 
 | `roc-gui-docs-<version>.zip`, `roc-gui-<version>.pdf`
-| The API reference and the manual.
+| Generated API reference and standalone manual.
 
 | `gui-<version>-<hash>.tar.zst`
-| The `gui` tool, for `roc install`. It holds Roc sources alone, and Roc builds them on
-the machine of whoever installs it. So one file serves every system, and there is no
-program to sign.
+| The `gui` CLI for `roc install`. Ships pure Roc source compiled locally on
+install, so one archive covers every OS without platform-specific signing.
 
 | `roc-gui-web-<version>.zip`
-| The files of a web page, into which `gui build --web` puts an application, with
-the notices of everything in them.
+| Static web runtime files consumed by `gui build --web`, with bundled
+third-party notices.
 
 | `gui-host-sources-<target>.tar`
-| The sources that each host was built from. `wasm32` is the target of web pages.
+| Complete source companion used to build each host (`wasm32` covers the web
+runtime).
 
 | `release-manifest.json`
-| The compiler, and the identities of the bundle, hosts and linker inputs.
+| Compiler version plus digests and identities of the bundle, hosts, and linker
+inputs.
 |===
 
-Each file has SPDX and CycloneDX sidecars bound to its bytes. Reviewed
-dispositions in `sbom/composition.json` separate the tools of the environment
-from what is shipped, and `scripts/sbom_composition.roc` adds what each file
-holds. Every file carries a build-provenance attestation.
+Every release artifact ships with byte-bound SPDX and CycloneDX SBOMs and a
+GitHub build-provenance attestation. `sbom/composition.json` records reviewed
+dispositions separating build-environment tools from shipped components, and
+`scripts/sbom_composition.roc` populates each artifact's contents.
 
-=== Record what the examples print
+=== Updating example smoke expectations
 
-`tests/spec.json` lists each example with its cases. A case starts the
-application headless, finds its window and records the answer. An example that lists a
-grant which <<resource-access,some system does not offer>> is started with `--help`
-instead, since a case has the same answer everywhere. Record them again when an example
-changes what it shows first:
+`tests/spec.json` lists startup smoke cases for each example. Each case runs
+the example headless, locates its window, and records the output. Examples
+declaring a <<resource-access,grant>> unsupported on some OS run with `--help`
+instead so expected output stays identical across operating systems. Update
+`tests/spec.json` whenever an example's initial view changes:
 
 [source,sh]
 ----
 blueprint run release-package -- test-examples --update
 ----
 
-=== Publish a release
+=== Publishing a release
 
-. Copy `docs/releases/template.adoc` to `docs/releases/<version>.adoc` and write
-  the notes. `{platform-url}` stands for the URL of the bundle.
-. Open a pull request with them. It runs the whole release as a dry run.
-. After the merge, dispatch the *Release* workflow on the default branch with
-  the version.
+. Copy `docs/releases/template.adoc` to `docs/releases/<version>.adoc` and
+  write the release notes (use `{platform-url}` as the bundle URL placeholder).
+. Open a pull request. CI runs the complete release pipeline as a dry run.
+. After merging, dispatch the *Release* workflow on the default branch with the
+  version number.
 
-The workflow builds every host fresh, bundles once, and tests those exact files
-on each system: the published examples as a first user would run them, and every
-specification against the platform unpacked from the bundle. The publishing job
-runs no code of this repository. It checks each file against the digests the
-build reported, attests them and publishes once.
+The release workflow builds every host fresh, assembles the bundle once, and
+validates those exact bytes on Linux, macOS, and Windows: running the packaged
+examples as a new user would and running every specification against the
+unpacked bundle. The final publishing job executes no repository code; it
+verifies every artifact against the build digests, attests them, and publishes
+once.
 
 == Native linker inputs
 
-Generated objects, libraries, TBD files, host archives, and platform bundles do
-not belong in Git. Reviewed recipes, catalogs, provenance, locks, and license
-texts do.
+Never commit generated objects, static or shared libraries, `.tbd` files, host
+archives, or platform bundles to Git. Commit only reviewed recipes, catalogs,
+provenance statements, lockfiles, and license texts.
 
-One content-addressed release holds the linker inputs of `x64glibc`,
-`arm64mac` and `x64mingw`: every file `platform/main.roc` lists that the host
-build does not produce. `link-inputs.lock.json` records that release, the digest
-and size of each archive, the producing commit and workflow, and the fingerprint
-of the recipes.
+One content-addressed release holds the external linker inputs for `x64glibc`,
+`arm64mac`, and `x64mingw`—every file listed in `platform/main.roc` that the
+host build itself does not produce. `link-inputs.lock.json` pins that release,
+the SHA-256 and byte size of each archive, its producing commit and workflow,
+and the recipe fingerprint.
 
-The host, `libhost.a` for each target, is bound to its sources, `Cargo.lock`,
-profile and toolchain. The Windows host also produces `windows-imports.lib`. The
-host has no release of its own: it ships in the platform release.
+`libhost.a` (plus `windows-imports.lib` on Windows) is bound to its sources,
+`Cargo.lock`, build profile, and toolchain, and ships inside the platform
+release rather than its own release.
 
-Consumers verify locked bytes before extraction and on every cache hit. A
-mismatch of a digest, size, manifest, target or attestation is a failure and
-never falls back to a local build. A platform release also refuses a lock whose
-recipes have changed since it was published.
+Consumers verify locked bytes before extraction and on every cache hit. Any
+digest, size, manifest, target, or attestation mismatch fails immediately and
+never falls back to a local build. Platform releases also reject a lockfile
+whose recipes have changed since publication.
 
-=== Change a linker input
+=== Updating a linker input
 
-. Change the owning recipe under `dependencies/` with its tests, and open a pull
-  request.
-. Dispatch *Publish PR linker inputs* on the default branch with the number of
-  that pull request.
+. Update the owning recipe under `dependencies/` along with its tests, and open
+  a pull request.
+. Dispatch *Publish PR linker inputs* on the default branch with the PR number.
 
-The publisher starts the producer for the exact head of the pull request. The
-producer builds each input twice, compares the results, links the production host
-against the candidate outside Nix and opens a window with it. The publisher then
-verifies the run and its attestations, publishes the same bytes, and adds a
-signed commit with the new lock to the pull request.
+The publisher triggers the producer against the exact PR head commit. The
+producer builds each input twice, checks byte equality, links the production
+host against the candidate outside Nix, and opens a window with it. The
+publisher then verifies the run and attestations, publishes the exact bytes,
+and pushes a signed commit updating `link-inputs.lock.json` to the PR.
 
-To try a recipe locally, run the producer with two absent directories:
+To test a recipe locally, run the producer into two fresh output directories:
 
 [source,sh]
 ----
@@ -332,35 +342,36 @@ blueprint run link-inputs -- linux candidate rebuild
 blueprint run build -- --generate-inputs
 ----
 
-The first line builds and compares the Linux components in the Nix sandbox. The
-second builds the host on macOS against interfaces generated from the checkout.
+The first command builds and verifies reproducibility of the Linux inputs
+inside the Nix sandbox. The second builds the macOS host against interfaces
+generated from your local checkout.
 
 === Linux inputs
 
-`dependencies/linux/default.nix` and the reviewed `dependencies/nixpkgs-pin.nix`
-produce the glibc startup files and stubs, LLVM's libunwind, and libxkbcommon.
-Blueprint uses the same nixpkgs revision, and `check` compares the two. Upstream
-sources are fixed-output derivations. Compilation and native probes run inside
-the network-isolated sandbox. `--rebuild` executes Nix's reproducibility check
-even when the first result is cached.
+`dependencies/linux/default.nix` and `dependencies/nixpkgs-pin.nix` build the
+glibc startup objects and link stubs, LLVM `libunwind`, and `libxkbcommon`.
+`Blueprint.roc` pins the same Nixpkgs revision, and `blueprint run check`
+verifies they match. Upstream sources are fixed-output derivations, and
+compilation and probes run inside the network-isolated Nix sandbox. Passing
+`--rebuild` forces Nix's reproducibility check even on cache hits.
 
-Each archive records its builder derivation, package pin and recipe, and carries
-the sources that its licences require.
-`python3 scripts/check_linux_reproduction.py candidate` rebuilds from what the
-archives ship.
+Each archive records its builder derivation, package pin, and recipe, and
+bundles the corresponding sources required by its licenses. Verify source
+reproduction with `python3 scripts/check_linux_reproduction.py candidate`.
 
-Published shared libraries have no build search paths or store-qualified
-runtime dependencies. Producer probes use the sandbox's private loader and
-providers.
+Published shared libraries contain no build `RPATH`/`RUNPATH` entries or Nix
+store runtime dependencies. Producer probes use the sandbox's private dynamic
+loader and providers.
 
-=== Windows inputs from Nix and native Windows
+=== Windows inputs (Nix and native Windows)
 
-On Linux x86-64, the Windows runtime and resource producers use
-`dependencies/windows-gnu-runtime/default.nix`, with the same nixpkgs pin. The runtime compiles with the recipe's hash-verified official
-Zig distribution; the resource compiler comes from pinned nixpkgs. Downloads
-are fixed-output derivations and builds run in the network-isolated sandbox.
+On Linux x86-64, `dependencies/windows-gnu-runtime/default.nix` builds the
+Windows GNU runtime and resource object using the same Nixpkgs pin. The runtime
+compiles with the recipe's hash-verified official Zig distribution, and the
+resource compiler comes from pinned Nixpkgs. All downloads are fixed-output
+derivations inside the network-isolated sandbox:
 
-[source,shell]
+[source,sh]
 ----
 python3 scripts/build_windows_gnu_runtime.py --output /tmp/windows-candidate
 python3 scripts/build_windows_gnu_runtime.py --rebuild --output /tmp/windows-rebuild
@@ -368,10 +379,10 @@ python3 scripts/build_windows_resource.py --output /tmp/windows-resource
 python3 scripts/check_linux_reproduction.py /tmp/windows-candidate --target x64mingw
 ----
 
-On native Windows x86-64, Python 3.12 or newer runs the same runtime compilation
-and packaging code using the recipe's hash-pinned Windows Zig distribution.
-The resource command uses Zig 0.16.0 on `PATH`. Set `TEMP` to a directory without
-spaces, as required by the verbose linker diagnostics used to identify inputs.
+On native Windows x86-64, Python 3.12+ runs the same compilation and packaging
+code using the pinned Windows Zig distribution, while resource generation uses
+Zig 0.16.0 on `PATH`. Point `TEMP` to a path without spaces so verbose linker
+diagnostics parse cleanly:
 
 [source,powershell]
 ----
@@ -379,92 +390,90 @@ python scripts/build_windows_gnu_runtime.py --output candidate
 python scripts/build_windows_resource.py --output resource
 ----
 
-Native builds use fresh compiler caches on every invocation; `--cache` stores
-only the verified Zig download. Schema-3 native archives record the Windows
-toolchain digest and reproduction source digests. Schema-4 Nix archives record
-the pinned Nix build environment. Neither archive records the builder's local
-paths or machine identity.
+Native builds start from a clean compiler cache each time; `--cache` retains
+only the verified Zig archive. Schema-3 native archives record the Windows
+toolchain digest and reproduction source digests, while schema-4 Nix archives
+record the pinned Nix build environment. Neither records local paths or machine
+identity.
 
 CI requires two identical Nix builds, two identical native Windows builds, and
-matching resource bytes across both hosts. Windows executes the runtime probes
-against each host's candidate, including CRT startup and teardown, thread-local
-destructors, C++ and Rust unwinding, and UBSan failure. The published runtime is
-the Nix candidate that passed native execution; cross-host runtime byte equality
-is not required because the build provenance differs.
+matching resource bytes across both OSes. Windows runs native runtime probes
+against each candidate covering CRT startup/teardown, thread-local destructors,
+C++ and Rust unwinding, and UBSan traps. The published runtime is the Nix
+candidate validated on native Windows; cross-OS byte equality of the runtime is
+not required because build provenance differs.
 
 === Host source companions
 
-Host notice selection comes from Cargo's successful build messages and is
-checked against the committed lock. Registry sources retain their published
-crate archive and checksum. Git sources require an exact repository, revision,
-and package path in `dependencies/gui-host-notices/git-sources.json`.
+Notice collection derives shipped crates from Cargo's build messages and
+cross-checks them against `Cargo.lock`. Crates.io dependencies keep their
+published crate archive and checksum. Git dependencies require an exact
+repository URL, commit revision, and package path in
+`dependencies/gui-host-notices/git-sources.json`.
 
-The build captures Git package sources from immutable Git objects, checks them
-against the compiler's checkout, and retains original workspace declarations
-and notices. In-repository symbolic links are resolved; escaping links and
-submodules are rejected. Evidence records the repository, revision, package
-path, Git tree identity, and a separate SHA-256 digest of the deterministic
-source archive. Notice composition and source-companion validation verify that
-archive digest; a Git revision is never used as a crate archive checksum.
+The build archives Git crate sources directly from immutable Git objects,
+verifies them against Cargo's checkout, and preserves original workspace
+declarations and license notices. In-repo symlinks are resolved; escaping
+symlinks and submodules are rejected. Build evidence records the repository,
+revision, package path, Git tree hash, and a separate SHA-256 of the
+deterministic source archive. Downstream validation checks that archive digest
+and never substitutes a Git revision for a crate checksum.
 
 === The Windows import library
 
-A Windows link needs an import record for every DLL function the program
-calls. The platform ships exactly those records in one library,
-`windows-imports.lib`, rather than the complete export lists of every DLL a
-dependency could name. Only the host and the GNU runtime call DLLs, and what
-they call is fixed when the host is built, so the host build derives it:
+Linking on Windows requires an import record for every DLL function called by
+the program. Instead of shipping full export lists for every system DLL, the
+host build generates a minimal `windows-imports.lib` covering only what the
+host and GNU runtime call:
 
-. rustc reports the native libraries the host archive leaves to the final link,
-  and the build scripts report where they are.
-. `scripts/windows_link_imports.py` follows the link the way the linker does:
-  from the host's objects and the runtime's startup object, it pulls a runtime
-  or import member only when a symbol it defines is still undefined.
-. An import rustc emitted is taken with the DLL and type rustc gave it. A name
-  referenced without one is resolved through rustc's native libraries in
-  rustc's order. Anything left must be defined by the linker or by the Roc
-  application; any other name fails the build.
-. The complete exports of `kernel32` are added as the application ABI: code the
-  Roc compiler emits calls it as C code calls the UCRT, and a later compiler may
-  call more of it than this host does.
-. Zig's `dlltool` writes one import library per DLL from a module-definition
-  file, and the members are merged into one archive. Every member is read back
-  and compared with the requirement it was made from.
+. `rustc` reports the native libraries left unresolved by `libhost.a`, and
+  build scripts report their search paths.
+. `scripts/windows_link_imports.py` traces symbol resolution like the linker:
+  starting from host objects and the runtime startup object, it pulls in a
+  runtime or import member only when a referenced symbol remains undefined.
+. Imports emitted by `rustc` keep their declared DLL and symbol type; bare
+  symbol references resolve through `rustc`'s native libraries in link order.
+  Any remaining symbol must be defined by the linker or the Roc application, or
+  the build fails.
+. Full `kernel32` exports are included as the application ABI because
+  compiler-generated Roc code calls `kernel32` directly (just as C calls UCRT)
+  and future Roc releases may reference additional exports.
+. Zig's `dlltool` emits one import library per DLL from a `.def` file, merges
+  them into `windows-imports.lib`, and reads back every member to verify it
+  matches the required inventory.
 
-The host's own import members are then separated from `libhost.a` against the
-host's own inventory. The normalization receipt records both steps, the native
-libraries, and every import by DLL, name, and type; a host archive is admitted
-only when the packaged library matches that receipt.
+The normalization step then strips host-owned import members from `libhost.a`
+using the host's own inventory and records both steps, native libraries, and
+every `(DLL, symbol, type)` import in the normalization receipt. Host admission
+accepts `windows-imports.lib` only when it matches that receipt.
 
 === Generated system-library interfaces
 
-When an application links to a library supplied by the target environment, its
-producer emits only the reviewed symbols and the runtime library's stable name.
-The archive does not contain an implementation or an absolute provider path.
-Production verifies the exact exported symbol inventory and stable library name,
-links a probe through the generated interface, and runs that probe against a
-native provider. The release carries the interface recipe, probe, producer, and
-archive verification inputs needed to reproduce it.
+When an application links against an OS-provided library, the producer emits a
+stub containing only reviewed symbol names and the library's stable runtime
+name—no implementation code and no absolute filesystem paths. The producer
+verifies the exact symbol inventory and SONAME/install name, links a probe
+against the generated stub, and runs that probe against the native system
+library. Releases bundle the recipe, probe, generator, and verification inputs.
 
-The target system or package environment supplies the implementation at runtime.
-This keeps linker inputs independent of a distribution's filesystem layout while
-preserving normal runtime library resolution.
+At runtime, the target OS provides the real library, keeping linker inputs
+independent of distribution paths while preserving standard dynamic linking.
 
 === Generated macOS interfaces
 
-Read `dependencies/macos-interfaces/README.md` and `PROVENANCE.md` before changing
-the macOS catalogue. No Apple SDK binary, header, TBD, framework binary, dylib,
-object file, symbol table, generated SDK metadata, or other installed macOS
-software may supply interface data.
+Read `dependencies/macos-interfaces/README.md` and `PROVENANCE.md` before
+editing the macOS catalog. Never extract interface data from Apple SDK
+binaries, headers, `.tbd` files, framework binaries, dylibs, object files,
+symbol tables, generated SDK metadata, or other installed macOS software.
 
-The project-built `libhost.a` may be inspected only to inventory unresolved
-references. That inventory does not establish library ownership, public API
-status, weak-link behaviour, or final-link reachability and never populates the
-catalogue automatically. Every selected symbol and owning library requires reviewed
-public documentation or identified public open-source evidence. Prefix-based
-classification and installed system artifacts do not establish library ownership.
+You may inspect the project-built `libhost.a` only to list unresolved symbol
+references. That inventory never proves library ownership, public API status,
+weak-link behavior, or final-link reachability, and never feeds `interfaces.json`
+automatically. Every added symbol and owning library requires reviewed public
+documentation or pinned open-source evidence—never prefix guessing or installed
+system artifacts.
 
-Generation is deterministic and offline from the reviewed catalogue. Native macOS
-may then final-link and run applications to validate the candidate. This uses the
-operating system as the implementation under test; it does not derive the
-interfaces from installed Apple software.
+Interface generation runs offline and deterministically from the reviewed
+catalog. Native macOS then validates candidates by final-linking and running
+applications against the OS runtime without reading any interface data back
+from Apple software.
