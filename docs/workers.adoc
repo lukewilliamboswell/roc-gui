@@ -12,9 +12,10 @@ the thread that it started on.
 
 The scheduler decides which job has a thread. Jobs that are ready take turns in the
 order in which they became ready. When others are ready, a job gives way after 10
-milliseconds, where it allocates or calls the host. On Linux a clock also
-interrupts a job that does neither. It does so only in the application's own code,
-never inside the host or a system library.
+milliseconds, where it allocates or calls the host. A clock also interrupts a job
+that does neither. It does so only in the application's own code, never inside the
+host or a system library. Windows 10 offers no way to interrupt a thread like this, so
+there such a job keeps its thread until it ends.
 
 One more thread ends waits, for time and for whatever the system can report as
 ready. Calls that the system offers only in a form that blocks, such as reading a
