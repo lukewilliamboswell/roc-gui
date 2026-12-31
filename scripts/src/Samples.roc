@@ -50,9 +50,9 @@ listings = |text| {
 	$found
 }
 
-## Where the manual's applications have the platform.
+## The platform of this repository, where the manual has a release's.
 here : Str -> Str
-here = |code| Str.replace_each(code, "\"../roc-gui/platform/main.roc\"", "\"../../../platform/main.roc\"")
+here = |code| Str.replace_each(code, "\"<platform-bundle-url>\"", "\"../../../platform/main.roc\"")
 
 definitions : Str, Str -> Str
 definitions = |name, code| {
