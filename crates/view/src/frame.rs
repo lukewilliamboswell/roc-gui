@@ -190,10 +190,12 @@ impl Element for Frame {
         cx: &mut App,
     ) -> Option<Hitbox> {
         let key = self.key;
-        self.shared
-            .places
-            .borrow_mut()
-            .insert(key, Place { bounds });
+        let place = Place { bounds };
+        if self.shared.places.borrow_mut().insert(key, place) != Some(place) {
+            self.shared.note(|news| {
+                news.placed.insert(key);
+            });
+        }
         if self.senses.size {
             let side = |side: Pixels| f32::from(side).round() as u32;
             let now = (side(bounds.size.width), side(bounds.size.height));

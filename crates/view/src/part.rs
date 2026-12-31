@@ -5,6 +5,7 @@
 //! therefore be a view of its own, a part: news inside it can't move anything
 //! outside it. Every other element is drawn by the nearest part above it.
 
+use crate::assist::Follower;
 use crate::editor::{self, Editor};
 use crate::frame::{Frame, Grip, GripId, Phase, Pressed, Ring, Senses, words};
 use crate::list::List;
@@ -88,6 +89,9 @@ pub struct Shared {
     pub opened: Cell<Option<(Key, usize)>>,
     /// Open dialogs, the topmost last, and what had focus before each.
     pub dialogs: RefCell<Vec<(Key, Option<Key>)>>,
+    /// A mirror of the tree for assistive technology, where the platform
+    /// needs one.
+    pub(crate) follower: RefCell<Option<Follower>>,
 }
 
 impl Shared {
@@ -157,11 +161,27 @@ impl Shared {
         }
     }
 
+    /// The tag of an element that is still there and can be used, and what is
+    /// around it.
+    pub fn live(&self, key: Key) -> Option<(&'static str, Option<Key>)> {
+        let session = self.session.borrow();
+        let tree = session.tree();
+        let node = tree.contains(key).then(|| tree.node(key))?;
+        let known = semantics::element(node).filter(|_| semantics::enabled(node))?;
+        Some((known.tag, tree.parent(key)))
+    }
+
     /// Which children of a node are out of sight.
     pub fn closed(&self, tree: &Tree, key: Key, focused: Option<Key>) -> Closed {
         match vocabulary::tag(tree.node(key)) {
             "gui-select" | "gui-menu" if self.lit(key).is_none() => Closed::All,
             "gui-popover" if !self.shows_card(tree, key, focused) => Closed::AfterFirst,
+            "gui-split" if tree.node(key).attr("collapsed").is_some() => {
+                match tree.node(key).attr("pane") {
+                    Some(_) => Closed::AfterFirst,
+                    None => Closed::First,
+                }
+            }
             _ => Closed::No,
         }
     }
@@ -205,6 +225,9 @@ impl Shared {
         let changed = shown != (*bits != 0);
         drop(cards);
         if changed {
+            self.note(|news| {
+                news.inside.insert(key);
+            });
             self.redraw(key, cx);
         }
     }
@@ -267,6 +290,9 @@ impl Shared {
         for row in gone {
             self.hide(tree, row);
         }
+        self.note(|news| {
+            news.inside.insert(key);
+        });
     }
 
     /// The part that draws `key`, or `None` for the application's own view.

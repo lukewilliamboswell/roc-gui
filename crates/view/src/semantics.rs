@@ -73,6 +73,7 @@ pub fn stops(tree: &Tree, scope: Key, closed: &dyn Fn(Key) -> Closed) -> Vec<Key
 pub fn open_children(tree: &Tree, key: Key, closed: Closed) -> Vec<Key> {
     match closed {
         Closed::No => tree.node(key).children.to_vec(),
+        Closed::First => vocabulary::elements(tree, key).skip(1).collect(),
         Closed::AfterFirst => vocabulary::elements(tree, key).take(1).collect(),
         Closed::All => Vec::new(),
     }
@@ -82,7 +83,10 @@ pub fn open_children(tree: &Tree, key: Key, closed: Closed) -> Vec<Key> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Closed {
     No,
-    /// All but the first, which is what a popover is beside.
+    /// The first pane of a split, when it is folded away.
+    First,
+    /// All but the first, which is what a popover is beside, or a split's
+    /// other pane.
     AfterFirst,
     All,
 }

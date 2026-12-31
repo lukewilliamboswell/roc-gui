@@ -231,6 +231,18 @@ impl Editor {
         }
     }
 
+    /// Where the caret is in the window, or the nearest place in sight.
+    pub fn caret_place(&self) -> Bounds<Pixels> {
+        let height = self.laid.as_ref().map_or(px(0.), |laid| laid.height);
+        let at = self.spot(self.caret()) - self.scroll;
+        let most = self.bounds.size;
+        let at = point(
+            at.x.clamp(px(0.), most.width),
+            at.y.clamp(px(0.), (most.height - height).max(px(0.))),
+        );
+        Bounds::new(self.bounds.origin + at, size(CARET, height))
+    }
+
     /// Move the caret, and the end of the selection with it when `extend`.
     fn go(&mut self, to: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
         let fixed = if extend {
@@ -338,6 +350,14 @@ impl Editor {
                 .app
                 .update(cx, |view, cx| view.edited(key, window, cx));
         });
+    }
+
+    /// Take `text` instead of all there is.
+    pub fn replace(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // What an input method composes belongs to the person.
+        if self.marked.is_none() {
+            self.insert(0..self.text.len(), text, window, cx);
+        }
     }
 
     fn before(&self, at: usize, word: bool) -> usize {

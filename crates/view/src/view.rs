@@ -54,6 +54,15 @@ impl Say {
     }
 }
 
+/// Where a person types.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Typing {
+    /// The caret as it was drawn, beside which an input method opens its
+    /// window.
+    pub caret: Bounds<Pixels>,
+    pub composing: bool,
+}
+
 /// Where a revealed element goes in its view, as the wire numbers it.
 const NEAREST: u8 = 3;
 
@@ -131,6 +140,7 @@ impl AppView {
             held: Cell::default(),
             opened: Cell::new(held.opened),
             dialogs: RefCell::default(),
+            follower: RefCell::default(),
         };
         for (key, offset) in held.scrolls {
             shared.scroll(key).set_offset(offset);
@@ -218,6 +228,17 @@ impl AppView {
             .is_some_and(|key| self.shared.editors.borrow().contains_key(&key))
     }
 
+    /// The text field that has the focus, as an input method needs it.
+    pub fn typing(&self, window: &Window, cx: &App) -> Option<Typing> {
+        let key = self.focused(window)?;
+        let editors = self.shared.editors.borrow();
+        let editor = editors.get(&key)?.read(cx);
+        Some(Typing {
+            caret: editor.caret_place(),
+            composing: editor.is_composing(),
+        })
+    }
+
     /// The node that holds keyboard focus.
     pub fn focused(&self, window: &Window) -> Option<Key> {
         self.shared.focused(window)
@@ -231,7 +252,7 @@ impl AppView {
             .then(|| self.closed(session.tree(), key, window) == Closed::No)
     }
 
-    fn closed(&self, tree: &Tree, key: Key, window: &Window) -> Closed {
+    pub(crate) fn closed(&self, tree: &Tree, key: Key, window: &Window) -> Closed {
         let shows = self.shared.shows_focus(window);
         let focused = shows.then(|| self.shared.focused(window)).flatten();
         self.shared.closed(tree, key, focused)
@@ -254,6 +275,11 @@ impl AppView {
     pub fn focus_key(&mut self, key: Key, window: &mut Window, cx: &mut App) {
         let handle = self.shared.focus(key, cx);
         window.focus(&handle, cx);
+    }
+
+    pub(crate) fn focus_revealed(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_key(key, window, cx);
+        self.reveal_drawn(key, [NEAREST; 2], window, cx);
     }
 
     /// Draw the part that shows `key` again.
@@ -305,6 +331,10 @@ impl AppView {
             .session
             .borrow_mut()
             .edit(key, "value", "input", &text);
+        // The tree takes the text without a word from the program.
+        self.shared.note(|news| {
+            news.spoken.insert(key);
+        });
         self.settle(result.map(|_| ()), window, cx);
         self.show_value(key, window, cx);
     }
@@ -337,6 +367,10 @@ impl AppView {
             }
         }
         for key in [owner(before), owner(now)].into_iter().flatten() {
+            self.shared.note(|news| {
+                news.spoken.insert(key);
+                news.inside.insert(key);
+            });
             self.redraw(key, cx);
         }
     }
@@ -402,6 +436,7 @@ impl AppView {
                 vocabulary::check_page(tree, key)?;
             }
         }
+        shared.note(|news| news.take_in(tree, &changes));
         self.follow_dialogs(tree, &changes, window, cx);
         for &key in &changes.removed {
             shared.forget(key);
@@ -498,12 +533,8 @@ impl AppView {
     /// Do what the program asks of one element.
     fn refer(&mut self, op: RefOp, key: Key, window: &mut Window, cx: &mut Context<Self>) {
         match op {
-            RefOp::Focus | RefOp::FocusWithoutScroll => {
-                self.focus_key(key, window, cx);
-                if op == RefOp::Focus {
-                    self.reveal_drawn(key, [NEAREST; 2], window, cx);
-                }
-            }
+            RefOp::Focus => self.focus_revealed(key, window, cx),
+            RefOp::FocusWithoutScroll => self.focus_key(key, window, cx),
             RefOp::FocusSelect => {
                 self.focus_key(key, window, cx);
                 let editor = self.shared.editors.borrow().get(&key).cloned();
@@ -798,6 +829,7 @@ impl Drop for AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tell_follower(window, cx);
         let theme = Theme::new(self.shared.is_dark(window));
         let session = self.shared.session.borrow();
         self.shared.made.begin();
