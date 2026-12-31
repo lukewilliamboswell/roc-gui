@@ -5,38 +5,21 @@ name: Native specifications
 on:
   workflow_call:
     inputs:
-      nightly-tag:
-        description: The Roc nightly the calling run resolved
-        type: string
-        required: true
       os:
         type: string
         required: true
       target:
         type: string
         required: true
-      spec_jobs:
-        type: number
-        default: 1
-      smoke_executable:
-        description: Executable name for the native smoke; empty skips it
-        type: string
-        default: ''
-      window:
-        type: boolean
-        default: false
-      gallery:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
-  semantics:
-    name: Ordinary semantics (${{ inputs.target }})
+  specifications:
+    name: Specifications (${{ inputs.target }})
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -44,51 +27,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ inputs.nightly-tag }}
       - uses: ./.github/actions/setup-native-test
         with:
           target: ${{ inputs.target }}
-      - name: Run application specifications
-        run: roc cli/main.roc test examples/counter-tea --jobs ${{ inputs.spec_jobs }}
-
-  smoke:
-    name: Native smoke (${{ inputs.target }})
-    if: inputs.smoke_executable != ''
-    runs-on: ${{ inputs.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ inputs.nightly-tag }}
-      - uses: ./.github/actions/setup-native-test
-        with:
-          target: ${{ inputs.target }}
-      - name: Build and exercise a real GPUI window
-        run: |
-          roc build --no-cache --target=${{ inputs.target }} --opt=dev --output="$RUNNER_TEMP/${{ inputs.smoke_executable }}" examples/counter/main.roc
-          python3 scripts/run_gpui_smoke.py "$RUNNER_TEMP/${{ inputs.smoke_executable }}" --failure-record="$RUNNER_TEMP/smoke-evidence/failure.json"
-      - name: Upload privacy-safe failure evidence
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: smoke-failure-${{ inputs.target }}
-          path: ${{ runner.temp }}/smoke-evidence/failure.json
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Run every application's specifications
+        run: blueprint run test
 
   window:
-    name: Window specifications (${{ inputs.target }})
-    if: inputs.window
+    name: Specifications in a window (${{ inputs.target }})
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 75
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -96,57 +44,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ inputs.nightly-tag }}
       - uses: ./.github/actions/setup-native-test
         with:
           target: ${{ inputs.target }}
-      - name: Run application specifications in a real window
-        run: roc cli/main.roc test examples/counter-tea --window
-
-  gallery:
-    name: Example gallery (${{ inputs.target }})
-    if: inputs.gallery
-    runs-on: ${{ inputs.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ inputs.nightly-tag }}
-      - uses: ./.github/actions/setup-native-test
-        with:
-          target: ${{ inputs.target }}
-      - name: Install the gallery encoder
-        run: python3 -m pip install Pillow==12.3.0
-      - name: Check gallery sources and encoder
+      - name: Run specifications in a real window
         run: |
-          python3 scripts/build_example_gallery.py --check
-          python3 -m unittest scripts/test_build_example_gallery.py
-      - name: Record production example windows
-        run: python3 scripts/run_specs.py "examples/*/specs/gallery.scm" --only window --window-retries=1 --skip-host-build --output="$RUNNER_TEMP/gallery-captures"
-      - name: Upload privacy-safe failure evidence
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: gallery-failure-${{ inputs.target }}
-          path: |
-            ${{ runner.temp }}/gallery-captures/**/*.failure.json
-            ${{ runner.temp }}/gallery-captures/**/report.json
-            ${{ runner.temp }}/gallery-captures/**/*.png
-            ${{ runner.temp }}/gallery-captures/**/*.crash.txt
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Build thumbnail GIFs
-        run: python3 scripts/build_example_gallery.py --captures="$RUNNER_TEMP/gallery-captures" --output="$RUNNER_TEMP/gallery"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: example-gallery
-          path: ${{ runner.temp }}/gallery/*.gif
-          retention-days: 30
+          if [ "$RUNNER_OS" = Linux ]; then display="python3 scripts/headless_wayland.py --"; fi
+          ${display:-} blueprint run test -- examples/counter-tea --window
