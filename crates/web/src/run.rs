@@ -3,7 +3,7 @@
 use crate::app::{App as Application, Module, sentence};
 use gpui::{App, AppContext, ApplicationHandle, TitlebarOptions, WindowHandle, WindowOptions};
 use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
-use roc_gui_view::{AppView, Host, WindowRequest, semantics};
+use roc_gui_view::{AppView, Host, WindowRequest, steps};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations, Facts};
 use roc_gui_wire::session::Session;
@@ -144,7 +144,8 @@ impl Running {
 
     /// The tree, as the `tree` step prints it.
     pub fn tree(&self) -> String {
-        semantics::dump(self.session.borrow().tree())
+        let session = self.session.borrow();
+        steps::outline(session.tree(), &steps::top(session.tree()))
     }
 
     /// The counters, as the `counters` step prints them.
@@ -164,21 +165,26 @@ impl Running {
     /// The left, top, width and height, in CSS pixels, of the one element
     /// with this role and name.
     pub fn place(&self, role: &str, name: &str) -> Result<Vec<f32>, String> {
-        let key = match semantics::find(self.session.borrow().tree(), role, name)[..] {
-            [key] => key,
-            ref many => {
-                return Err(format!(
-                    "{} elements are a {role} named {name:?}",
-                    many.len()
-                ));
-            }
-        };
         let window = self.window.get().ok_or("the window is not open")?;
+        let at = steps::Locator::named(role, name);
         let place = self
             .application
-            .read(|cx| window.read(cx).map(|view| view.place(key)))
+            .try_update(|cx| {
+                window.update(cx, |view, window, _| {
+                    let found = view.find(&at, window).keys;
+                    match found[..] {
+                        [key] => view
+                            .place(key)
+                            .ok_or_else(|| format!("{role} {name:?} is not drawn")),
+                        _ => Err(format!(
+                            "{} elements are a {role} named {name:?}",
+                            found.len()
+                        )),
+                    }
+                })
+            })
             .map_err(|error| error.to_string())?
-            .ok_or_else(|| format!("{role} {name:?} is not drawn"))?;
+            .map_err(|error| error.to_string())??;
         let bounds = place.bounds;
         Ok(vec![
             bounds.origin.x.into(),
