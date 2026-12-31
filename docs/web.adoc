@@ -96,7 +96,8 @@ application's `assets/` to the site with a list of them in `assets.json`, and
 
 | Leaving
 | While a leave guard is on, the browser asks before the page goes. A page can close
-only a window that a page opened.
+only a window that a page opened. The browser waits for no job when the page goes, and
+`on_quit: Finish` changes nothing there. So keep the leave guard on while a job saves.
 |===
 
 Folders, saving, files that stay between launches and changes to a file answer

@@ -11,7 +11,7 @@ use gpui::{
     WindowBounds, WindowHandle, WindowOptions, px, size,
 };
 use roc_gui_services::access::Access;
-use roc_gui_services::desk::{self as services_desk, Desk};
+use roc_gui_services::desk::{self as services_desk, Desk, Unsaved};
 use roc_gui_services::environment::Surroundings;
 use roc_gui_services::given;
 use roc_gui_services::http::dial::{Dial, Network};
@@ -34,6 +34,7 @@ use roc_gui_workers::service::{Answer, Outbox, Services};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -108,13 +109,32 @@ pub struct Native {
     /// The person is being asked.
     asking: Cell<bool>,
     /// Gets their answer.
-    decided: async_channel::Sender<bool>,
+    decided: async_channel::Sender<(Unsaved, bool)>,
     /// What the application asked for in this turn: to end, and whether past a
     /// guard.
     quits: Rc<Cell<Option<bool>>>,
+    /// Since when the application is about to end, while jobs still save.
+    leaves: Cell<Option<Leave>>,
+    /// Gets a message when that begins.
+    begun: async_channel::Sender<()>,
     /// The application has ended. A run with steps still says so.
     ended: Cell<bool>,
 }
+
+/// An end that waits for jobs.
+#[derive(Clone, Copy)]
+struct Leave {
+    /// When to tell the person, on the page's clock.
+    tell: Duration,
+    /// No job was left at the last look.
+    is_done: bool,
+}
+
+/// How long the person waits for jobs that save before they are told.
+const UNTOLD: Duration = Duration::from_secs(2);
+
+/// How often to look whether they have ended.
+const LOOK: Duration = Duration::from_millis(20);
 
 impl Native {
     /// How many requests the page made, and how many are open.
@@ -139,17 +159,95 @@ impl Native {
         if !self.guards.get() {
             return true;
         }
-        if !self.asking.replace(true) {
-            let decided = self.decided.clone();
-            let done = Box::new(move |leaves| {
-                let _ = decided.try_send(leaves);
-            });
-            self.desk.perform(services_desk::Task::AskToLeave { done });
-        }
+        self.ask(Unsaved::Guarded);
         false
     }
 
+    /// Ask the person whether to leave, unless they are being asked.
+    fn ask(&self, why: Unsaved) {
+        if !self.asking.replace(true) {
+            let decided = self.decided.clone();
+            let done = Box::new(move |leaves| {
+                let _ = decided.try_send((why, leaves));
+            });
+            self.desk
+                .perform(services_desk::Task::AskToLeave { why, done });
+        }
+    }
+
+    /// The person has answered.
+    fn decide(&self, why: Unsaved, leaves: bool, cx: &mut App) {
+        self.asking.set(false);
+        match why {
+            Unsaved::Guarded if leaves => self.end(cx),
+            Unsaved::Saving if leaves => {
+                WORKERS.with_borrow(|workers| workers.iter().for_each(|all| all.stop_all()));
+            }
+            _ => {}
+        }
+    }
+
+    /// End the application, once the jobs have ended that must finish. Until
+    /// then the page goes on.
     pub fn end(&self, cx: &mut App) {
+        if !must_wait() {
+            return self.finish(cx);
+        }
+        let now = self.outside.timers.elapsed();
+        // Whoever asks again was told already, or wants to know now.
+        let tell = match self.leaves.get() {
+            Some(_) => now,
+            None => now + UNTOLD,
+        };
+        let begins = self.leaves.replace(Some(Leave {
+            tell,
+            is_done: false,
+        }));
+        if begins.is_none() {
+            let _ = self.begun.try_send(());
+        }
+        self.tell_if_late();
+    }
+
+    /// Tell a person who has waited for long that jobs still save.
+    pub fn tell_if_late(&self) {
+        let now = self.outside.timers.elapsed();
+        if let Some(leave) = self.leaves.get()
+            && now >= leave.tell
+        {
+            self.leaves.set(Some(Leave {
+                tell: Duration::MAX,
+                ..leave
+            }));
+            self.ask(Unsaved::Saving);
+        }
+    }
+
+    /// Whether the application is about to end and jobs still save.
+    pub fn is_leaving(&self) -> bool {
+        self.leaves.get().is_some() && !self.has_ended()
+    }
+
+    /// Look whether the application can end now.
+    fn leave(&self, view: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) {
+        // A job has answered before it counts as ended. The page takes that
+        // answer, and it and the next frame can ask for another job.
+        let waits = must_wait();
+        deliver(self, view, window, cx);
+        let is_done = !waits && !must_wait();
+        let Some(leave) = self.leaves.get() else {
+            return;
+        };
+        self.leaves.set(Some(Leave { is_done, ..leave }));
+        if is_done && leave.is_done {
+            return self.finish(cx);
+        }
+        if !is_done {
+            self.tell_if_late();
+        }
+    }
+
+    fn finish(&self, cx: &mut App) {
         self.ended.set(true);
         // The steps end the run themselves.
         if self.outer.is_none() {
@@ -277,12 +375,32 @@ pub fn save() {
     }
 }
 
+/// Stop the jobs that need not finish. Answers whether others go on.
+fn must_wait() -> bool {
+    WORKERS.with_borrow(|workers| {
+        workers.as_ref().is_some_and(|workers| {
+            workers.stop_others();
+            workers.must_finish() > 0
+        })
+    })
+}
+
 /// Stop the jobs and wait for their end, so that no program of theirs goes on
 /// without the application. Answers whether there were any workers.
+///
+/// Jobs that must finish still do when the application stops on a defect or the
+/// person logs off. Nobody sees them then, so there is a limit.
 pub fn end_jobs() -> bool {
     let workers = WORKERS.take();
-    if let Some(workers) = &workers {
+    if let Some((workers, pool)) = workers.as_ref().map(|all| (all, all.pool().clone())) {
+        let (ended, waits) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if waits.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) {
+                pool.stop_all();
+            }
+        });
         workers.close();
+        drop(ended);
     }
     servers::stop_all();
     remove_run_folders();
@@ -309,7 +427,8 @@ struct Mounted {
     native: Native,
     /// Gets a message when answers wait.
     answered: async_channel::Receiver<()>,
-    decisions: async_channel::Receiver<bool>,
+    decisions: async_channel::Receiver<(Unsaved, bool)>,
+    leaving: async_channel::Receiver<()>,
     /// What the services ask of a real desktop.
     tasks: Option<async_channel::Receiver<services_desk::Task>>,
 }
@@ -519,6 +638,7 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
     let boot = boot::encode(&declared, &facts)?;
     let session = Session::mount_recorded(Box::<Engine>::default(), &boot, observing::recorder())?;
     let (decided, decisions) = async_channel::unbounded();
+    let (begun, leaving) = async_channel::bounded(1);
     Ok(Mounted {
         id: declared.id,
         session,
@@ -531,10 +651,13 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
             asking: Cell::new(false),
             decided,
             quits,
+            leaves: Cell::new(None),
+            begun,
             ended: Cell::new(false),
         },
         answered,
         decisions,
+        leaving,
         tasks: around.tasks,
     })
 }
@@ -704,6 +827,7 @@ fn start(options: Options, ending: &Rc<Ending>, cx: &mut App) {
         native,
         answered,
         decisions,
+        leaving,
         tasks,
     } = mounted;
     let session = Rc::new(RefCell::new(session));
@@ -741,11 +865,22 @@ fn start(options: Options, ending: &Rc<Ending>, cx: &mut App) {
         }
         let guarded = native.clone();
         cx.spawn(async move |cx| {
-            while let Ok(leaves) = decisions.recv().await {
-                guarded.asking.set(false);
-                if leaves {
-                    cx.update(|cx| guarded.end(cx));
+            while let Ok((why, leaves)) = decisions.recv().await {
+                cx.update(|cx| guarded.decide(why, leaves, cx));
+            }
+        })
+        .detach();
+        let ending_page = native.clone();
+        cx.spawn(async move |cx| {
+            let _ = leaving.recv().await;
+            while ending_page.is_leaving() {
+                let look = |view: &mut AppView, window: &mut Window, cx: &mut Context<AppView>| {
+                    ending_page.leave(view, window, cx);
+                };
+                if window.update(cx, look).is_err() {
+                    break;
                 }
+                cx.background_executor().timer(LOOK).await;
             }
         })
         .detach();
@@ -798,7 +933,13 @@ fn open(
     };
     cx.open_window(options, |window, cx| {
         let closing = native.clone();
-        window.on_window_should_close(cx, move |_, _| closing.may_close());
+        window.on_window_should_close(cx, move |_, cx| {
+            // The end closes it, once nothing has to be waited for.
+            if closing.may_close() {
+                closing.end(cx);
+            }
+            false
+        });
         native.looks(window);
         cx.new(|cx| {
             for looks in [

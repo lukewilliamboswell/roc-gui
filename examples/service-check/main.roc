@@ -43,6 +43,7 @@ Msg : [
 	Desk(Desk),
 	Disk(Disk),
 	Job(Job),
+	Saved(Str),
 ]
 
 Fact : [Keep, Recall, Forget, Draft, Refresh, Wait, Tick]
@@ -53,7 +54,7 @@ Desk : [Copy, OpenSite, WriteMail, OpenBadly, OpenFile, ShowFile, Unsaved, Quit,
 
 Disk : [Choose, ChooseFolder, Save, Read, Digest, Watch, Store, Stored, Remove, Remember, Remembered, ForgetFile, Asset]
 
-Job : [Count, Service, System, List, Inside, Escape, Database, OpenDatabase, StoreInJob, ReadAsset]
+Job : [Count, Service, System, List, Inside, Escape, Database, OpenDatabase, StoreInJob, ReadAsset, SaveTwice, SaveLong]
 
 ## The port of the discard service, which few machines run.
 service_port : U16
@@ -96,6 +97,7 @@ main = Tea.program_boot(
 	open_database.registration(),
 	store.registration(),
 	read_asset.registration(),
+	save.registration(),
 	count.registration(),
 ])
 
@@ -269,6 +271,10 @@ read_asset = Worker.task({
 	),
 })
 
+## A job that a quit waits for.
+save : Worker.Task(U64, {}, [WrongContext])
+save = Worker.task({ name: "roc-gui/service-check/save", run!: |ms| System.sleep!(ms), on_quit: Finish })
+
 ## One update each tenth of a second. Between two of them the job waits.
 count : Worker.StreamTask(U64, U64, [WrongContext])
 count = Worker.stream({
@@ -343,6 +349,8 @@ update : Model, Msg -> (Model, Tea.Cmd(Msg))
 update = |model, msg|
 	match msg {
 		Said(said) => ({ ..model, said }, Tea.none())
+		# The page still asks for the next one while the app quits.
+		Saved(said) => ({ ..model, said }, Tea.send(save.ask(100), |_| Said("Saved it all")))
 		Fetched(Ok({ status, body, .. })) => (model, job(read.ask({ before: "${status.to_str()} ", file: body })))
 		Fetched(Err(problem)) => ({ ..model, said: "No answer: ${Str.inspect(problem)}" }, Tea.none())
 		GotFiles(files, said) => ({ ..model, files, said }, Tea.none())
@@ -523,6 +531,8 @@ work = |model, act| {
 		OpenDatabase => with_file(model, |file| job(open_database.ask(file)))
 		StoreInJob => job(store.ask({}))
 		ReadAsset => job(read_asset.ask({}))
+		SaveTwice => Tea.send(save.ask(500), |_| Saved("Saved the first"))
+		SaveLong => Tea.send(save.ask(600_000), |_| Said("Saved after long"))
 	}
 }
 
@@ -540,7 +550,7 @@ view = |model|
 			group("Leaving", [("Unsaved", Desk(Unsaved)), ("Quit", Desk(Quit)), ("Quit now", Desk(QuitNow))]),
 			group("Files", [("Choose files", Disk(Choose)), ("Choose a folder", Disk(ChooseFolder)), ("Save a copy", Disk(Save)), ("Read", Disk(Read)), ("Digest", Disk(Digest)), ("Watch", Disk(Watch))]),
 			group("Kept files", [("Store", Disk(Store)), ("Stored", Disk(Stored)), ("Remove", Disk(Remove)), ("Remember", Disk(Remember)), ("Remembered", Disk(Remembered)), ("Forget the file", Disk(ForgetFile)), ("Asset", Disk(Asset))]),
-			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("Database", Job(Database)), ("Store in a job", Job(StoreInJob)), ("Asset in a job", Job(ReadAsset))]),
+			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("Database", Job(Database)), ("Store in a job", Job(StoreInJob)), ("Asset in a job", Job(ReadAsset)), ("Save twice", Job(SaveTwice)), ("Save for long", Job(SaveLong))]),
 			group("Jobs with files", [("List", Job(List)), ("Step inside", Job(Inside)), ("Escape", Job(Escape)), ("Open as database", Job(OpenDatabase))]),
 		],
 	)

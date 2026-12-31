@@ -28,6 +28,12 @@ closes its connections and ends its programs with everything that they started. 
 crash ends only its own job, and the page gets it as an error. `Worker.on_quit`
 and `Worker.on_cancel` let a job finish first.
 
+When the application quits or its window closes, the host stops all jobs but those with
+`on_quit: Finish`. While these run, the window stays, and the page takes their answers and
+can ask for more. After two seconds the host tells the person that changes are being
+saved, and offers to quit without them. After a defect, and when the person logs off, there
+is no page left, and those jobs have thirty seconds.
+
 A connection that ends in the middle of a write is reset, so that the server does
 not take a part for the whole.
 

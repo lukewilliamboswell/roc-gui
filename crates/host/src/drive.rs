@@ -169,7 +169,8 @@ impl Driver<'_> {
         if let Step::Seen(seen) = step {
             return self.seen(seen);
         }
-        if self.native.has_ended() {
+        // The wait for the last jobs can also have been the wait for the end.
+        if self.native.has_ended() && !matches!(step, Step::AwaitJobs) {
             return Err("the application has ended".to_owned().into());
         }
         if step.acts() {
@@ -261,10 +262,13 @@ impl Driver<'_> {
     /// shows it asks for.
     async fn wait_for_jobs(&mut self) -> Result<Vec<String>, Trouble> {
         let started = Instant::now();
+        // An end stops jobs without an answer, and waits for the others.
+        let works =
+            |native: &Native| !native.has_ended() && (native.works() || native.is_leaving());
         loop {
-            if !self.native.works() {
+            if !works(self.native) {
                 self.drawn().await?;
-                if !self.native.works() {
+                if !works(self.native) {
                     return Ok(Vec::new());
                 }
             }
@@ -380,6 +384,7 @@ impl Driver<'_> {
                 .window
                 .update(self.cx, |view, window, cx| {
                     world::advance(native, *ms, view, window, cx);
+                    native.tell_if_late();
                 })
                 .map_err(|error| Trouble::Defect(error.to_string()))?,
             other => {
