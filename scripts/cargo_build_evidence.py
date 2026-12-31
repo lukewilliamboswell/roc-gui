@@ -10,35 +10,44 @@ import sys
 import tempfile
 import tomllib
 
-from host_build_identity import RUST, source_fingerprint
+from host_build_identity import CARGO_MODULES, RUST, source_fingerprint
 
 EVIDENCE_SCHEMA = 3
 
 TARGETS = {"x64glibc": "x86_64-unknown-linux-gnu", "arm64mac": "aarch64-apple-darwin",
-           "x64mingw": "x86_64-pc-windows-gnullvm"}
+           "x64mingw": "x86_64-pc-windows-gnullvm", "wasm32": "wasm32-unknown-unknown"}
 # The Windows host cross-compiles: Rust runs as an MSVC-hosted compiler and
-# emits the GNU target Zig links. Every other target builds for its own host.
-COMPILER_HOSTS = {"x64mingw": "x86_64-pc-windows-msvc"}
+# emits the GNU target Zig links. Linux compiles the page's modules. Every
+# other target builds for its own host.
+COMPILER_HOSTS = {"x64mingw": "x86_64-pc-windows-msvc", "wasm32": "x86_64-unknown-linux-gnu"}
+# The workspace packages that a target's Cargo build is for, each with the
+# kind, the name and the optimization of its one output.
+NATIVE_ARTIFACTS = {"roc-gui-host": ("staticlib", "libhost.a", "3")}
+ARTIFACTS = {"wasm32": {"roc-gui-web-app": ("staticlib", "libwebapp.a", "s"),
+                        "roc-gui-web": ("cdylib", CARGO_MODULES["wasm32"], "s")}}
+
+
+def artifacts(target):
+    return ARTIFACTS.get(target, NATIVE_ARTIFACTS)
 
 
 def compiler_host(target):
     return COMPILER_HOSTS.get(target, TARGETS[target])
 
 
-def metadata_graph(data):
-    """Keep a filtered graph tied to one unambiguous host workspace root."""
+def metadata_graph(data, names=tuple(NATIVE_ARTIFACTS)):
+    """Keep a filtered graph tied to unambiguous host workspace roots."""
     metadata = json.loads(data)
     packages = {p["id"]: p for p in metadata["packages"]}
     if len(packages) != len(metadata["packages"]):
         raise ValueError("duplicate Cargo metadata package")
-    roots = [p for p in packages.values() if p["name"] == "roc-gui-host" and p["source"] is None]
-    if len(roots) != 1 or roots[0]["id"] not in metadata["workspace_members"]:
+    roots = {p["id"]: p["name"] for p in packages.values() if p["name"] in names and p["source"] is None}
+    if sorted(roots.values()) != sorted(names) or not set(roots) <= set(metadata["workspace_members"]):
         raise ValueError("Cargo evidence needs the platform host workspace package")
-    root = roots[0]["id"]
     nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
     if len(nodes) != len(metadata["resolve"]["nodes"]):
         raise ValueError("duplicate Cargo metadata graph node")
-    reachable, pending = set(), [root]
+    reachable, pending = set(), list(roots)
     while pending:
         identity = pending.pop()
         if identity in reachable:
@@ -48,7 +57,7 @@ def metadata_graph(data):
         reachable.add(identity)
         pending.extend(d["pkg"] for d in nodes[identity]["deps"]
                        if any(k["kind"] != "dev" for k in d["dep_kinds"]))
-    return packages, root, reachable
+    return packages, roots, reachable
 
 
 def evidence_files(target):
@@ -66,7 +75,7 @@ def same_checkout_lock(captured, checkout):
     return captured.replace(b"\r\n", b"\n") == checkout.replace(b"\r\n", b"\n")
 
 
-def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_record=None, *, fingerprint, source_root=None, git_sources=None, git_policy=None):
+def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_record=None, *, module_bytes=None, fingerprint, source_root=None, git_sources=None, git_policy=None):
     """Select all compiled packages, including build tools, from complete output.
 
     The filtered metadata graph bounds package membership; original Cargo.lock
@@ -75,7 +84,8 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
     """
     from git_cargo_sources import POLICY, validate_record
     git_sources = git_sources or {}
-    packages, root, reachable = metadata_graph(metadata_bytes)
+    wanted = artifacts(target)
+    packages, roots, reachable = metadata_graph(metadata_bytes, tuple(wanted))
     freetype = {identity for identity in reachable if packages[identity]["name"] == "freetype-sys"}
     if target == "x64glibc" and any(packages[identity]["version"] != "0.20.1"
                                     or packages[identity].get("links") != "freetype" for identity in freetype):
@@ -83,7 +93,7 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
     compiled = set()
     scripts = []
     finished = False
-    host_artifacts = []
+    host_artifacts = {}
     for line in messages_bytes.splitlines():
         if not line.startswith(b"{"):
             continue  # A procedural macro can write ordinary diagnostic text.
@@ -105,18 +115,22 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
             compiled.add(identity)
             if reason == "build-script-executed":
                 scripts.append({k: message[k] for k in ("package_id", "linked_libs", "linked_paths")})
-            elif identity == root and "staticlib" in message["target"]["kind"]:
-                if message["profile"]["test"] or message["profile"]["opt_level"] != "3":
+            elif identity in roots and wanted[roots[identity]][0] in message["target"]["kind"]:
+                name, optimization = wanted[roots[identity]][1:]
+                if message["profile"]["test"] or message["profile"]["opt_level"] != optimization:
                     raise ValueError("host evidence requires the optimized library build")
-                host_artifacts.append(message)
-    if not finished or len(host_artifacts) != 1 or len(compiled) < 2:
+                if name in host_artifacts:
+                    raise ValueError("Cargo built a host artifact more than once")
+                if not any(path.replace("\\", "/").rsplit("/", 1)[-1] == name for path in message["filenames"]):
+                    raise ValueError("Cargo host artifact has an unexpected filename")
+                host_artifacts[name] = message
+    if not finished or len(host_artifacts) != len(wanted) or len(compiled) < 2:
         raise ValueError("incomplete Cargo host build evidence")
-    host_name = "libhost.a"
-    if not any(name.replace("\\", "/").rsplit("/", 1)[-1] == host_name
-               for name in host_artifacts[0]["filenames"]):
-        raise ValueError("Cargo host artifact has an unexpected filename")
+    host_name = next(iter(wanted.values()))[1]
     if host_bytes is not None:
         original_host = {"name": host_name, "sha256": hashlib.sha256(host_bytes).hexdigest(), "size": len(host_bytes)}
+        if target in CARGO_MODULES:
+            original_host["module"] = {"sha256": hashlib.sha256(module_bytes).hexdigest(), "size": len(module_bytes)}
         if host_record is not None and host_record != original_host:
             raise ValueError("Cargo host bytes differ from their recorded digest")
     else:
@@ -124,6 +138,8 @@ def derive(metadata_bytes, messages_bytes, lock_bytes, target, host_bytes, host_
                 or not re.fullmatch(r"[0-9a-f]{64}", host_record.get("sha256", ""))
                 or type(host_record.get("size")) is not int or host_record["size"] <= 0):
             raise ValueError("invalid original Cargo host digest")
+        if (host_record.get("module") is not None) != (target in CARGO_MODULES):
+            raise ValueError("Cargo host record has no or an unexpected module")
         original_host = host_record
     locked = {(p["name"], p["version"], p.get("source")): p.get("checksum")
               for p in tomllib.loads(lock_bytes.decode())["package"]}
@@ -272,7 +288,7 @@ def capture(root, target, output, jobs, environment, expected_fingerprint=None):
         scratch_base = (environment.get("RUNNER_TEMP") or environment.get("ROC_GUI_WINDOWS_BUILD_DIR")
                         or tempfile.gettempdir())
     else:
-        scratch_base = "/tmp"
+        scratch_base = environment.get("ROC_GUI_BUILD_DIR") or "/tmp"
     cargo_home = Path(scratch_base) / "roc-gui-cargo-home-v1"
     cargo_home.mkdir(mode=0o755, parents=True, exist_ok=True)
     remaps = []
@@ -329,7 +345,10 @@ def capture(root, target, output, jobs, environment, expected_fingerprint=None):
             raw_messages_path.write_bytes(raw_messages)
         else:
             with raw_messages_path.open("wb") as messages:
-                completed = subprocess.run(["cargo", "build", "--locked", "-p", "roc-gui-host", "--lib", "--release",
+                recipe = (["-p", "roc-gui-host", "--lib", "--release"] if target not in ARTIFACTS else
+                          [*(word for name in ARTIFACTS[target] for word in ("-p", name)),
+                           "--profile", "web", "--target", TARGETS[target]])
+                completed = subprocess.run(["cargo", "build", "--locked", *recipe,
                                            "-j", str(jobs), "--message-format=json-render-diagnostics"],
                                           cwd=root, env=environment, stdout=messages)
             raw_messages = raw_messages_path.read_bytes()
@@ -343,29 +362,30 @@ def capture(root, target, output, jobs, environment, expected_fingerprint=None):
         # A cross-compiled build also compiles packages for the platform the
         # compiler itself runs on: the Windows host's build scripts locate
         # Visual Studio and read the registry through msvc-only crates that a
-        # filter on the GNU target prunes. Cargo's unfiltered answer bounds
+        # filter on the GNU target prunes, and the page's modules use macros and
+        # build scripts of the compiler's system. Cargo's unfiltered answer bounds
         # both platforms, and package selection still comes from what this
         # build actually compiled, each bound to its Cargo.lock identity.
-        platform_filter = [] if target == "x64mingw" else ["--filter-platform", TARGETS[target]]
+        platform_filter = [] if target in COMPILER_HOSTS else ["--filter-platform", TARGETS[target]]
         raw_metadata = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version=1",
                                                 *platform_filter], cwd=root, env=environment)
         if lock != (root / "Cargo.lock").read_bytes():
             raise ValueError("Cargo.lock changed during the host build")
-        host_name = "libhost.a"
+        host_name = next(iter(artifacts(target).values()))[1]
         host = Path(json.loads(raw_metadata)["target_directory"])
         # A cross-compiled build nests its profile under the target triple, and
         # the Windows recipe hands back a copy of what Cargo emitted there.
         host = host / TARGETS[target] / "release" / host_name if windows_payload is not None \
-            else host / "release" / host_name
+            else host / TARGETS[target] / "web" / host_name if target in ARTIFACTS else host / "release" / host_name
+        module = host.with_name(CARGO_MODULES[target]) if target in CARGO_MODULES else None
         emitted = set()
         for line in raw_messages.splitlines():
             if line.startswith(b"{"):
                 message = json.loads(line)
                 if (message.get("reason") == "compiler-artifact"
-                        and message["target"].get("name") == "host"
-                        and "staticlib" in message["target"]["kind"]):
+                        and not {"staticlib", "cdylib"}.isdisjoint(message["target"]["kind"])):
                     emitted.update(Path(name).resolve() for name in message["filenames"])
-        if host.resolve() not in emitted:
+        if host.resolve() not in emitted or (module is not None and module.resolve() not in emitted):
             raise ValueError("Cargo emitted a different host path; explicit target overrides require review")
         if windows_payload is not None:
             if (windows_payload / host_name).read_bytes() != host.read_bytes():
@@ -391,7 +411,8 @@ def capture(root, target, output, jobs, environment, expected_fingerprint=None):
             [p for p in json.loads(raw_metadata)["packages"] if p["id"] in compiled_ids], stage / "git-sources")
         (stage / "git-sources.json").write_text(json.dumps(git_sources, indent=2) + "\n")
         evidence, selection = derive(metadata, messages_bytes, lock, target,
-                                     host.read_bytes(), fingerprint=fingerprint, source_root=root, git_sources=git_sources)
+                                     host.read_bytes(), module_bytes=module.read_bytes() if module is not None else None,
+                                     fingerprint=fingerprint, source_root=root, git_sources=git_sources)
         if apple_tools is not None:
             if macos_toolchain(environment) != apple_tools:
                 raise ValueError("Mac shader toolchain changed during compilation")

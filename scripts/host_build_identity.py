@@ -9,19 +9,35 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 RUST = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+# What a page holds besides an application, as web/build.mjs writes it.
+WEB_SOURCES = ("index.html", "page.mjs", "app.mjs", "assets.mjs", "edges.mjs", "jobs.mjs", "job.mjs")
+PAGE_FILES = (
+    "host.js", "host_bg.wasm", *WEB_SOURCES, "assets.json",
+    *(f"fonts/IBMPlexSans-{name}" for name in ("Regular.ttf", "Italic.ttf", "SemiBold.ttf", "SemiBoldItalic.ttf", "license.txt")),
+    *(f"fonts/Lilex-{name}" for name in ("Regular.ttf", "Italic.ttf", "Bold.ttf", "BoldItalic.ttf", "license.txt")),
+)
 HOST_FILES = {
     "x64glibc": ("libhost.a",),
     "arm64mac": ("libhost.a",),
     # The Windows host releases the import library derived from its own link.
     "x64mingw": ("libhost.a", "windows-imports.lib"),
+    # The platform links the archive into each application's module, and the
+    # page around that module is an archive of its own in a release.
+    "wasm32": ("libwebapp.a", *(f"page/{name}" for name in PAGE_FILES)),
 }
+# What the platform links. The rest of a target's outputs are released beside it.
+PLATFORM_FILES = dict(HOST_FILES, wasm32=("libwebapp.a",))
 # Released outputs derived after the build, bound by the normalization receipt
 # rather than by the build receipt that seals what the build itself produced.
-DERIVED_FILES = {"x64mingw": ("windows-imports.lib",)}
+DERIVED_FILES = {"x64mingw": ("windows-imports.lib",), "wasm32": HOST_FILES["wasm32"][1:]}
+# What Cargo builds beside a target's archive, and a release holds only in the
+# form derived from it.
+CARGO_MODULES = {"wasm32": "roc_gui_web.wasm"}
 
 
 def built_files(target):
-    return tuple(name for name in HOST_FILES[target] if name not in DERIVED_FILES.get(target, ()))
+    released = tuple(name for name in HOST_FILES[target] if name not in DERIVED_FILES.get(target, ()))
+    return (*released, CARGO_MODULES[target]) if target in CARGO_MODULES else released
 
 
 # The host target each supported runner builds and links natively. Keyed by
@@ -43,6 +59,7 @@ SOURCE_PATHS = (
     "scripts/host_notice_payload.py", "scripts/prepare_gui_host_release.py",
     "scripts/prepare_host_build.py",
     "scripts/normalize_host_archive.py",
+    "web/build.mjs", *(f"web/{name}" for name in WEB_SOURCES),
     # The Windows host's build recipe and archive normalizer decide its bytes
     # as surely as the Cargo sources do.
     "scripts/windows_gnu_build.py", "scripts/windows_gnu_coff.py", "scripts/windows_link_imports.py",
@@ -105,6 +122,8 @@ def validate_outputs(receipt, target, fingerprint, cargo_host, outputs=None):
         raise ValueError("host build receipt differs from source or target inventory")
     if receipt["outputs"][HOST_FILES[target][0]] != {k: cargo_host[k] for k in ("sha256", "size")}:
         raise ValueError("host build receipt differs from Cargo output")
+    if target in CARGO_MODULES and receipt["outputs"][CARGO_MODULES[target]] != cargo_host.get("module"):
+        raise ValueError("host build receipt differs from Cargo's module")
     if target == "arm64mac":
         macos = receipt.get("macos", {})
         if (macos.get("schema_version") != 2 or macos.get("cargo_host_sha256") != cargo_host["sha256"] or macos.get("fresh_cargo_target") is not True

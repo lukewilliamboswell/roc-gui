@@ -137,7 +137,9 @@ def is_own_package(package, root=None):
     """One of this workspace's crates, which has no third-party notices."""
     root = Path(root or ROOT).resolve()
     declared = package.get("manifest_path", "").replace("\\", "/")
-    crate = "crates/" + package.get("name", "").removeprefix("roc-gui-") + "/Cargo.toml"
+    folder = package.get("name", "").removeprefix("roc-gui-")
+    # Roc links this one into the application's module of a web page.
+    crate = "crates/" + ("web/app" if folder == "web-app" else folder) + "/Cargo.toml"
     return (package.get("source") is None and package.get("name", "").startswith("roc-gui-")
             and package.get("version") == HOST_VERSION and package.get("license") == "UPL-1.0"
             and declared in ("$WORKSPACE/" + crate, (root / crate).as_posix()))
