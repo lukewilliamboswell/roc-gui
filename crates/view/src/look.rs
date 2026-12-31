@@ -1,18 +1,215 @@
 //! Style attributes to GPUI styles. `Style.roc` writes the words.
 
 use gpui::{
-    AlignItems, BoxShadow, DefiniteLength, Div, FlexDirection, FontWeight, Hsla,
+    AlignItems, App, BoxShadow, DefiniteLength, Div, FlexDirection, FlexWrap, FontWeight, Hsla,
     InteractiveElement, JustifyContent, Length, Overflow, Pixels, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, TextOverflow, WhiteSpace, point, px,
-    relative, rgb,
+    StyleRefinement, Styled, TextAlign, TextOverflow, WhiteSpace, point, px, relative, rgb, rgba,
 };
 use roc_gui_wire::Result;
 use roc_gui_wire::tree::Node;
 
-/// What a node inherits from the window rather than from its attributes.
+/// The host's own colors, for whatever the application leaves unsaid.
 #[derive(Clone, Copy)]
-pub struct Surround {
+pub struct Theme {
     pub dark: bool,
+    pub paper: Rgba,
+    pub ink: Rgba,
+    /// Text that says less, such as a placeholder.
+    pub faint: Rgba,
+    /// A scrollbar's thumb, which lies over the content.
+    pub thumb: Rgba,
+    pub line: Rgba,
+    /// The face of a control, and the face under a pointer and a press.
+    pub face: Rgba,
+    pub over: Rgba,
+    pub down: Rgba,
+    /// What is checked, chosen or focused.
+    pub accent: Rgba,
+    pub on_accent: Rgba,
+    /// A panel that floats above the window.
+    pub panel: Rgba,
+}
+
+impl Theme {
+    pub fn new(dark: bool) -> Self {
+        if dark {
+            Self {
+                dark,
+                paper: rgb(0x1c1c1e),
+                ink: rgb(0xf2f2f7),
+                faint: rgb(0x98989f),
+                thumb: rgba(0x98989f99),
+                line: rgb(0x5c5c61),
+                face: rgb(0x3a3a3c),
+                over: rgb(0x48484a),
+                down: rgb(0x2c2c2e),
+                accent: rgb(0x3d9bff),
+                on_accent: rgb(0x0b1620),
+                panel: rgb(0x2c2c2e),
+            }
+        } else {
+            Self {
+                dark,
+                paper: rgb(0xffffff),
+                ink: rgb(0x1c1c1e),
+                faint: rgb(0x6c6c72),
+                thumb: rgba(0x6c6c7299),
+                line: rgb(0xb4b4ba),
+                face: rgb(0xffffff),
+                over: rgb(0xf0f0f4),
+                down: rgb(0xe2e2e8),
+                accent: rgb(0x0a66d6),
+                on_accent: rgb(0xffffff),
+                panel: rgb(0xffffff),
+            }
+        }
+    }
+}
+
+/// The families that text is set in.
+#[derive(Clone)]
+pub struct Fonts {
+    pub text: SharedString,
+    pub monospace: SharedString,
+}
+
+impl Fonts {
+    /// GPUI falls back to a family's regular weight when it lacks the family
+    /// it was asked for, and its own default is missing from most Linux
+    /// systems. A family that is installed keeps every weight.
+    pub fn new(cx: &App) -> Self {
+        if cfg!(target_os = "macos") {
+            return Self {
+                text: ".SystemUIFont".into(),
+                monospace: "Menlo".into(),
+            };
+        }
+        if cfg!(target_os = "windows") {
+            return Self {
+                text: ".SystemUIFont".into(),
+                monospace: "Consolas".into(),
+            };
+        }
+        let installed = cx.text_system().all_font_names();
+        let first = |wanted: &[&'static str], usual: &'static str| -> SharedString {
+            wanted
+                .iter()
+                .find(|&&family| installed.iter().any(|name| name == family))
+                .copied()
+                .unwrap_or(usual)
+                .into()
+        };
+        Self {
+            text: first(
+                &[
+                    "IBM Plex Sans",
+                    "Adwaita Sans",
+                    "Inter",
+                    "Cantarell",
+                    "Ubuntu",
+                    "Noto Sans",
+                    "Open Sans",
+                    "Roboto",
+                    "DejaVu Sans",
+                    "Liberation Sans",
+                ],
+                // A page brings its own fonts.
+                if cfg!(target_family = "wasm") {
+                    "IBM Plex Sans"
+                } else {
+                    ".SystemUIFont"
+                },
+            ),
+            monospace: first(
+                &[
+                    "Lilex",
+                    "Adwaita Mono",
+                    "Ubuntu Mono",
+                    "Noto Sans Mono",
+                    "DejaVu Sans Mono",
+                    "Liberation Mono",
+                    "IBM Plex Mono",
+                ],
+                if cfg!(target_family = "wasm") {
+                    "Lilex"
+                } else {
+                    "monospace"
+                },
+            ),
+        }
+    }
+}
+
+/// What a node's place in the tree says about its size.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Around {
+    /// Whether the container's inner width and height are known before its
+    /// content is.
+    pub width: bool,
+    pub height: bool,
+    /// The container's layout axis.
+    pub along: FlexDirection,
+    /// Whether the container stretches a child across the layout axis.
+    pub stretch: bool,
+    /// Whether the child takes the whole container, whatever its style says.
+    pub fills: bool,
+    /// Whether the container is as long as its content, and scrolls it.
+    pub loose: bool,
+}
+
+impl Around {
+    /// The whole of a box whose size is known.
+    pub const FILLED: Self = Self {
+        width: true,
+        height: true,
+        along: FlexDirection::Column,
+        stretch: true,
+        fills: true,
+        loose: false,
+    };
+
+    /// A place that says nothing.
+    pub const FREE: Self = Self {
+        width: false,
+        height: false,
+        along: FlexDirection::Column,
+        stretch: false,
+        fills: false,
+        loose: false,
+    };
+
+    /// Whether the width and the height of `node` follow from its place and
+    /// its style alone.
+    pub fn settles(&self, node: &Node) -> (bool, bool) {
+        if self.fills {
+            return (self.width, self.height);
+        }
+        let row = self.along == FlexDirection::Row;
+        let side = |name: &str, known: bool, main: bool| match node.attr(name) {
+            Some("fill") => known,
+            Some(_) => true,
+            None if main => known && !self.loose && node.attr("grow") == Some("true"),
+            None => known && self.stretch,
+        };
+        (
+            side("width", self.width, row),
+            side("height", self.height, !row),
+        )
+    }
+
+    /// What `node`, laid out here along `along`, is to its children.
+    pub fn within(&self, node: &Node, along: FlexDirection) -> Self {
+        let (width, height) = self.settles(node);
+        Self {
+            width,
+            height,
+            along,
+            stretch: matches!(node.attr("align"), None | Some("stretch"))
+                && node.attr("wrap").is_none(),
+            fills: false,
+            loose: false,
+        }
+    }
 }
 
 fn hex(word: &str) -> Option<u32> {
@@ -21,7 +218,7 @@ fn hex(word: &str) -> Option<u32> {
 }
 
 /// `#rrggbb`, or `#rrggbb/#rrggbb` for light and dark.
-fn color(word: &str, dark: bool) -> Option<Rgba> {
+pub fn color(word: &str, dark: bool) -> Option<Rgba> {
     let word = match word.split_once('/') {
         Some((light, night)) => {
             hex(light)?;
@@ -33,7 +230,7 @@ fn color(word: &str, dark: bool) -> Option<Rgba> {
     hex(word).map(rgb)
 }
 
-fn number(word: &str) -> Option<f32> {
+pub fn number(word: &str) -> Option<f32> {
     word.parse::<u32>().ok().map(|value| value as f32)
 }
 
@@ -49,63 +246,135 @@ fn definite(pixels: f32) -> DefiniteLength {
 }
 
 /// Refuse a value that no style word means.
-pub fn check(node: &Node) -> Result<()> {
-    for (name, word) in &node.attrs {
-        let known = match name.as_str() {
-            "gap" | "padding" | "padding-top" | "padding-right" | "padding-bottom"
-            | "padding-left" | "border-width" | "border-top" | "border-right" | "border-bottom"
-            | "border-left" | "radius" | "font-size" | "font-weight" | "shadow" | "shadow-y"
-            | "shadow-alpha" | "open-width" | "open-height" => number(word).is_some(),
-            "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
-                length(word).is_some()
-            }
-            "bg" | "hover-bg" | "active-bg" | "disabled-bg" | "fg" | "disabled-fg"
-            | "focus-color" | "border-color" | "shadow-color" => color(word, false).is_some(),
-            "grow" | "enabled" => matches!(word.as_str(), "true" | "false"),
-            "overflow-x" | "overflow-y" => matches!(word.as_str(), "clip" | "scroll"),
-            "align" => matches!(
-                word.as_str(),
-                "start" | "center" | "end" | "baseline" | "stretch"
-            ),
-            "justify" => matches!(
-                word.as_str(),
-                "start" | "center" | "end" | "between" | "around"
-            ),
-            "font-face" => word == "monospace",
-            "text-overflow" => matches!(word.as_str(), "nowrap" | "ellipsis"),
-            _ => true,
-        };
-        if !known {
-            return Err(format!("{name} can't be {word:?}"));
+pub fn check(name: &str, word: &str) -> Result<()> {
+    let known = match name {
+        "gap" | "padding" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left"
+        | "border-width" | "border-top" | "border-right" | "border-bottom" | "border-left"
+        | "radius" | "font-size" | "font-weight" | "shadow" | "shadow-y" | "shadow-alpha" => {
+            number(word).is_some()
+        }
+        "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
+            length(word).is_some()
+        }
+        "bg" | "hover-bg" | "active-bg" | "disabled-bg" | "fg" | "disabled-fg" | "focus-color"
+        | "border-color" | "shadow-color" => color(word, false).is_some(),
+        "grow" => matches!(word, "true" | "false"),
+        "overflow-x" | "overflow-y" => word == "clip",
+        "wrap" => word == "true",
+        "text-align" => matches!(word, "center" | "end"),
+        "align" => matches!(word, "start" | "center" | "end" | "baseline" | "stretch"),
+        "justify" => matches!(word, "start" | "center" | "end" | "between" | "around"),
+        "font-face" => word == "monospace",
+        "text-overflow" => matches!(word, "nowrap" | "ellipsis"),
+        _ => false,
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(format!("{name} can't be {word:?}"))
+    }
+}
+
+/// The size of `node` and its part in its container's layout.
+pub fn outer(style: &mut StyleRefinement, node: &Node, around: Around) {
+    if around.fills {
+        if around.width {
+            style.size.width = Some(relative(1.).into());
+        }
+        if around.height {
+            style.size.height = Some(relative(1.).into());
+        }
+        style.min_size.width = Some(px(0.).into());
+        style.min_size.height = Some(px(0.).into());
+        return;
+    }
+    let extent = |name: &str| node.attr(name).and_then(length);
+    let row = around.along == FlexDirection::Row;
+    let extents = [
+        (&mut style.size.width, "width"),
+        (&mut style.size.height, "height"),
+        (&mut style.min_size.width, "min-width"),
+        (&mut style.min_size.height, "min-height"),
+        (&mut style.max_size.width, "max-width"),
+        (&mut style.max_size.height, "max-height"),
+    ];
+    for (side, name) in extents {
+        if let Some(value) = extent(name) {
+            *side = Some(value);
         }
     }
-    Ok(())
-}
-
-pub fn monospace() -> SharedString {
-    if cfg!(target_os = "macos") {
-        "Menlo".into()
-    } else if cfg!(target_os = "windows") {
-        "Consolas".into()
-    } else if cfg!(target_family = "wasm") {
-        // The browser offers no installed fonts, so the page brings this one.
-        "Lilex".into()
+    let grows = node.attr("grow") == Some("true");
+    if grows {
+        style.flex_grow = Some(1.);
+        style.flex_shrink = Some(1.);
+        style.flex_basis = Some(relative(0.).into());
+    }
+    let (main, least, name) = if row {
+        ("width", &mut style.min_size.width, "min-width")
     } else {
-        "monospace".into()
+        ("height", &mut style.min_size.height, "min-height")
+    };
+    match node.attr(main) {
+        // What takes the space that is left must be able to take less than
+        // its content.
+        _ if grows => {
+            if node.attr(name).is_none() {
+                *least = Some(px(0.).into());
+            }
+        }
+        Some("fill") => {
+            if node.attr(name).is_none() {
+                *least = Some(px(0.).into());
+            }
+        }
+        Some(_) => style.flex_shrink = Some(0.),
+        None => {}
+    }
+    if around.loose {
+        style.flex_shrink = Some(0.);
     }
 }
 
-/// Lay out and paint `node`'s style onto a container.
-pub fn apply(
+/// Where `node` puts its children.
+pub fn place(style: &mut StyleRefinement, node: &Node) {
+    style.align_items = match node.attr("align") {
+        Some("start") => Some(AlignItems::FlexStart),
+        Some("center") => Some(AlignItems::Center),
+        Some("end") => Some(AlignItems::FlexEnd),
+        Some("baseline") => Some(AlignItems::Baseline),
+        Some("stretch") => Some(AlignItems::Stretch),
+        _ => style.align_items,
+    };
+    style.justify_content = match node.attr("justify") {
+        Some("start") => Some(JustifyContent::FlexStart),
+        Some("center") => Some(JustifyContent::Center),
+        Some("end") => Some(JustifyContent::FlexEnd),
+        Some("between") => Some(JustifyContent::SpaceBetween),
+        Some("around") => Some(JustifyContent::SpaceAround),
+        _ => style.justify_content,
+    };
+}
+
+/// What a control is doing, as far as its paint is concerned.
+#[derive(Clone, Copy, PartialEq)]
+pub enum State {
+    Idle,
+    /// A pointer holds it down.
+    Held,
+    Disabled,
+}
+
+/// Paint `node` and lay out what is inside it.
+pub fn inner(
     element: Stateful<Div>,
     node: &Node,
-    surround: Surround,
+    theme: &Theme,
+    fonts: &Fonts,
     direction: FlexDirection,
-    enabled: bool,
+    state: State,
 ) -> Stateful<Div> {
-    let paint = |name: &str| node.attr(name).and_then(|word| color(word, surround.dark));
+    let paint = |name: &str| node.attr(name).and_then(|word| color(word, theme.dark));
     let count = |name: &str| node.attr(name).and_then(number);
-    let extent = |name: &str| node.attr(name).and_then(length);
 
     let gap = definite(count("gap").unwrap_or(8.));
     let mut element = element.flex();
@@ -133,24 +402,6 @@ pub fn apply(
             *side = Some(definite(value));
         }
     }
-    let extents = [
-        (&mut style.size.width, "width"),
-        (&mut style.size.height, "height"),
-        (&mut style.min_size.width, "min-width"),
-        (&mut style.min_size.height, "min-height"),
-        (&mut style.max_size.width, "max-width"),
-        (&mut style.max_size.height, "max-height"),
-    ];
-    for (side, name) in extents {
-        if let Some(value) = extent(name) {
-            *side = Some(value);
-        }
-    }
-    if node.attr("grow") == Some("true") {
-        style.flex_grow = Some(1.);
-        style.flex_shrink = Some(1.);
-        style.flex_basis = Some(relative(0.).into());
-    }
     if let Some(all) = count("border-width") {
         let all = Some(px(all).into());
         (
@@ -174,38 +425,17 @@ pub fn apply(
     if let Some(value) = paint("border-color") {
         style.border_color = Some(value.into());
     }
-    style.align_items = match node.attr("align") {
-        Some("start") => Some(AlignItems::FlexStart),
-        Some("center") => Some(AlignItems::Center),
-        Some("end") => Some(AlignItems::FlexEnd),
-        Some("baseline") => Some(AlignItems::Baseline),
-        Some("stretch") => Some(AlignItems::Stretch),
-        _ => style.align_items,
-    };
-    style.justify_content = match node.attr("justify") {
-        Some("start") => Some(JustifyContent::FlexStart),
-        Some("center") => Some(JustifyContent::Center),
-        Some("end") => Some(JustifyContent::FlexEnd),
-        Some("between") => Some(JustifyContent::SpaceBetween),
-        Some("around") => Some(JustifyContent::SpaceAround),
-        _ => style.justify_content,
-    };
-    let clip = |name: &str| {
-        node.attr(name).map(|word| {
-            if word == "scroll" {
-                Overflow::Scroll
-            } else {
-                Overflow::Hidden
-            }
-        })
-    };
-    if let Some(value) = clip("overflow-x") {
-        style.overflow.x = Some(value);
+    place(style, node);
+    if node.attr("wrap").is_some() {
+        style.flex_wrap = Some(FlexWrap::Wrap);
     }
-    if let Some(value) = clip("overflow-y") {
-        style.overflow.y = Some(value);
+    if node.attr("overflow-x").is_some() {
+        style.overflow.x = Some(Overflow::Hidden);
     }
-    type_of(style, node, surround);
+    if node.attr("overflow-y").is_some() {
+        style.overflow.y = Some(Overflow::Hidden);
+    }
+    type_of(style, node, theme, fonts);
 
     if let Some(radius) = count("radius") {
         element = element.rounded(px(radius));
@@ -224,28 +454,33 @@ pub fn apply(
             inset: false,
         }]);
     }
-    if enabled {
-        if let Some(value) = paint("hover-bg") {
-            element = element.hover(|style| style.bg(value));
+    match state {
+        State::Idle => {
+            if let Some(value) = paint("hover-bg") {
+                element = element.hover(|style| style.bg(value));
+            }
         }
-        if let Some(value) = paint("active-bg") {
-            element = element.active(|style| style.bg(value));
+        State::Held => {
+            if let Some(value) = paint("active-bg") {
+                element = element.bg(value);
+            }
         }
-    } else {
-        if let Some(value) = paint("disabled-bg") {
-            element = element.bg(value);
-        }
-        if let Some(value) = paint("disabled-fg") {
-            element = element.text_color(value);
+        State::Disabled => {
+            if let Some(value) = paint("disabled-bg") {
+                element = element.bg(value);
+            }
+            if let Some(value) = paint("disabled-fg") {
+                element = element.text_color(value);
+            }
         }
     }
     element
 }
 
 /// The type a node sets for itself and everything inside it.
-fn type_of(style: &mut StyleRefinement, node: &Node, surround: Surround) {
+fn type_of(style: &mut StyleRefinement, node: &Node, theme: &Theme, fonts: &Fonts) {
     let text = &mut style.text;
-    if let Some(value) = node.attr("fg").and_then(|word| color(word, surround.dark)) {
+    if let Some(value) = node.attr("fg").and_then(|word| color(word, theme.dark)) {
         text.color = Some(value.into());
     }
     if let Some(size) = node.attr("font-size").and_then(number) {
@@ -256,7 +491,7 @@ fn type_of(style: &mut StyleRefinement, node: &Node, surround: Surround) {
         text.font_weight = Some(FontWeight(weight));
     }
     if node.attr("font-face").is_some() {
-        text.font_family = Some(monospace());
+        text.font_family = Some(fonts.monospace.clone());
     }
     match node.attr("text-overflow") {
         Some("nowrap") => text.white_space = Some(WhiteSpace::Nowrap),
@@ -266,41 +501,42 @@ fn type_of(style: &mut StyleRefinement, node: &Node, surround: Surround) {
         }
         _ => {}
     }
+    match node.attr("text-align") {
+        Some("center") => text.text_align = Some(TextAlign::Center),
+        Some("end") => text.text_align = Some(TextAlign::Right),
+        _ => {}
+    }
 }
 
-/// The host's own button, under whatever the application's style says.
-pub fn button(
+/// The host's own face of a control, under whatever its style says. One that
+/// is `on` has another color, which hovering does not change.
+pub fn face(
     element: Stateful<Div>,
-    surround: Surround,
-    enabled: bool,
+    theme: &Theme,
+    state: State,
     node: &Node,
+    on: bool,
 ) -> Stateful<Div> {
-    let (face, over, down, line, ink) = if surround.dark {
-        (0x3a3a3c, 0x48484a, 0x2c2c2e, 0x545458, 0xf2f2f7)
-    } else {
-        (0xffffff, 0xf2f2f7, 0xe5e5ea, 0xc6c6c8, 0x1c1c1e)
-    };
+    let over = theme.over;
     let element = element
         .items_center()
-        .justify_center()
         .px(px(12.))
         .py(px(6.))
         .rounded(px(6.))
         .border_1()
-        .border_color(rgb(line))
-        .bg(rgb(face))
-        .text_color(rgb(ink));
-    if enabled {
-        // GPUI takes one hover and one active style, so the host's own yield.
-        let mut element = element.cursor_pointer();
-        if node.attr("hover-bg").is_none() && node.attr("bg").is_none() {
-            element = element.hover(|style| style.bg(rgb(over)));
+        .border_color(theme.line)
+        .bg(if state == State::Held {
+            theme.down
+        } else {
+            theme.face
+        })
+        .text_color(theme.ink);
+    match state {
+        State::Disabled => element.opacity(0.5),
+        // GPUI takes one hover style, so the host's own yields.
+        State::Idle if !on && node.attr("hover-bg").is_none() && node.attr("bg").is_none() => {
+            element.hover(move |style| style.bg(over))
         }
-        if node.attr("active-bg").is_none() && node.attr("bg").is_none() {
-            element = element.active(|style| style.bg(rgb(down)));
-        }
-        element
-    } else {
-        element.opacity(0.5)
+        _ => element,
     }
 }

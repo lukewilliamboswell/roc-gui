@@ -35,8 +35,8 @@ const middle = async (browser, role, name) => {
 };
 
 /** The count, read from the tree. */
-const COUNT = `rocGui.tree().split("\\n")[4].trim()`;
-const shows = (browser, count) => browser.until(`${COUNT} === '"${count}"'`, `the count ${count}`, 10);
+const COUNT = `rocGui.tree().match(/:font-size 64.*"(-?[0-9]+)"/)?.[1]`;
+const shows = (browser, count) => browser.until(`${COUNT} === '${count}'`, `the count ${count}`, 10);
 
 /**
  * What the screen shows: the paper's color, and how many pixels of the count

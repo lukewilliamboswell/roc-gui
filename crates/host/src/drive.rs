@@ -6,8 +6,9 @@
 
 use crate::{EXIT_FAILED, EXIT_FAULT};
 use gpui::{
-    AppContext, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window, WindowHandle, point,
+    AppContext, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, Window, WindowHandle, point, px,
 };
 use roc_gui_observe::{SpecStep, SpecWork};
 use roc_gui_view::steps::{self, Found, Line, Locator, Step, escape, outline};
@@ -169,13 +170,13 @@ impl Driver<'_> {
             }
             Step::Await(at) => self.wait(at).await,
             Step::Find(at) => self.look(|view, window| describe(view, window, at)),
-            Step::Tree(at) => self.look(|view, _| {
+            Step::Tree(at) => self.look(|view, window| {
                 let session = view.session().borrow();
                 let tree = session.tree();
                 let shown = if at.is_empty() {
                     outline(tree, &steps::top(tree))
                 } else {
-                    let found = at.find(tree);
+                    let found = view.find(at, window);
                     if found.keys.len() != 1 {
                         let mut answer = vec![format!("count {}", found.keys.len())];
                         answer.extend(names(&found));
@@ -204,11 +205,16 @@ impl Driver<'_> {
                     .collect())
             }
             Step::Capture(path) => {
-                let (session, size) =
-                    self.look(|view, window| (view.session().clone(), window.viewport_size()))?;
+                let (session, size, held) = self
+                    .window
+                    .update(self.cx, |view, window, cx| {
+                        let session = view.session().clone();
+                        (session, window.viewport_size(), view.held(window, cx))
+                    })
+                    .map_err(|error| Trouble::Defect(error.to_string()))?;
                 // Drawing the image is not the application's work.
                 let recorder = crate::observing::recorder();
-                recorder.aside(|| capture(session, size, path))?;
+                recorder.aside(|| capture(session, held, size, path))?;
                 Ok(Vec::new())
             }
             _ => unreachable!("every action acts"),
@@ -219,7 +225,7 @@ impl Driver<'_> {
     async fn wait(&mut self, at: &Locator) -> Result<Vec<String>, Trouble> {
         let started = Instant::now();
         loop {
-            let found = self.look(|view, _| at.find(view.session().borrow().tree()))?;
+            let found = self.look(|view, window| view.find(at, window))?;
             if !found.keys.is_empty() {
                 self.drawn().await?;
                 return Ok(Vec::new());
@@ -237,25 +243,34 @@ impl Driver<'_> {
         let events = match action {
             Step::Click(at) => {
                 let position = self.middle(at)?;
-                let modifiers = Modifiers::default();
+                vec![moved(position, false), down(position), up(position)]
+            }
+            Step::Hover(at) => vec![moved(self.middle(at)?, false)],
+            Step::Type(text) => return self.type_text(text).await,
+            Step::Scroll(at, across, down) => {
+                let position = self.middle(at)?;
                 vec![
-                    moved(position),
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button: MouseButton::Left,
+                    moved(position, false),
+                    PlatformInput::Scroll(ScrollEvent {
                         position,
-                        modifiers,
-                        click_count: 1,
-                        first_mouse: false,
-                    }),
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position,
-                        modifiers,
-                        click_count: 1,
+                        delta: ScrollDelta::Pixels(point(px(-*across as f32), px(-*down as f32))),
+                        ..Default::default()
                     }),
                 ]
             }
-            Step::Hover(at) => vec![moved(self.middle(at)?)],
+            Step::Drag(at, across, down) => {
+                return self
+                    .drag(at, point(px(*across as f32), px(*down as f32)))
+                    .await;
+            }
+            Step::Appearance(dark) => {
+                self.window
+                    .update(self.cx, |view, window, _| {
+                        view.set_dark(Some(*dark), window)
+                    })
+                    .map_err(|error| Trouble::Defect(error.to_string()))?;
+                return self.drawn().await;
+            }
             Step::Press(keystroke) => vec![
                 PlatformInput::KeyDown(KeyDownEvent {
                     keystroke: keystroke.clone(),
@@ -269,21 +284,60 @@ impl Driver<'_> {
             _ => unreachable!("only actions act"),
         };
         for event in events {
-            // The view is not borrowed meanwhile, because its handlers
-            // borrow it.
+            self.send(event)?;
+        }
+        self.drawn().await
+    }
+
+    fn send(&mut self, event: PlatformInput) -> Result<(), Trouble> {
+        // The view is not borrowed meanwhile, because its handlers borrow it.
+        self.cx
+            .update_window(self.window.into(), |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .map_err(|error| Trouble::Defect(error.to_string()))
+    }
+
+    /// Type a letter at a time, each as a key press that a field may take.
+    async fn type_text(&mut self, text: &str) -> Result<(), Trouble> {
+        for letter in text.chars() {
+            if !self.look(|view, window| view.takes_text(window))? {
+                return Err("nothing that takes text has the focus".to_owned().into());
+            }
+            let keystroke = Keystroke {
+                key: letter.to_lowercase().to_string(),
+                key_char: Some(letter.to_string()),
+                ..Default::default()
+            };
             self.cx
                 .update_window(self.window.into(), |_, window, cx| {
-                    window.dispatch_event(event, cx);
+                    window.dispatch_keystroke(keystroke, cx);
                 })
                 .map_err(|error| Trouble::Defect(error.to_string()))?;
+            self.drawn().await?;
         }
+        Ok(())
+    }
+
+    /// Press, move in a few steps as a hand does, and let go.
+    async fn drag(&mut self, at: &Locator, by: Point<Pixels>) -> Result<(), Trouble> {
+        const MOVES: usize = 4;
+        let from = self.middle(at)?;
+        self.send(moved(from, false))?;
+        self.send(down(from))?;
+        for step in 1..=MOVES {
+            self.drawn().await?;
+            self.send(moved(from + by * (step as f32 / MOVES as f32), true))?;
+        }
+        self.drawn().await?;
+        self.send(up(from + by))?;
         self.drawn().await
     }
 
     /// The middle of the one element that a locator finds.
     fn middle(&mut self, at: &Locator) -> Result<Point<Pixels>, Trouble> {
         self.look(|view, window| {
-            let found = at.find(view.session().borrow().tree());
+            let found = view.find(at, window);
             let [key] = found.keys[..] else {
                 let count = match found.keys.len() {
                     0 => "none".to_owned(),
@@ -301,6 +355,18 @@ impl Driver<'_> {
 
     /// Wait until the window has drawn everything that changed.
     async fn drawn(&mut self) -> Result<(), Trouble> {
+        // More than a list takes to come to rest.
+        const FRAMES: usize = 8;
+        for _ in 0..FRAMES {
+            self.frame().await?;
+            if !self.look(|view, _| view.moving())? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn frame(&mut self) -> Result<(), Trouble> {
         let (sent, received) = async_channel::bounded(1);
         self.look(|_, window| {
             window.on_next_frame(move |window, _| {
@@ -347,15 +413,35 @@ impl Driver<'_> {
                 ("jobs-open", Some(COUNTERS.open())),
                 ("job-threads", Some(COUNTERS.threads.get())),
                 ("job-allocations-open", Some(COUNTERS.allocations_open())),
+                ("frame-views", Some(view.made().most_views() as u64)),
             ]
         })
     }
 }
 
-fn moved(position: Point<Pixels>) -> PlatformInput {
+fn down(position: Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
+fn up(position: Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+fn moved(position: Point<Pixels>, pressed: bool) -> PlatformInput {
     PlatformInput::MouseMove(MouseMoveEvent {
         position,
-        pressed_button: None,
+        pressed_button: pressed.then_some(MouseButton::Left),
         modifiers: Modifiers::default(),
     })
 }
@@ -366,7 +452,7 @@ fn shown(view: &AppView, window: &Window, key: Key) -> Option<Bounds<Pixels>> {
         origin: point(Pixels::ZERO, Pixels::ZERO),
         size: window.viewport_size(),
     };
-    let seen = view.place(key)?.bounds.intersect(&inside);
+    let seen = view.handle(key)?.intersect(&inside);
     (seen.size.width > Pixels::ZERO && seen.size.height > Pixels::ZERO).then_some(seen)
 }
 
@@ -374,15 +460,21 @@ fn shown(view: &AppView, window: &Window, key: Key) -> Option<Bounds<Pixels>> {
 fn describe(view: &AppView, window: &Window, at: &Locator) -> Vec<String> {
     let session = view.session().borrow();
     let tree = session.tree();
-    let found = at.find(tree);
+    let found = view.find(at, window);
     let mut answer = vec![format!("count {}", found.keys.len())];
     if let [key] = found.keys[..] {
         answer.extend([
-            format!("text {}", escape(&tree.caption(key))),
+            format!("text {}", escape(&semantics::text(tree, key))),
             format!("enabled {}", semantics::enabled(tree.node(key))),
             format!("shown {}", shown(view, window, key).is_some()),
             format!("focused {}", view.focused(window) == Some(key)),
         ]);
+    }
+    if let [key] = found.keys[..] {
+        let value = semantics::value(tree.node(key));
+        answer.extend(value.map(|value| format!("value {}", escape(value))));
+        let expanded = view.expanded(key, window);
+        answer.extend(expanded.map(|open| format!("expanded {open}")));
     }
     answer.extend(names(&found));
     answer
@@ -391,15 +483,17 @@ fn describe(view: &AppView, window: &Window, at: &Locator) -> Vec<String> {
 #[cfg(feature = "capture")]
 fn capture(
     session: std::rc::Rc<std::cell::RefCell<roc_gui_wire::session::Session>>,
+    held: roc_gui_view::Held,
     size: gpui::Size<Pixels>,
     path: &str,
 ) -> Result<(), String> {
-    crate::capture::write(session, size, path)
+    crate::capture::write(session, held, size, path)
 }
 
 #[cfg(not(feature = "capture"))]
 fn capture(
     _: std::rc::Rc<std::cell::RefCell<roc_gui_wire::session::Session>>,
+    _: roc_gui_view::Held,
     _: gpui::Size<Pixels>,
     _: &str,
 ) -> Result<(), String> {

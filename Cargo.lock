@@ -4178,6 +4178,7 @@ dependencies = [
  "gpui_platform",
  "roc-gui-observe",
  "roc-gui-wire",
+ "unicode-segmentation",
 ]
 
 [[package]]

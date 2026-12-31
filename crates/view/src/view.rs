@@ -1,23 +1,24 @@
 //! The one view of an application.
 
-use crate::look::{self, Surround};
+use crate::look::{Fonts, Theme};
 use crate::observe::{Made, Observed};
-use crate::semantics::{self, Place};
+use crate::part::{Draw, Held, Shared};
+use crate::scroll;
+use crate::semantics::{self, Closed, Place};
+use crate::steps::{Found, Locator};
 use crate::vocabulary;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Element, ElementId, FlexDirection,
-    FocusHandle, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement,
-    KeyDownEvent, LayoutId, ParentElement, Pixels, Render, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, px, rgb,
+    App, Bounds, Context, InteractiveElement, IntoElement, KeyDownEvent, Pixels, Render, Styled,
+    Window, div, px,
 };
 use roc_gui_wire::Result;
-use roc_gui_wire::batch::{Effect, RefOp};
-use roc_gui_wire::event::{self, KeyPress, Modifiers};
+use roc_gui_wire::batch::{Edge, Effect, RefOp};
+use roc_gui_wire::event::{self, KeyPress, Modifiers, kind};
 use roc_gui_wire::keymap;
 use roc_gui_wire::session::Session;
-use roc_gui_wire::tree::{Key, Kind, Node, ROOT, Tree};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use roc_gui_wire::tree::{Changes, Key, Kind, ROOT, Tree};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// What the view leaves to the process that runs it.
@@ -28,18 +29,36 @@ pub trait Host {
     fn settled(&self) {}
     /// The application can't go on. `reason` is a sentence for a developer.
     fn fault(&self, reason: &str, cx: &mut App);
+    /// Whether the person's primary shortcut key is Command, and not Control.
+    /// A browser learns this only when it runs.
+    fn primary_is_command(&self) -> bool;
 }
 
-type Places = Rc<RefCell<HashMap<Key, Place>>>;
+/// What a control tells the program, before it is in the bytes that the
+/// listener asked for.
+pub enum Say {
+    Click(Modifiers),
+    Word(String),
+    Size(u32, u32),
+}
+
+impl Say {
+    fn bytes(self, wanted: u8) -> Vec<u8> {
+        match (self, wanted) {
+            (_, kind::TAP) => Vec::new(),
+            (Self::Click(held), _) => event::click(held),
+            (Self::Word(word), kind::BOOL) => vec![u8::from(word == "true")],
+            (Self::Word(word), _) => word.into_bytes(),
+            (Self::Size(width, height), _) => event::size(width, height),
+        }
+    }
+}
+
+/// Where a revealed element goes in its view, as the wire numbers it.
+const NEAREST: u8 = 3;
 
 pub struct AppView {
-    session: Rc<RefCell<Session>>,
-    host: Rc<dyn Host>,
-    focus: HashMap<Key, FocusHandle>,
-    places: Places,
-    /// How many element trees this view has built.
-    renders: u64,
-    made: Made,
+    pub(crate) shared: Rc<Shared>,
 }
 
 impl AppView {
@@ -49,70 +68,293 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+        Self::open_as(session, host, None, window, cx)
+    }
+
+    /// A view of the same session that shows what another one does, and sends
+    /// the program nothing.
+    pub fn still(
+        session: Rc<RefCell<Session>>,
+        host: Rc<dyn Host>,
+        held: Held,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::open_as(session, host, Some(held), window, cx)
+    }
+
+    fn open_as(
+        session: Rc<RefCell<Session>>,
+        host: Rc<dyn Host>,
+        still: Option<Held>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Every part draws in the colors of the appearance.
+        cx.observe_window_appearance(window, |_, window, _| window.refresh())
             .detach();
-        let mut view = Self {
+        // A window sends its keys to whatever has focus, and to nothing when
+        // nothing has. The view itself has it whenever no control does, so
+        // shortcuts and Tab work from the first frame.
+        let rest = cx.focus_handle();
+        window.focus(&rest, cx);
+        cx.on_focus_lost(window, |view, window, cx| {
+            window.focus(&view.shared.rest, cx);
+        })
+        .detach();
+        let held = still.clone().unwrap_or_default();
+        let shared = Shared {
             session,
             host,
-            focus: HashMap::new(),
-            places: Places::default(),
-            renders: 0,
+            app: cx.weak_entity(),
+            rest,
+            fonts: Fonts::new(cx),
+            still,
+            dark: Cell::new(held.dark),
             made: Made::default(),
+            places: RefCell::new(held.places),
+            handles: RefCell::default(),
+            taken: Cell::default(),
+            focus: RefCell::default(),
+            parts: RefCell::default(),
+            scrolls: RefCell::default(),
+            lists: RefCell::default(),
+            editors: RefCell::default(),
+            images: RefCell::default(),
+            sizes: RefCell::default(),
+            inside: RefCell::default(),
+            hovers: RefCell::default(),
+            cards: RefCell::new(held.cards),
+            gripped: Cell::default(),
+            target: RefCell::default(),
+            scrolling: Cell::default(),
+            held: Cell::default(),
+            opened: Cell::new(held.opened),
+            dialogs: RefCell::default(),
         };
-        view.settle(Ok(()), window, cx);
+        for (key, offset) in held.scrolls {
+            shared.scroll(key).set_offset(offset);
+        }
+        if let Some(key) = held.focus {
+            window.focus(&shared.focus(key, cx), cx);
+        }
+        let mut view = Self {
+            shared: Rc::new(shared),
+        };
+        if view.shared.still.is_none() {
+            view.settle(Ok(()), window, cx);
+        }
         view
     }
 
-    pub fn session(&self) -> &Rc<RefCell<Session>> {
-        &self.session
+    /// What this view knows beyond the tree.
+    pub fn held(&self, window: &Window, cx: &App) -> Held {
+        let shared = &self.shared;
+        Held {
+            focus: shared.focused(window),
+            ring: shared.shows_focus(window),
+            opened: shared.opened.get(),
+            cards: shared.cards.borrow().clone(),
+            places: shared.places.borrow().clone(),
+            scrolls: shared
+                .scrolls
+                .borrow()
+                .iter()
+                .map(|(&key, handle)| (key, handle.offset()))
+                .collect(),
+            lists: shared
+                .lists
+                .borrow()
+                .iter()
+                .map(|(&key, list)| {
+                    let top = list.state.logical_scroll_top();
+                    (key, (top.item_ix, top.offset_in_item))
+                })
+                .collect(),
+            editors: shared
+                .editors
+                .borrow()
+                .iter()
+                .map(|(&key, editor)| (key, editor.read(cx).hold()))
+                .collect::<HashMap<_, _>>(),
+            dark: Some(shared.is_dark(window)),
+        }
     }
 
-    pub fn renders(&self) -> u64 {
-        self.renders
+    pub fn session(&self) -> &Rc<RefCell<Session>> {
+        &self.shared.session
     }
 
     /// Counts the elements of each frame.
     pub fn made(&self) -> &Made {
-        &self.made
+        &self.shared.made
     }
 
     /// Where `key` was last laid out, if it was.
     pub fn place(&self, key: Key) -> Option<Place> {
-        self.places.borrow().get(&key).copied()
+        self.shared.places.borrow().get(&key).copied()
+    }
+
+    /// Whether a list is on its way to a row, which takes it a few frames.
+    pub fn moving(&self) -> bool {
+        self.shared
+            .lists
+            .borrow()
+            .values()
+            .any(crate::list::List::moving)
+    }
+
+    /// Where a person takes hold of `key` to drag it: a split by its divider,
+    /// and anything else anywhere.
+    pub fn handle(&self, key: Key) -> Option<Bounds<Pixels>> {
+        let place = self.place(key)?.bounds;
+        let handles = self.shared.handles.borrow();
+        Some(handles.get(&key).copied().unwrap_or(place))
+    }
+
+    /// Whether typing goes into a text field.
+    pub fn takes_text(&self, window: &Window) -> bool {
+        self.focused(window)
+            .is_some_and(|key| self.shared.editors.borrow().contains_key(&key))
     }
 
     /// The node that holds keyboard focus.
     pub fn focused(&self, window: &Window) -> Option<Key> {
-        self.focus
-            .iter()
-            .find(|(_, handle)| handle.is_focused(window))
-            .map(|(&key, _)| key)
+        self.shared.focused(window)
+    }
+
+    /// Whether `key` shows more when it is opened, and whether it is open.
+    pub fn expanded(&self, key: Key, window: &Window) -> Option<bool> {
+        let session = self.shared.session.borrow();
+        let tag = vocabulary::tag(session.tree().node(key));
+        matches!(tag, "gui-select" | "gui-menu" | "gui-popover")
+            .then(|| self.closed(session.tree(), key, window) == Closed::No)
+    }
+
+    fn closed(&self, tree: &Tree, key: Key, window: &Window) -> Closed {
+        let shows = self.shared.shows_focus(window);
+        let focused = shows.then(|| self.shared.focused(window)).flatten();
+        self.shared.closed(tree, key, focused)
+    }
+
+    /// The elements in sight that a locator finds. What a closed menu holds is
+    /// not there for a person, and so not for a locator.
+    pub fn find(&self, at: &Locator, window: &Window) -> Found {
+        let session = self.shared.session.borrow();
+        let tree = session.tree();
+        at.find(tree, &|key| self.closed(tree, key, window))
+    }
+
+    /// Be dark or light, or as the system says.
+    pub fn set_dark(&mut self, dark: Option<bool>, window: &mut Window) {
+        self.shared.dark.set(dark);
+        window.refresh();
     }
 
     pub fn focus_key(&mut self, key: Key, window: &mut Window, cx: &mut App) {
-        let handle = self
-            .focus
-            .entry(key)
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
-            .clone();
+        let handle = self.shared.focus(key, cx);
         window.focus(&handle, cx);
     }
 
-    /// Route an event to the application and take in what it changed.
-    fn deliver(
+    /// Draw the part that shows `key` again.
+    pub(crate) fn redraw(&mut self, key: Key, cx: &mut Context<Self>) {
+        let session = self.shared.session.borrow();
+        let tree = session.tree();
+        if !tree.contains(key) {
+            return;
+        }
+        match self.shared.part_of(tree, key) {
+            Some(part) => part.update(cx, |_, cx| cx.notify()),
+            None => cx.notify(),
+        }
+    }
+
+    /// Tell the program what happened at `key`, if it listens there.
+    pub(crate) fn say(
         &mut self,
         key: Key,
         name: &str,
-        payload: impl FnOnce(u8) -> Vec<u8>,
+        say: Say,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.shared.still.is_some() {
+            return;
+        }
+        let result = {
+            let mut session = self.shared.session.borrow_mut();
+            let tree = session.tree();
+            if !tree.contains(key) || !tree.node(key).listens(name) {
+                return;
+            }
+            session.deliver(key, name, |kind| say.bytes(kind))
+        };
+        self.settle(result.map(|_| ()), window, cx);
+    }
+
+    /// Give the program what a person typed into the editor at `key`, and then
+    /// show what it made of that.
+    pub(crate) fn edited(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.shared.editors.borrow().get(&key).cloned();
+        let Some(editor) = editor.filter(|editor| !editor.read(cx).is_composing()) else {
+            return;
+        };
+        let text = editor.read(cx).text().to_owned();
         let result = self
+            .shared
             .session
             .borrow_mut()
-            .deliver(key, name, payload)
-            .map(|_| ());
-        self.settle(result, window, cx);
+            .edit(key, "value", "input", &text);
+        self.settle(result.map(|_| ()), window, cx);
+        self.show_value(key, window, cx);
+    }
+
+    /// Show in the editor at `key` what the program has there.
+    fn show_value(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.shared.editors.borrow().get(&key).cloned();
+        let text = {
+            let session = self.shared.session.borrow();
+            let tree = session.tree();
+            tree.contains(key)
+                .then(|| tree.node(key).attr("value").unwrap_or_default().to_owned())
+        };
+        if let (Some(editor), Some(text)) = (editor, text) {
+            editor.update(cx, |editor, cx| editor.show(&text, window, cx));
+        }
+    }
+
+    /// Open the menu or select at a key, or close the one that is open.
+    pub(crate) fn open(&mut self, now: Option<(Key, usize)>, cx: &mut Context<Self>) {
+        let before = self.shared.opened.replace(now);
+        let owner = |opened: Option<(Key, usize)>| opened.map(|(key, _)| key);
+        if let Some(key) = owner(before).filter(|_| owner(before) != owner(now)) {
+            let session = self.shared.session.borrow();
+            let tree = session.tree();
+            if tree.contains(key) {
+                for &child in &tree.node(key).children {
+                    self.shared.hide(tree, child);
+                }
+            }
+        }
+        for key in [owner(before), owner(now)].into_iter().flatten() {
+            self.redraw(key, cx);
+        }
+    }
+
+    /// The list at `key` has been laid out: go on to where it was told to go,
+    /// and ask the program for the rows that are in sight and missing.
+    pub(crate) fn fill_list(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        let (again, wanted) = match self.shared.lists.borrow_mut().get_mut(&key) {
+            Some(list) => (list.correct(), list.wanted()),
+            None => return,
+        };
+        if again {
+            self.redraw(key, cx);
+        }
+        if let Some((start, count)) = wanted {
+            let say = Say::Word(format!("{start} {count}"));
+            self.say(key, "window", say, window, cx);
+        }
     }
 
     /// Take in the changes of the turns so far, then perform their effects.
@@ -121,74 +363,377 @@ impl AppView {
         let result = result.and_then(|()| {
             // A batch that the view refuses is applied already. Stop the
             // session, so that nothing reads its tree as a healthy one.
-            self.take_in()
-                .inspect_err(|reason| self.session.borrow_mut().stop(reason))
+            self.take_in(window, cx)
+                .inspect_err(|reason| self.shared.session.borrow_mut().stop(reason))
         });
         if let Err(reason) = result {
-            self.host.clone().fault(&reason, cx);
+            self.shared.host.clone().fault(&reason, cx);
             return;
         }
-        let effects = self.session.borrow_mut().take_effects();
+        let effects = self.shared.session.borrow_mut().take_effects();
         for effect in effects {
             match effect {
                 Effect::Reference { op, target } => {
-                    if let Some(key) =
-                        target.filter(|&key| self.session.borrow().tree().contains(key))
-                    {
-                        match op {
-                            RefOp::Focus | RefOp::FocusSelect | RefOp::FocusWithoutScroll => {
-                                self.focus_key(key, window, cx)
-                            }
-                            RefOp::Blur => window.blur(cx),
-                            _ => {}
-                        }
+                    let there = |&key: &Key| self.shared.session.borrow().tree().contains(key);
+                    if let Some(key) = target.filter(there) {
+                        self.refer(op, key, window, cx);
                     }
                 }
-                other => self.host.clone().perform(other, cx),
+                other => self.shared.host.clone().perform(other, cx),
             }
         }
-        self.host.settled();
+        self.shared.host.settled();
     }
 
-    fn take_in(&mut self) -> Result<()> {
-        let mut session = self.session.borrow_mut();
+    fn take_in(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let shared = self.shared.clone();
+        let mut session = shared.session.borrow_mut();
         while session.run_opportunity()? {}
         let start = session.recorder().now();
         let changes = session.take_changes();
+        let tree = session.tree();
         for &key in &changes.changed {
-            vocabulary::check(session.tree().node(key))?;
+            vocabulary::check(tree, key)?;
+            vocabulary::check_page(tree, key)?;
         }
-        let mut places = self.places.borrow_mut();
-        for key in &changes.removed {
-            self.focus.remove(key);
-            places.remove(key);
+        for &key in changes.structure.iter().chain(&changes.changed) {
+            if tree.contains(key) {
+                vocabulary::check_inside(tree, key)?;
+                vocabulary::check_page(tree, key)?;
+            }
+        }
+        self.follow_dialogs(tree, &changes, window, cx);
+        for &key in &changes.removed {
+            shared.forget(key);
+        }
+        let mut edited = Vec::new();
+        for &key in &changes.changed {
+            // The source of a picture may be another one now.
+            shared.images.borrow_mut().remove(&key);
+            if shared.editors.borrow().contains_key(&key) {
+                edited.push(key);
+            }
+            if vocabulary::tag(tree.node(key)) == "gui-window" {
+                let title = tree.node(key).attr("title").unwrap_or_default();
+                window.set_window_title(title);
+            }
+        }
+        let moved = changes.moved.iter().filter_map(|&key| tree.parent(key));
+        let stale = changes
+            .changed
+            .iter()
+            .copied()
+            // A part's own size and style belong partly to the part around it.
+            .flat_map(|key| [Some(key), tree.parent(key)])
+            .flatten()
+            .chain(changes.structure.iter().copied())
+            .chain(moved)
+            .filter(|&key| tree.contains(key))
+            .collect::<BTreeSet<_>>();
+        for &key in &stale {
+            match shared.part_of(tree, key) {
+                Some(part) => part.update(cx, |_, cx| cx.notify()),
+                None => cx.notify(),
+            }
+        }
+        // A list keeps the heights of its rows, and these may have others now.
+        for key in stale {
+            let mut row = key;
+            while let Some(parent) = tree.parent(row) {
+                if let Some(list) = shared.lists.borrow().get(&parent)
+                    && let Some(at) = list.index_of(row)
+                {
+                    list.state.remeasure_items(at..at + 1);
+                }
+                row = parent;
+            }
         }
         session.taken_in(start, &changes);
+        drop(session);
+        for key in edited {
+            self.show_value(key, window, cx);
+        }
         Ok(())
     }
 
+    /// Move the focus into a dialog that opened, and back out of one that is
+    /// gone.
+    fn follow_dialogs(
+        &self,
+        tree: &Tree,
+        changes: &Changes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut dialogs = self.shared.dialogs.borrow_mut();
+        let mut back = None;
+        while let Some(&(key, before)) = dialogs.last()
+            && !tree.contains(key)
+        {
+            dialogs.pop();
+            back = Some(before);
+        }
+        dialogs.retain(|&(key, _)| tree.contains(key));
+        if let Some(before) = back {
+            let handle = before.filter(|&key| tree.contains(key)).map_or_else(
+                || self.shared.rest.clone(),
+                |key| self.shared.focus(key, cx),
+            );
+            window.focus(&handle, cx);
+        }
+        for &key in &changes.changed {
+            let known = dialogs.iter().any(|&(dialog, _)| dialog == key);
+            if known || vocabulary::tag(tree.node(key)) != "gui-dialog" {
+                continue;
+            }
+            dialogs.push((key, self.shared.focused(window)));
+            let first = semantics::stops(tree, key, &|_| Closed::No)
+                .first()
+                .copied()
+                .unwrap_or(key);
+            window.focus(&self.shared.focus(first, cx), cx);
+        }
+    }
+
+    /// Do what the program asks of one element.
+    fn refer(&mut self, op: RefOp, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        match op {
+            RefOp::Focus | RefOp::FocusWithoutScroll => {
+                self.focus_key(key, window, cx);
+                if op == RefOp::Focus {
+                    self.reveal_drawn(key, [NEAREST; 2], window, cx);
+                }
+            }
+            RefOp::FocusSelect => {
+                self.focus_key(key, window, cx);
+                let editor = self.shared.editors.borrow().get(&key).cloned();
+                if let Some(editor) = editor {
+                    editor.update(cx, |editor, cx| editor.select_all(window, cx));
+                }
+                self.reveal_drawn(key, [NEAREST; 2], window, cx);
+            }
+            RefOp::Blur => window.focus(&self.shared.rest, cx),
+            RefOp::ApplyValue => self.show_value(key, window, cx),
+            RefOp::IntoView { block, inline, .. } => {
+                self.reveal_drawn(key, [inline, block], window, cx)
+            }
+            RefOp::ScrollTo { top, left, .. } => self.scroll_edge(key, top, left, cx),
+        }
+    }
+
+    fn scroll_edge(&mut self, key: Key, top: Edge, left: Edge, cx: &mut Context<Self>) {
+        let to = |edge, most: Pixels| match edge {
+            Edge::Keep => None,
+            Edge::Start => Some(px(0.)),
+            Edge::End => Some(most),
+            Edge::At(at) => Some(px(at as f32)),
+        };
+        if let Some(list) = self.shared.lists.borrow_mut().get_mut(&key) {
+            let reach = crate::list::List::reach(&list.state);
+            match top {
+                Edge::End => list.go_to_end(),
+                Edge::Start => list.reveal_row(0),
+                _ => {
+                    if let Some(to) = to(top, reach.most) {
+                        list.scroll_by(to - reach.offset);
+                    }
+                }
+            }
+        } else if let Some(editor) = self.shared.editors.borrow().get(&key) {
+            editor.update(cx, |editor, cx| {
+                if let Some(to) = to(top, editor.reach().most) {
+                    editor.scroll_to(to, cx);
+                }
+            });
+        } else {
+            let handle = self.shared.scroll(key);
+            for (across, edge) in [(false, top), (true, left)] {
+                if let Some(to) = to(edge, scroll::reach(&handle, across).most) {
+                    scroll::scroll_to(&handle, across, to);
+                }
+            }
+        }
+        self.redraw(key, cx);
+    }
+
+    /// Bring an element into view, once it is drawn if it is new.
+    fn reveal_drawn(
+        &mut self,
+        key: Key,
+        align: [u8; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shared.places.borrow().contains_key(&key) {
+            self.reveal(key, align, cx);
+            return;
+        }
+        // A row that a list has not drawn has no place until it is in sight.
+        self.reveal(key, align, cx);
+        cx.on_next_frame(window, move |_, window, cx| {
+            // The callbacks run before their frame is drawn.
+            cx.on_next_frame(window, move |view, _, cx| view.reveal(key, align, cx));
+        });
+    }
+
+    /// Scroll whatever is around an element until it is in view. `align` says
+    /// where across and down.
+    fn reveal(&mut self, key: Key, align: [u8; 2], cx: &mut Context<Self>) {
+        let mut stale = Vec::new();
+        {
+            let session = self.shared.session.borrow();
+            let tree = session.tree();
+            if !tree.contains(key) {
+                return;
+            }
+            let mut bounds = self.place(key).map(|place| place.bounds);
+            let mut row = key;
+            while let Some(at) = tree.parent(row) {
+                if let Some(list) = self.shared.lists.borrow_mut().get_mut(&at) {
+                    if let Some(index) = list.index_of(row) {
+                        list.reveal_row(index);
+                        stale.push(at);
+                    }
+                } else if vocabulary::tag(tree.node(at)) == "gui-scroll"
+                    && let Some(bounds) = &mut bounds
+                {
+                    let handle = self.shared.scroll(at);
+                    for (across, align) in [(true, align[0]), (false, align[1])] {
+                        reveal_in(&handle, across, align, bounds);
+                    }
+                    stale.push(at);
+                }
+                row = at;
+            }
+        }
+        for key in stale {
+            self.redraw(key, cx);
+        }
+    }
+
+    /// Take a key press that no control took: a shortcut first, and then Tab,
+    /// which moves the focus.
+    fn key_down(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = self
+            .focused(window)
+            .and_then(|key| self.shared.editors.borrow().get(&key).cloned());
+        // The input method has the keys until it is done.
+        if typing
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).is_composing())
+        {
+            return;
+        }
+        if self.hear(press, typing.is_some(), window, cx) {
+            return;
+        }
+        let held = press.keystroke.modifiers;
+        if press.keystroke.key == "tab" && !(held.control || held.alt || held.platform) {
+            self.step_focus(!held.shift, window, cx);
+            // The browser or window system would move focus on its own.
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    /// The element that has the window to itself: the topmost dialog, if there
+    /// is one.
+    fn scope(&self) -> Key {
+        self.shared
+            .dialogs
+            .borrow()
+            .last()
+            .map_or(ROOT, |&(key, _)| key)
+    }
+
+    /// Move the focus to the next or the previous control in reading order,
+    /// and around at the end.
+    fn step_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let stops = {
+            let session = self.shared.session.borrow();
+            let tree = session.tree();
+            semantics::stops(tree, self.scope(), &|key| self.closed(tree, key, window))
+                .into_iter()
+                .filter(|&key| self.can_stop(tree, key))
+                .collect::<Vec<_>>()
+        };
+        let Some(last) = stops.len().checked_sub(1) else {
+            return;
+        };
+        let now = self
+            .focused(window)
+            .and_then(|key| stops.iter().position(|&stop| stop == key));
+        let next = match (now, forward) {
+            (Some(at), true) if at < last => at + 1,
+            (Some(at), false) if at > 0 => at - 1,
+            (_, true) => 0,
+            (_, false) => last,
+        };
+        self.focus_key(stops[next], window, cx);
+        self.reveal(stops[next], [NEAREST; 2], cx);
+    }
+
+    /// Whether the control is there, and does something with the keyboard.
+    fn can_stop(&self, tree: &Tree, key: Key) -> bool {
+        let places = self.shared.places.borrow();
+        if !places.contains_key(&key) {
+            // A row just out of sight is drawn when it gets the focus.
+            let lists = self.shared.lists.borrow();
+            return std::iter::successors(tree.parent(key), |&key| tree.parent(key))
+                .any(|at| lists.contains_key(&at) && places.contains_key(&at));
+        }
+        match vocabulary::tag(tree.node(key)) {
+            "gui-scroll" => {
+                let handle = self.shared.scroll(key);
+                [true, false]
+                    .iter()
+                    .any(|&across| scroll::reach(&handle, across).most >= px(1.))
+            }
+            "gui-list" => (self.shared.lists.borrow().get(&key))
+                .is_some_and(|list| crate::list::List::reach(&list.state).most >= px(1.)),
+            _ => true,
+        }
+    }
+
     /// Offer a key press to the shortcuts of the whole window, the most
-    /// recently mounted first.
-    fn hear(&mut self, press: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// recently mounted first. Answers whether one took it. While a person is
+    /// `typing`, a key that types is not a shortcut.
+    fn hear(
+        &mut self,
+        press: &KeyDownEvent,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let pressed = modifiers(&press.keystroke.modifiers);
         let key = wire_key(&press.keystroke);
+        let command = self.shared.host.primary_is_command();
+        let types =
+            typing && key.chars().count() == 1 && !(pressed.ctrl || pressed.alt || pressed.meta);
+        if types || self.shared.still.is_some() {
+            return false;
+        }
+        let scope = self.scope();
         let heard = {
-            let session = self.session.borrow();
+            let session = self.shared.session.borrow();
             let tree = session.tree();
+            let within = |key| {
+                std::iter::successors(Some(key), |&key| tree.parent(key)).any(|at| at == scope)
+            };
             tree.document_key_listeners("keydown")
+                .filter(|&(at, ..)| within(at))
                 .find_map(|(at, node, listener)| {
                     let entries = keymap::decode(tree.node(at).attr("keymap-down")?).ok()?;
                     let entry = entries.into_iter().find(|entry| match &entry.chord {
-                        Some(chord) => {
-                            keymap::hears(chord, &key, pressed, cfg!(target_os = "macos"))
-                        }
+                        _ if entry.outside_text && typing => false,
+                        Some(chord) => keymap::hears(chord, &key, pressed, command),
                         None => true,
                     })?;
                     Some((node, listener, entry))
                 })
         };
         let Some((node, listener, entry)) = heard else {
-            return;
+            return false;
         };
         let chord = entry.chord.unwrap_or_else(|| event::Chord {
             key: key.clone(),
@@ -207,167 +752,74 @@ impl AppView {
             cx.stop_propagation();
         }
         let result = self
+            .shared
             .session
             .borrow_mut()
             .event(node, listener.handler, &payload);
         self.settle(result, window, cx);
-        cx.notify();
+        true
     }
+}
 
-    fn element(
-        &mut self,
-        tree: &Tree,
-        key: Key,
-        surround: Surround,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let node = tree.node(key);
-        let tag = match &node.kind {
-            Kind::Element(tag) => tag.as_str(),
-            Kind::Text => return Some(SharedString::from(&node.text).into_any_element()),
-            Kind::Comment => return None,
-        };
-        let base = div().id(ElementId::Integer(key as u64));
-        let element = match tag {
-            "gui-row" => self.container(base, tree, key, FlexDirection::Row, surround, cx),
-            "gui-text" => look::apply(base, node, surround, FlexDirection::Row, true)
-                .child(SharedString::from(tree.caption(key))),
-            "gui-button" => self.button(base, tree, key, surround, cx),
-            "gui-shortcut" => return None,
-            _ => self.container(base, tree, key, FlexDirection::Column, surround, cx),
-        };
-        Some(self.described(element, tree, key, node))
+/// Scroll one view until `bounds` is in it, and move `bounds` along.
+fn reveal_in(handle: &gpui::ScrollHandle, across: bool, align: u8, bounds: &mut Bounds<Pixels>) {
+    let view = handle.bounds();
+    let (low, high, start, end) = if across {
+        (bounds.left(), bounds.right(), view.left(), view.right())
+    } else {
+        (bounds.top(), bounds.bottom(), view.top(), view.bottom())
+    };
+    let (before, after) = (low - start, high - end);
+    let by = match align {
+        0 => before,
+        1 => (before + after) / 2.,
+        2 => after,
+        _ if before < px(0.) => before,
+        // Its start matters more than its end when it is too large.
+        _ => after.min(before).max(px(0.)),
+    };
+    let from = scroll::reach(handle, across).offset;
+    scroll::scroll_to(handle, across, from + by);
+    let moved = scroll::reach(handle, across).offset - from;
+    if across {
+        bounds.origin.x -= moved;
+    } else {
+        bounds.origin.y -= moved;
     }
+}
 
-    fn container(
-        &mut self,
-        base: Stateful<Div>,
-        tree: &Tree,
-        key: Key,
-        direction: FlexDirection,
-        surround: Surround,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let node = tree.node(key);
-        let mut element = look::apply(base, node, surround, direction, true);
-        for &child in &node.children {
-            element = element.children(self.element(tree, child, surround, cx));
-        }
-        element
-    }
-
-    fn button(
-        &mut self,
-        base: Stateful<Div>,
-        tree: &Tree,
-        key: Key,
-        surround: Surround,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let node = tree.node(key);
-        let enabled = semantics::enabled(node);
-        let mut element = look::apply(
-            look::button(base, surround, enabled, node),
-            node,
-            surround,
-            FlexDirection::Row,
-            enabled,
-        )
-        .child(SharedString::from(tree.caption(key)));
-        if enabled {
-            let handle = self
-                .focus
-                .entry(key)
-                .or_insert_with(|| cx.focus_handle().tab_stop(true))
-                .clone();
-            element = element
-                .track_focus(&handle)
-                .focus_visible(|style| style.border_color(rgb(0x0a84ff)))
-                .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
-                    let held = modifiers(&click.modifiers());
-                    this.deliver(
-                        key,
-                        "click",
-                        |kind| {
-                            if kind == event::kind::CLICK {
-                                event::click(held)
-                            } else {
-                                Vec::new()
-                            }
-                        },
-                        window,
-                        cx,
-                    );
-                    cx.notify();
-                }));
-        }
-        element
-    }
-
-    /// Give the element its accessible role and name, and record its place.
-    fn described(&self, element: Stateful<Div>, tree: &Tree, key: Key, node: &Node) -> AnyElement {
-        let Some(known) = semantics::element(node) else {
-            return element.into_any_element();
-        };
-        self.made.add(known.tag);
-        let name = semantics::name(tree, key);
-        // A group with no name says nothing to a person.
-        let element = match known.role {
-            Some(Role::Group) if name.is_empty() => element,
-            Some(role) => element.role(role).aria_label(SharedString::from(name)),
-            None => element,
-        };
-        Placed {
-            key,
-            places: self.places.clone(),
-            child: element.into_any_element(),
-        }
-        .into_any_element()
+impl Drop for AppView {
+    /// Parts and editors know what they share, which knows them.
+    fn drop(&mut self) {
+        self.shared.parts.borrow_mut().clear();
+        self.shared.editors.borrow_mut().clear();
     }
 }
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.renders += 1;
-        self.made.begin();
-        let drawing = self.session.borrow().recorder().begin_frame();
+        let theme = Theme::new(self.shared.is_dark(window));
+        let session = self.shared.session.borrow();
+        self.shared.made.begin();
+        let drawing = session.recorder().begin_frame();
         let began = drawing.as_ref().map_or(0, |drawing| drawing.now());
-        let dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
-        let surround = Surround { dark };
-        let session = self.session.clone();
-        let session = session.borrow();
         let tree = session.tree();
-        let (paper, ink) = if dark {
-            (0x1c1c1e, 0xf2f2f7)
-        } else {
-            (0xffffff, 0x1c1c1e)
-        };
-        let mut root = div()
+        let root = div()
             .id("app")
+            .track_focus(&self.shared.rest)
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(paper))
-            .text_color(rgb(ink))
+            .bg(theme.paper)
+            .text_color(theme.ink)
             .text_size(px(14.))
-            .on_key_down(
-                cx.listener(|this, press: &KeyDownEvent, window, cx| this.hear(press, window, cx)),
-            );
-        for &child in &tree.node(ROOT).children {
-            let is_window =
-                matches!(&tree.node(child).kind, Kind::Element(tag) if tag == "gui-window");
-            if let Some(element) = self.element(tree, child, surround, cx) {
-                root = if is_window {
-                    root.child(div().size_full().flex().flex_col().child(element))
-                } else {
-                    root.child(element)
-                };
-            }
-        }
-        Observed::new(root, drawing, &self.made, began)
+            .font_family(self.shared.fonts.text.clone())
+            .on_key_down(cx.listener(|this, press: &KeyDownEvent, window, cx| {
+                this.key_down(press, window, cx)
+            }));
+        let children = tree.node(ROOT).children.to_vec();
+        let root = Draw::new(&self.shared, tree, window).root(root, &children, cx);
+        Observed::new(root, drawing, &self.shared.made, began)
     }
 }
 
@@ -436,61 +888,5 @@ fn wire_key(stroke: &gpui::Keystroke) -> String {
             key.to_uppercase()
         }
         key => key.to_owned(),
-    }
-}
-
-/// Records where its child was laid out.
-struct Placed {
-    key: Key,
-    places: Places,
-    child: AnyElement,
-}
-
-impl Element for Placed {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        (): &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.places.borrow_mut().insert(self.key, Place { bounds });
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        (): &mut (),
-        (): &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
     }
 }

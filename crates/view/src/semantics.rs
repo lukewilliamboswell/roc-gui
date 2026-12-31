@@ -3,7 +3,7 @@
 
 use crate::vocabulary::{self, Element};
 use gpui::{Bounds, Pixels};
-use roc_gui_wire::tree::{Key, Kind, Node, ROOT, Tree};
+use roc_gui_wire::tree::{Key, Kind, Node, Tree};
 
 pub fn element(node: &Node) -> Option<&'static Element> {
     match &node.kind {
@@ -12,13 +12,41 @@ pub fn element(node: &Node) -> Option<&'static Element> {
     }
 }
 
-/// The accessible name: a label, or else the text the node shows.
+/// All the text inside a node.
+pub fn text(tree: &Tree, key: Key) -> String {
+    let node = tree.node(key);
+    let mut out = node.text.clone();
+    for &child in &node.children {
+        if matches!(tree.node(child).kind, Kind::Text | Kind::Element(_)) {
+            out.push_str(&text(tree, child));
+        }
+    }
+    out
+}
+
+/// The accessible name: a label, or else the text that a control shows. A
+/// container has only the name it is given.
 pub fn name(tree: &Tree, key: Key) -> String {
     let node = tree.node(key);
-    match node.attr("label").or_else(|| node.attr("title")) {
+    let given = ["label", "title", "caption"]
+        .iter()
+        .find_map(|name| node.attr(name));
+    match given {
         Some(label) => label.to_owned(),
-        None => tree.caption(key),
+        None if element(node).is_some_and(|known| known.named_by_text) => text(tree, key),
+        None => String::new(),
     }
+}
+
+/// What a control is set to: its text, number, size or choice, or whether it
+/// is on.
+pub fn value(node: &Node) -> Option<&str> {
+    if vocabulary::tag(node) == "gui-split" {
+        return node.attr("size");
+    }
+    ["value", "checked", "pressed"]
+        .iter()
+        .find_map(|name| node.attr(name))
 }
 
 /// Whether a person can act on the node.
@@ -26,50 +54,37 @@ pub fn enabled(node: &Node) -> bool {
     node.attr("enabled") != Some("false")
 }
 
-/// Every element with this role and name, in document order.
-pub fn find(tree: &Tree, role: &str, wanted: &str) -> Vec<Key> {
+/// The controls inside `scope` that keyboard focus can rest on, in reading
+/// order. `closed` says which children of a node are out of sight.
+pub fn stops(tree: &Tree, scope: Key, closed: &dyn Fn(Key) -> Closed) -> Vec<Key> {
     let mut found = Vec::new();
-    let mut pending = vec![ROOT];
+    let mut pending = vec![scope];
     while let Some(key) = pending.pop() {
         let node = tree.node(key);
-        if element(node).is_some_and(|known| known.role_name == role) && name(tree, key) == wanted {
+        if element(node).is_some_and(|known| known.focusable) && enabled(node) {
             found.push(key);
         }
-        pending.extend(node.children.iter().rev());
+        pending.extend(open_children(tree, key, closed(key)).into_iter().rev());
     }
     found
 }
 
-/// The tree as indented text, for comparing two runs. It names no wire ids,
-/// so equal trees from different command streams print the same.
-pub fn dump(tree: &Tree) -> String {
-    fn walk(tree: &Tree, key: Key, depth: usize, out: &mut String) {
-        let node = tree.node(key);
-        let indent = "  ".repeat(depth);
-        match &node.kind {
-            Kind::Element(tag) => {
-                out.push_str(&format!("{indent}{tag}"));
-                for (name, value) in &node.attrs {
-                    out.push_str(&format!(" {name}={value:?}"));
-                }
-                for name in node.events() {
-                    out.push_str(&format!(" on:{name}"));
-                }
-                out.push('\n');
-            }
-            Kind::Text => out.push_str(&format!("{indent}{:?}\n", node.text)),
-            // Comments are the engine's own place markers.
-            Kind::Comment => return,
-        }
-        for &child in &node.children {
-            walk(tree, child, depth + 1, out);
-        }
+/// The children of a node that are in sight.
+pub fn open_children(tree: &Tree, key: Key, closed: Closed) -> Vec<Key> {
+    match closed {
+        Closed::No => tree.node(key).children.to_vec(),
+        Closed::AfterFirst => vocabulary::elements(tree, key).take(1).collect(),
+        Closed::All => Vec::new(),
     }
-    let mut out = String::new();
-    for &child in &tree.node(ROOT).children {
-        walk(tree, child, 0, &mut out);
-    }
-    out
+}
+
+/// Which children of a node are out of sight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Closed {
+    No,
+    /// All but the first, which is what a popover is beside.
+    AfterFirst,
+    All,
 }
 
 /// Where a node was last laid out.

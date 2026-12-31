@@ -24,18 +24,35 @@ pub struct Made(Rc<Counts>);
 struct Counts {
     frame: RefCell<BTreeMap<&'static str, usize>>,
     most: Cell<usize>,
+    views: Cell<usize>,
+    most_views: Cell<usize>,
 }
 
 impl Made {
     /// A new frame starts from nothing.
     pub fn begin(&self) {
         self.0.frame.borrow_mut().clear();
+        self.0.views.set(0);
     }
 
     pub fn add(&self, tag: &'static str) {
         let mut frame = self.0.frame.borrow_mut();
         *frame.entry(tag).or_default() += 1;
         self.0.most.set(self.0.most.get().max(frame.values().sum()));
+    }
+
+    /// A part of the view draws in this frame, instead of being replayed.
+    pub fn add_view(&self) {
+        self.0.views.set(self.0.views.get() + 1);
+        self.0
+            .most_views
+            .set(self.0.most_views.get().max(self.0.views.get()));
+    }
+
+    /// The most views that one frame drew since the last `forget`: the
+    /// application's own and its parts.
+    pub fn most_views(&self) -> usize {
+        self.0.most_views.get()
     }
 
     /// The most elements that one frame made since the last `forget`.
@@ -45,6 +62,7 @@ impl Made {
 
     pub fn forget(&self) {
         self.0.most.set(0);
+        self.0.most_views.set(0);
     }
 }
 
