@@ -1,121 +1,143 @@
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../../platform/main.roc" }
 
-import pf.Gui
+import pf.App
+import pf.Color
+import pf.Grants
+import pf.Shape
+import pf.Signals exposing [Signal]
+import pf.SignalsUi as Ui
 
-## A service and the latencies it last reported, in milliseconds.
-Service : { id : U64, name : Str, samples : List(U32) }
+## A dashboard of services, each with its last 48 latencies drawn as bars. The
+## bars fill the width that the window gives them, which the canvases report.
+grants : Grants.Config
+grants = Grants.none
 
-## `width` is the width, inside its border, the window last laid a sparkline
-## out at, or zero before it has. Every sparkline fills the same column, so
-## they share it.
-State : { services : List(Service), width : U32 }
+main : App.Program(_)
+main = Signals.program_store(
+	{ storage_keys: ["rows"] },
+	|boot| store.with_initial(cells.services, services(U64.from_str(App.boot_storage(boot, "rows") ?? "") ?? 100)),
+	|_| view,
+)
 
-samples_per_line : U64
-samples_per_line = 48
+Dashboard := [Dashboard]
 
-## Latencies that rise and fall with the service's number, so every line has
-## a shape of its own and every run draws the same lines.
-latencies : U64 -> List(U32)
-latencies = |id| {
-	var $samples = []
-	var $index = 0.U64
-	while $index < samples_per_line {
-		phase = (id * 7 + $index * 5) % 40
-		rise = if phase < 20 phase else 40 - phase
-		$samples = $samples.append(U64.to_u32_wrap(12 + rise * 3 + (id % 9)))
-		$index = $index + 1
-	}
-	$samples
+## The latencies of one service in milliseconds, the newest last.
+Samples : List(U32)
+
+store = Signals.store(
+	Dashboard.Dashboard,
+	{
+		services: Signals.ordered_table(Signals.OrderedTable.empty({})),
+		width: Signals.cell(480.U32),
+	}.Signals.Cells,
+)
+
+cells : { services : Signals.Cell(_, Signals.OrderedTable(U64, Samples)), width : Signals.Cell(_, U32) }
+cells = store.cells()
+
+say = |text| Signals.const(text)
+
+view : Signals.Elem(Signals.StoreRoot(_))
+view =
+	Ui.window(
+		{ title: say("Service latency"), width: 760, height: 560, style: { padding: 16, gap: 12 } },
+		[
+			Ui.text(cells.services.signal().map(|all| "${all.len().to_str()} services"), {}),
+			Ui.list(
+				{ label: say("Services"), row_height: 44, style: { grow: Bool.True, gap: 0, border_width: 1, border_color: rim, radius: 6 } },
+				[Signals.ordered_view(cells.services, { window: Signals.const(Signals.every_row) }, service)],
+			),
+		],
+	)
+
+## Every canvas reports, and all are as wide. A write wakes each line, so only
+## a new width is one.
+measured = Signals.handle_by(cells.width.signal(), |width, size| if (size.width == width) [] else [cells.width.set(size.width)])
+
+service = |id, samples| {
+	name = id.map(|n| "service-${n.to_str()}")
+	Ui.row(
+		{ style: { height: Px(44), align: Center, gap: 12, padding_left: Px(12), padding_right: Px(16), border_bottom: Px(1), border_color: rim } },
+		[
+			Ui.text(name, { style: { width: Px(110) } }),
+			Ui.canvas(
+				{ samples: samples.signal(), width: cells.width.signal() }.Signal.map(|now| bars(now.samples, now.width)),
+				{
+					label: name.map(|it| "Latency of ${it}"),
+					on_size: Handled(measured),
+					style: { grow: Bool.True, height: Px(line_height) },
+				},
+			),
+			Ui.text(samples.signal().map(|all| "${(all.last() ?? 0).to_str()} ms"), { style: { width: Px(52), text_align: End } }),
+			Ui.button(
+				say("Probe"),
+				{
+					label: name.map(|it| "Probe ${it}"),
+					on_press: samples.update(probe),
+					style: { height: Px(24), padding_top: Px(0), padding_bottom: Px(0), font_size: 12 },
+				},
+			),
+		],
+	)
 }
 
-services : U64 -> List(Service)
-services = |count| {
-	var $services = []
-	var $id = 1.U64
-	while $id <= count {
-		$services = $services.append({ id: $id, name: "service-${$id.to_str()}", samples: latencies($id) })
-		$id = $id + 1
-	}
-	$services
-}
+rim : Color.Color
+rim = Color.adaptive(0xe4e4e8, 0x3a3a3c)
+
+per_line : U64
+per_line = 48
 
 line_height : U32
-line_height = 28
-
-## The width a sparkline is drawn for before the window has laid it out.
-start_width : U32
-start_width = 480
+line_height = 30
 
 ceiling : U32
 ceiling = 90
 
-## One bar per sample, spread across the width the sparkline was laid out at,
-## the newest at the right.
-bars : Service, U32 -> List(Gui.CanvasPrimitive)
-bars = |service, laid_out| {
-	width = if laid_out == 0 start_width else laid_out
-	pitch = width / U64.to_u32_wrap(samples_per_line)
-	mark = if pitch > 1 pitch - 1 else 1
-	service.samples.map_with_index(
-		|latency, index| {
-			height = (if latency > ceiling ceiling else latency) * line_height / ceiling
-			x = width - (U64.to_u32_wrap(samples_per_line - index) * pitch)
-			Gui.rectangle({
-				key: index + 1,
-				label: "Sample ${index.to_str()}",
-				x: U32.to_i32_wrap(x),
-				y: U32.to_i32_wrap(line_height - height),
-				width: mark,
+## Latencies that rise and fall with the service's number, so that each line
+## has its own shape and each run draws the same lines.
+latency : U64, U64 -> U32
+latency = |id, at| {
+	phase = (id * 7 + at * 5) % 40
+	rise = if (phase < 20) phase else 40 - phase
+	(12 + rise * 3 + id % 9).to_u32_wrap()
+}
+
+services : U64 -> Signals.OrderedTable(U64, Samples)
+services = |count| {
+	var $all = List.with_capacity(count)
+	var $id = 1.U64
+	while $id <= count {
+		$all = $all.append({ key: $id, row: List.repeat({}, per_line).map_with_index(|_, at| latency($id, at)) })
+		$id = $id + 1
+	}
+	Signals.OrderedTable.from_list($all) ?? crash "each service has its own number"
+}
+
+## The oldest sample makes room for a new one.
+probe : Samples -> Samples
+probe = |samples| {
+	last = samples.last() ?? 0
+	samples.drop_first(1).append(if (last > 60) last - 41 else last + 17)
+}
+
+## One bar for each sample, the newest at the right.
+bars : Samples, U32 -> List(Shape.Shape)
+bars = |samples, width| {
+	pitch = (width // per_line.to_u32_wrap()).max(2)
+	samples.map_with_index(
+		|sample, at| {
+			height = sample.min(ceiling) * line_height // ceiling
+			Shape.rect({
+				key: at.to_str(),
+				x: (at.to_u32_wrap() * pitch).to_i32_wrap(),
+				y: (line_height - height).to_i32_wrap(),
+				width: pitch - 1,
 				height,
-				fill: if latency >= 60 0xE07A5F else 0x81B29A,
+				fill: if (sample >= 60) Color.adaptive(0xc8553d, 0xe07a5f) else Color.adaptive(0x3d8b6d, 0x81b29a),
 			})
 		},
 	)
 }
 
-line : Service, U32 -> Gui.Elem(State)
-line = |service, width| Gui.row(
-	{ label: "Service ${service.name}", width: Fill, padding: 0, gap: 12, align: Center },
-	[
-		Gui.row({ width: Px(120), min_width: Px(120), padding: 0, gap: 0 }, [Gui.text(service.name)]),
-		Gui.canvas({
-			label: "Latency ${service.name}",
-			primitives: bars(service, width),
-			on_pointer: |_, _| Gui.Action.none(),
-			on_size: Some(|current, laid_out| if laid_out.width == current.width Gui.Action.none() else Gui.Action.update({ ..current, width: laid_out.width })),
-			width: Fill,
-			grow: True,
-			height: Px(line_height + 2),
-			min_width: Px(96),
-			min_height: Px(line_height + 2),
-			bg: 0x10181C,
-			border_color: 0x263238,
-			border_width: 1,
-		}),
-	],
-)
-
-size_button : U64 -> Gui.Elem(State)
-size_button = |count| Gui.button({
-	caption: "${count.to_str()} services",
-	label: "Show ${count.to_str()} services",
-	on_press: |current, _| Gui.Action.update({ ..current, services: services(count) }),
-})
-
-render : State -> Gui.Elem(State)
-render = |state| Gui.col(
-	{ label: "Service latency", width: Fill, height: Fill, padding: 12, gap: 8, font_size: 13, bg: 0x0B1114, fg: 0xE6EEF0 },
-	[
-		Gui.row({ label: "Sizes", padding: 0, gap: 8 }, [size_button(10), size_button(100), size_button(1000)]),
-		Gui.scroll({
-			label: "Services",
-			width: Fill,
-			height: Fill,
-			grow: True,
-			content: Gui.col({ width: Fill, padding: 0, gap: 4 }, state.services.map(|service| line(service, state.width))),
-		}),
-	],
-)
-
-main : Gui.Program(State)
-main = Gui.run({ init: |_access| { services: [], width: 0 }, render, window: { title: "Service latency", width: 1000, height: 700 } })
+expect probe([1, 2, 3]) == [2, 3, 20]
+expect bars([90, 45], 480).map(Shape.key) == ["0", "1"]

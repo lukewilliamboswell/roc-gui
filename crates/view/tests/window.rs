@@ -68,6 +68,25 @@ fn a_shortcut_works_after_the_focused_control_is_gone() {
     assert_eq!(heard(&bench), [30, 40]);
 }
 
+/// Undo and redo: each is disabled by the press that gives it the focus, and
+/// enables the other.
+#[test]
+fn a_shortcut_works_after_the_focused_control_is_disabled() {
+    let mut bench = Bench::new(&page("pa-----1:x"), |_, handler, _| {
+        let mut out = Commands::new();
+        if handler < 40 {
+            out.attr(handler, "enabled", Some("false"))
+                .attr(30 - handler, "enabled", None);
+        }
+        out
+    });
+    for id in [10, 20] {
+        bench.click(id);
+    }
+    bench.press("x");
+    assert_eq!(heard(&bench), [10, 20, 40]);
+}
+
 #[test]
 fn tab_moves_through_the_enabled_controls_and_around() {
     let mut bench = bench(false, "pa-----1:x");
@@ -89,4 +108,23 @@ fn the_host_says_which_key_is_primary() {
         bench.press(right);
         assert_eq!(heard(&bench), [40], "{right} is primary");
     }
+}
+
+/// A wide blue picture that covers the window, though it only says to grow.
+#[test]
+fn a_picture_that_grows_fills_its_room() {
+    const BLUE: &str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSIxMCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjEwIiBmaWxsPSIjMDAwMGZmIi8+PC9zdmc+";
+    let mut out = Commands::new();
+    out.element(1, 0, 0, "gui-window")
+        .attr(1, "bg", Some("#ff0000"))
+        .element(2, 1, 0, "gui-image")
+        .attr(2, "label", Some("Blue"))
+        .attr(2, "source", Some(BLUE))
+        .attr(2, "fit", Some("cover"))
+        .attr(2, "grow", Some("true"));
+    let mut bench = Bench::new(&out, |_, _, _| Commands::new());
+    bench.draw();
+    let image = bench.cx.capture_screenshot(bench.window.into()).unwrap();
+    let corner = image.pixels().last().unwrap();
+    assert_eq!((corner[0], corner[1], corner[2]), (255, 0, 0));
 }

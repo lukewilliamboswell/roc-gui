@@ -1,107 +1,78 @@
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../../platform/main.roc" }
 
-import pf.Gui
+import pf.App
+import pf.Grants
+import pf.Input
+import pf.Tea
+import pf.TeaUi as Ui
+import Log
 
-## The list either holds every row as an item, or holds a row count and builds
-## rows on demand. Both are the production list; the second is what an
-## application whose rows are data it has not loaded yet would use.
-State : { rows : List(U64), provided : U64, on_demand : Bool, selected : U64, jump : [None, Some(Gui.ScrollRequest)] }
+## A log of up to millions of entries. The list has only the page of them that
+## it asked for. `virtual-list-signals` is the same application written with
+## cells.
+Model : { count : U64, page : Input.Window, selected : Log.Selected }
 
-make_rows = |count| {
-	var $rows = []
-	for _ in List.repeat({}, count) {
-		$rows = $rows.append($rows.len())
+Msg : [Page(Input.Window), Select(U64), Step([Up, Down, First, Last])]
+
+grants : Grants.Config
+grants = Grants.none
+
+main : Tea.Program(Model, Msg)
+main = Tea.program_boot({ storage_keys: [Log.size_key] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+
+init : App.Boot -> (Model, Tea.Cmd(Msg))
+init = |boot| ({ count: Log.size(App.boot_storage(boot, Log.size_key)), page: Log.first_page, selected: Nothing }, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| {
+	next = match msg {
+		Page(page) => { ..model, page }
+		Select(at) => { ..model, selected: At(at) }
+		Step(way) => { ..model, selected: Log.step(model.selected, way, model.count) }
 	}
-	$rows
+	(next, Tea.none())
 }
 
-row_button : U64 -> Gui.Elem(State)
-row_button = |row| Gui.button({ caption: "Virtual row ${row.to_str()}", label: "Select virtual row ${row.to_str()}", on_press: |current, _| Gui.Action.update({ ..current, selected: row }) })
-
-load = |count| Gui.button({ caption: "Load ${count.to_str()} rows", label: "Load ${count.to_str()} rows", on_press: |_, _| Gui.Action.update({ rows: make_rows(count), provided: 0, on_demand: False, selected: count, jump: None }) })
-
-provide = |count| Gui.button({ caption: "Provide ${count.to_str()} rows", label: "Provide ${count.to_str()} rows", on_press: |_, _| Gui.Action.update({ rows: [], provided: count, on_demand: True, selected: count, jump: None }) })
-
-rows_list = |state| if state.on_demand {
-	Gui.virtual_rows({ label: "Rows", row_height: 28, count: state.provided, render_row: row_button, scroll_to: state.jump })
-} else {
-	Gui.virtual_list({ label: "Rows", row_height: 28, items: state.rows.map(|row| { key: row, content: row_button(row) }) })
-}
-
-## How many rows the list holds, whichever way it holds them.
-total : State -> U64
-total = |state| if state.on_demand state.provided else state.rows.len()
-
-## Select a row and, for rows produced on demand, bring it into view. A new
-## serial moves the list even to the row it last moved to.
-select : State, U64 -> Gui.Action(State)
-select = |state, row| {
-	serial = match state.jump {
-		None => 0
-		Some(previous) => previous.serial + 1
-	}
-	jump = if state.on_demand Some({ row, align: Nearest, serial }) else state.jump
-	Gui.Action.update({ ..state, selected: row, jump })
-}
-
-## The keyboard moves the selection one row, or to either end, wherever focus
-## is. Nothing is selected until the first move, which starts at the end it
-## moves from.
-step : State, [Next, Previous, First, Last] -> Gui.Action(State)
-step = |state, move| {
-	count = total(state)
-	chosen = state.selected < count
-	if count == 0 {
-		Gui.Action.none()
-	} else {
-		row = match move {
-			Next => if !chosen 0 else if state.selected + 1 < count state.selected + 1 else state.selected
-			Previous => if !chosen count - 1 else if state.selected > 0 state.selected - 1 else 0
-			First => 0
-			Last => count - 1
-		}
-		select(state, row)
-	}
-}
-
-navigation : List(Gui.Shortcut(State))
-navigation = [
-	{ keys: "down", on_press: |current, _| step(current, Next) },
-	{ keys: "up", on_press: |current, _| step(current, Previous) },
-	{ keys: "home", on_press: |current, _| step(current, First) },
-	{ keys: "end", on_press: |current, _| step(current, Last) },
-]
-
-render = |state| Gui.col(
-	{ width: Fill, height: Fill, grow: True },
-	[
-		Gui.row({}, [load(100), load(1000), load(10000)]),
-		Gui.row(
-			{},
-			[
-				provide(10000),
-				provide(100000),
-				provide(1000000),
-				Gui.button({
-					caption: "Jump to last row",
-					label: "Jump to last row",
-					on_press: |current, _| if current.on_demand and current.provided > 0 {
-						serial = match current.jump {
-							None => 0
-							Some(previous) => previous.serial + 1
-						}
-						Gui.Action.update({ ..current, jump: Some({ row: current.provided - 1, align: End, serial }) })
-					} else {
-						Gui.Action.none()
+view : Model -> Tea.View(Msg)
+view = |{ count, page, selected }|
+	Ui.window(
+		{ title: "Log", width: 720, height: 560, style: Log.page },
+		[
+			Ui.row(
+				{ style: { align: Center } },
+				[
+					Ui.button("First", { on_press: Step(First) }),
+					Ui.button("Last", { on_press: Step(Last) }),
+					Ui.text(Log.total(count), { style: { grow: Bool.True } }),
+					Ui.text(Log.words(selected), { style: Log.quiet }),
+				],
+			),
+			Ui.list(
+				{
+					label: "Entries",
+					page: Page({ start: page.start, count }),
+					on_window: Handled(|now| Page(now)),
+					reveal: match selected {
+						Nothing => Nowhere
+						At(at) => Row(at)
 					},
-				}),
-			],
-		),
-		Gui.text("Rows: ${total(state).to_str()}"),
-		Gui.text("Selected: ${state.selected.to_str()}"),
-		rows_list(state),
-	],
-).shortcuts(navigation)
+					style: Log.frame,
+				},
+				Log.places(page, count).map(|at| entry(at, selected == At(at))),
+			),
+			Ui.shortcut([Input.plain("ArrowUp").with_alt()], Step(Up)),
+			Ui.shortcut([Input.plain("ArrowDown").with_alt()], Step(Down)),
+		],
+	)
 
-main : Gui.Program(State)
-main = Gui.run({ init: |_access| { rows: [], provided: 0, on_demand: False, selected: 0, jump: None }, render })
+entry : U64, Bool -> Tea.View(Msg)
+entry = |at, selected|
+	Ui.row(
+		{ key: Key(at.to_str()), style: Log.row(selected) },
+		[
+			Ui.text(Log.time(at), { style: Log.clock }),
+			Ui.text(Log.name(at), {}),
+			Ui.text(Log.message(at), { style: Log.said }),
+			Ui.button("Select", { label: "Select ${Log.name(at)}", on_press: Select(at), style: Log.small }),
+		],
+	)

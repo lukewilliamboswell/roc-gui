@@ -1,0 +1,21 @@
+(test "todos are filtered by whether they are done"
+  (steps
+    (expect-disabled (button "Remove done") true)
+    (click (checkbox "Return the books"))
+    (expect-visible (text "2 of 3 open"))
+    (press "alt+2")
+    (expect-absent (checkbox "Return the books"))
+    (expect-visible (checkbox "Water the plants"))
+    (press "alt+3")
+    (expect-value (checkbox "Return the books") "true")
+    (expect-absent (checkbox "Water the plants"))
+    ; One that is open again leaves the list of those that are done.
+    (click (checkbox "Return the books"))
+    (expect-visible (text "Nothing here"))
+    (click (tab "All"))
+    (click (checkbox "Call the garage"))
+    (click (button "Remove done"))
+    (expect-absent (checkbox "Call the garage"))
+    (expect-visible (text "2 of 2 open"))
+    (press "ctrl+n")
+    (expect-focused (textbox "New todo"))))
