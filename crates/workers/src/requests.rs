@@ -290,6 +290,7 @@ impl Workers {
             instance,
             is_preparing: AtomicBool::new(false),
             asked: Mutex::default(),
+            aside: Mutex::default(),
             read: Mutex::default(),
             built: AtomicU64::new(0),
             random: AtomicU64::new(0),
@@ -697,6 +698,8 @@ pub(crate) struct Attempt {
     pub(crate) is_preparing: AtomicBool,
     /// The reading that the job has asked for and not waited for.
     pub(crate) asked: Mutex<Option<crate::calls::Asked>>,
+    /// What another service keeps between two calls of the job.
+    pub(crate) aside: Mutex<Option<Box<dyn std::any::Any + Send>>>,
     /// What the last reading gave.
     pub(crate) read: Mutex<Vec<u8>>,
     /// Bytes that it has written to files.

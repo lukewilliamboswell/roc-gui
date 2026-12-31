@@ -1,0 +1,22 @@
+(test "the application starts with its facts and hears of changes"
+  (setup
+    (storage "note" "an old note")
+    (env "SERVICE_CHECK_NAME" "Ada"))
+  (steps
+    (expect-visible (text "The last launch left an old note"))
+    (expect-visible (text "Started for Ada, light"))
+    (click (button "Read the note"))
+    (await (text "The note is an old note"))
+    (click (button "Keep a note"))
+    (click (button "Read the note"))
+    (await (text "The note is a note"))
+    (click (button "Forget the note"))
+    (click (button "Read the note"))
+    (await (text "Not done: Missing"))
+    (click (button "Draft"))
+    (await (text "The draft is a draft"))
+    (appearance dark)
+    (expect-visible (text "Started for Ada, dark"))
+    (advance-time 5000)
+    (click (button "Refresh"))
+    (await (text "It is 5000, in en-US"))))

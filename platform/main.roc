@@ -8,7 +8,7 @@ platform ""
 		[State : st] for grants : Grants.Config,
 		main : Program.Program(State)
 	}
-	exposes [App, Clipboard, Clock, Cmd, Color, Effect, Files, Format, Grants, Http, Image, Input, Layout, Shape, Signals, SignalsUi, Sqlite, Storage, Style, System, Tcp, Tea, TeaUi, Wire, Worker]
+	exposes [App, Clipboard, Clock, Cmd, Color, Effect, Files, Format, Grants, Http, Image, Input, Layout, Shape, Signals, SignalsUi, Sqlite, Storage, Style, System, Tcp, Tea, TeaUi, Wire, Worker, Workspace]
 	packages { engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.12.0-rc1/engine-owLCHocYdfCxmR9gPQ1CovP1yASHdcndf9YXpCXxHzC.tar.zst", time: "https://github.com/lukewilliamboswell/roc-time/releases/download/0.6.1/roc-time-BXJSgpnY5WHHL3ww6LnqE4M8K3uYU8p9G5bvvn2pdQAb.tar.zst" }
 	provides {
 		"roc_engine_ask": ask_for_host!,
@@ -84,7 +84,10 @@ platform ""
 		x64glibc: { inputs: ["crt1.o", "libhost.a", app, "libxkbcommon.so", "libunwind.a", "libc_nonshared.a", "libm.so", "libc.so"] },
 		arm64mac: { inputs: ["libhost.a", app, "macos-sysroot/System/Library/Frameworks/AppKit.framework/AppKit.tbd", "macos-sysroot/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices.tbd", "macos-sysroot/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox.tbd", "macos-sysroot/System/Library/Frameworks/Carbon.framework/Carbon.tbd", "macos-sysroot/System/Library/Frameworks/CoreAudio.framework/CoreAudio.tbd", "macos-sysroot/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd", "macos-sysroot/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics.tbd", "macos-sysroot/System/Library/Frameworks/CoreMedia.framework/CoreMedia.tbd", "macos-sysroot/System/Library/Frameworks/CoreServices.framework/CoreServices.tbd", "macos-sysroot/System/Library/Frameworks/CoreText.framework/CoreText.tbd", "macos-sysroot/System/Library/Frameworks/CoreVideo.framework/CoreVideo.tbd", "macos-sysroot/System/Library/Frameworks/Foundation.framework/Foundation.tbd", "macos-sysroot/System/Library/Frameworks/IOKit.framework/IOKit.tbd", "macos-sysroot/System/Library/Frameworks/IOSurface.framework/IOSurface.tbd", "macos-sysroot/System/Library/Frameworks/Metal.framework/Metal.tbd", "macos-sysroot/System/Library/Frameworks/QuartzCore.framework/QuartzCore.tbd", "macos-sysroot/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit.tbd", "macos-sysroot/System/Library/Frameworks/Security.framework/Security.tbd", "macos-sysroot/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration.tbd", "macos-sysroot/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd", "macos-sysroot/System/Library/Frameworks/UserNotifications.framework/UserNotifications.tbd", "macos-sysroot/usr/lib/libSystem.tbd", "macos-sysroot/usr/lib/libobjc.tbd", "macos-sysroot/usr/lib/libc++.tbd"] },
 		x64mingw: { inputs: ["crt2.obj", "libhost.a", "roc-gui.res", app, "api-ms-win-crt-conio-l1-1-0.lib", "api-ms-win-crt-convert-l1-1-0.lib", "api-ms-win-crt-environment-l1-1-0.lib", "api-ms-win-crt-filesystem-l1-1-0.lib", "api-ms-win-crt-heap-l1-1-0.lib", "api-ms-win-crt-locale-l1-1-0.lib", "api-ms-win-crt-math-l1-1-0.lib", "api-ms-win-crt-multibyte-l1-1-0.lib", "api-ms-win-crt-private-l1-1-0.lib", "api-ms-win-crt-process-l1-1-0.lib", "api-ms-win-crt-runtime-l1-1-0.lib", "api-ms-win-crt-stdio-l1-1-0.lib", "api-ms-win-crt-string-l1-1-0.lib", "api-ms-win-crt-time-l1-1-0.lib", "api-ms-win-crt-utility-l1-1-0.lib", "compiler_rt.lib", "libmingw32.lib", "ubsan_rt.lib", "unwind.lib", "zigc.lib", "windows-imports.lib"] },
-		wasm32: { inputs: ["libwebapp.a", app], exports: ["app_reserve", "app_output", "app_output_length", "app_take_log", "app_fault", "app_fault_length", "app_version", "app_declarations", "app_grants", "app_mount", "app_event", "app_handles", "app_collect", "app_settle"] },
+		wasm32: {
+			inputs: ["libwebapp.a", app],
+			exports: ["app_reserve", "app_output", "app_output_length", "app_take_log", "app_fault", "app_fault_length", "app_version", "app_declarations", "app_grants", "app_mount", "app_event", "app_handles", "app_collect", "app_settle"],
+		},
 	}
 
 import App
@@ -125,6 +128,7 @@ import WaitHost
 import Wire
 import Worker
 import WorkerRuntime
+import Workspace
 
 ## One host call's result: the state (owned by the host until the next call),
 ## this turn's command bytes and the instance's work record (both owned

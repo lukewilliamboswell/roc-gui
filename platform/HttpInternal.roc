@@ -8,6 +8,7 @@ HttpInternal := [].{
 	## Why there is no response. A response with any status is no failure.
 	HttpFailure : [
 		## `Grants.http` doesn't list the server, or a redirect led to one that it doesn't list.
+		## A person can also take the grant back while the app runs.
 		NotGranted,
 
 		## The URL is not absolute, or its scheme is not `http` or `https`.
@@ -18,7 +19,7 @@ HttpInternal := [].{
 		## `Content-Length` do.
 		RefusedHeader({ name : Str }),
 
-		## The Mac has no connection to a network.
+		## The computer has no connection to a network.
 		Offline,
 
 		## No server has this name.
@@ -39,7 +40,7 @@ HttpInternal := [].{
 		## The body is longer than the request's `max_bytes`.
 		TooLarge,
 
-		## The disk has no room for the body, or for a copy of the file to send.
+		## The disk has no room for the body.
 		DiskFull,
 
 		## The app holds as many files as it can.
@@ -54,7 +55,8 @@ HttpInternal := [].{
 		## Too many requests are in flight.
 		Refused,
 
-		## Something else, as macOS names it. Show or log it, and don't match on it.
+		## Something else, as the system names it. The domain `http` is an answer that is
+		## no HTTP. Show or log it, and don't match on it.
 		Unavailable({ domain : Str, code : I64 }),
 	]
 
@@ -114,5 +116,5 @@ failed = |payload| HttpInternal.http_answer(Answered({ tag: 2, payload, handles:
 
 expect failed([1]) == Err(InvalidUrl) and failed([8]) == Err(Tls(Expired)) and failed([13]) == Err(TooManyHandles) and failed([15]) == Err(FileUnreadable)
 expect failed(ServiceWire.put_str([2], "Host")) == Err(RefusedHeader({ name: "Host" }))
-expect failed(ServiceWire.put_str(ServiceWire.put_i64([14], -1022), "NSURLErrorDomain")) == Err(Unavailable({ domain: "NSURLErrorDomain", code: -1022 }))
+expect failed(ServiceWire.put_str(ServiceWire.put_i64([14], -5), "os")) == Err(Unavailable({ domain: "os", code: -5 }))
 expect HttpInternal.http_answer(Answered({ tag: 253, payload: [], handles: [] })) == Err(NotGranted)

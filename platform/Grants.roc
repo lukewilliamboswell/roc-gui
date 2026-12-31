@@ -20,7 +20,7 @@ Grants := [].{
 	use : List(Grant) -> Config
 	use = GrantHost.config
 
-	## Let `Engine.http` reach exactly these origins. An origin is `http` or
+	## Let `Http` reach exactly these origins. An origin is `http` or
 	## `https`, an ASCII DNS name or a strict IPv4 address, and an optional
 	## port, such as `"https://api.example.com"`. It covers every path at
 	## that scheme, host and port. List at most 64. An empty list is valid
@@ -64,16 +64,15 @@ Grants := [].{
 	## Take files that the person gives: `Ui.file_button`, `Ui.drop_zone`,
 	## `Ui.paste_files`, `Files.pick_files`, `Files.pick_folder` and `Files.save_file`. The app gets
 	## handles to what the person chose. A folder gives it everything inside, also
-	## what is put there later. The person can also drag files out of the app
-	## (`Ui.drag_source`), and `Files.quick_look` and `Workspace.show_in_finder` can show files
-	## that the app holds. `Files.remember` lets the app open such a file again in later launches,
+	## what is put there later. `Workspace.show_in_folder` shows where a file is, and `Files.changes`
+	## tells the app when one changes. `Files.remember` lets the app open such a file again in later launches,
 	## until `Files.forget`. This grant opens no path. Without it, an app that shows a
-	## file button, a drop zone, `Ui.paste_files` or `Ui.drag_source` stops, and a pick, a save
+	## file button, a drop zone or `Ui.paste_files` stops, and a pick, a save
 	## or a request about a remembered file answers `NotGranted`.
 	files : Grant
 	files = GrantHost.files
 
-	## Put text, pictures and files on the clipboard with `Clipboard`. Without
+	## Put text and pictures on the clipboard with `Clipboard`. Without
 	## it, a copy answers `NotGranted`. The person can always copy from a text.
 	clipboard : Grant
 	clipboard = GrantHost.clipboard
@@ -86,11 +85,9 @@ Grants := [].{
 	open_urls = |{ schemes }| GrantHost.open_urls(schemes)
 
 	## Let `Workspace.open_file` open files in other apps. Opening can start
-	## programs: a `.command` script runs in Terminal when its permissions allow it, and
-	## a `.terminal` file has settings of Terminal, which can name a command. So an app
-	## that also writes files may start any program with this grant, without `Grants.cmd`. macOS asks the person
-	## first only for a file that is marked as a download. To show a file in Finder, an
-	## app needs only `Grants.files`.
+	## programs, such as a script that the desktop runs. So an app that also writes files
+	## may start any program with this grant, without `Grants.cmd`. To show where a file
+	## is, an app needs only `Grants.files`.
 	open_files : Grant
 	open_files = GrantHost.open_files
 

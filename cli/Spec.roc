@@ -33,6 +33,11 @@ Spec := [].{
 		Drag(Loc, I64, I64),
 		Appearance([Dark, Light]),
 		Screenshot(Str),
+		World(World),
+		ExpectFile(Str, Str),
+		ExpectClipboard(Str),
+		ExpectOpened(Str),
+		ExpectEnded,
 		Await(Loc),
 		ExpectVisible(Loc),
 		ExpectAbsent(Loc),
@@ -45,6 +50,26 @@ Spec := [].{
 		ExpectTree(Loc, Tree),
 		ExpectWork(List(Rule)),
 		ExpectGrowth(Growth),
+	]
+
+	## What a step does in the place of the person's desktop, their disk, the
+	## clock and the servers. The host checks the paths, which are inside a
+	## folder of the run, and the URLs.
+	World : [
+		AdvanceTime(U64),
+		WriteFile(Str, Str),
+		RemoveFile(Str),
+		Files(List(Str)),
+		Folder(Str),
+		SaveFileAt(Str),
+		CancelFiles,
+		CancelSaveFile,
+		CloseWindow,
+		Leave,
+		Stay,
+		StubHttp(Str, { status : U64, headers : List((Str, Str)), body : Str }),
+		StubRaw(Str, Str),
+		FailHttp(Str, Str),
 	]
 
 	Step : { pos : Sexp.Pos, text : Str, op : Op }
@@ -63,7 +88,10 @@ Spec := [].{
 		peers : List(Str),
 		storage : List((Str, Str)),
 
-		## What worker jobs may reach outside of the application.
+		## The environment variables that the application is given.
+		env : List((Str, Str)),
+
+		## What the run may reach outside of itself.
 		live : List(Str),
 		sizes : Sizes,
 		steps : List(Step),
@@ -72,7 +100,7 @@ Spec := [].{
 	## The deterministic counts that a step may bound. The host prints them
 	## for `work`, and reports a name that it does not know.
 	counters : List(Str)
-	counters = ["turns", "commands", "command-bytes", "nodes-changed", "nodes-removed", "frame-elements", "frame-views", "allocations", "allocated-bytes", "jobs", "jobs-faulted", "jobs-open", "job-threads", "job-allocations-open"]
+	counters = ["turns", "commands", "command-bytes", "nodes-changed", "nodes-removed", "frame-elements", "frame-views", "allocations", "allocated-bytes", "requests", "requests-open", "jobs", "jobs-faulted", "jobs-open", "job-threads", "job-allocations-open"]
 
 	parse : Str -> Try(Parsed, Sexp.Problem)
 	parse = |source| {
@@ -82,7 +110,7 @@ Spec := [].{
 			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
 			other => return Err({ pos: Sexp.pos_of(other), message: usage })
 		}
-		none = { name, digest: digest_of(root), peers: [], storage: [], live: [], sizes: Once, steps: [] }
+		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], sizes: Once, steps: [] }
 		parsed = match sections {
 			[Form([Sym("setup", _), .. as facts], _), Form([Sym("steps", _), .. as steps], _)] => {
 				setup = facts.fold_try(none, fact)?
@@ -147,7 +175,7 @@ Spec := [].{
 			Size(n) => (n.to_str(), n)
 			Whole => ("-", 1)
 		}
-		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
+		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
 		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
 		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, shots))}")
 		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
@@ -205,19 +233,21 @@ fact = |parsed, sexp|
 				Err({ pos, message: "(peers DIRECTORY …) comes once and names at least one application" })
 			}
 		Form([Sym("storage", _), Text(key, _), Text(value, _)], _) => Ok({ ..parsed, storage: parsed.storage.append((key, value)) })
+		Form([Sym("env", _), Text(name, _), Text(value, _)], _) => Ok({ ..parsed, env: parsed.env.append((name, value)) })
 		Form([Sym("live-effects", pos), .. as items], _) => {
 			effects = items.map_try(
 				|item| match item {
 					Sym("tcp", _) => Ok("tcp")
 					Sym("cmd", _) => Ok("cmd")
-					other => Err({ pos: Sexp.pos_of(other), message: "the effects of a specification are tcp and cmd" })
+					Sym("http", _) => Ok("http")
+					other => Err({ pos: Sexp.pos_of(other), message: "the effects of a specification are tcp, cmd and http" })
 				},
 			)?
-			if (parsed.live.is_empty() and !effects.is_empty()) Ok({ ..parsed, live: effects }) else Err({ pos, message: "(live-effects EFFECT …) comes once and names tcp, cmd or both" })
+			if (parsed.live.is_empty() and !effects.is_empty()) Ok({ ..parsed, live: effects }) else Err({ pos, message: "(live-effects EFFECT …) comes once and names tcp, cmd, http or several of them" })
 		}
 		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
 		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
-		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE), (live-effects EFFECT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE), (env NAME VALUE), (live-effects EFFECT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
 	}
 
 sizes = |parsed, pos, key, small, medium, large|
@@ -252,6 +282,33 @@ step = |sexp| {
 		("appearance", [Sym("dark", _)]) => Appearance(Dark)
 		("appearance", [Sym("light", _)]) => Appearance(Light)
 		("screenshot", [Text(name, at)]) => if (is_file_stem(name)) Screenshot(name) else return Err({ pos: at, message: "a screenshot's name has letters, digits, - and _, and is not \"failure\"" })
+		("advance-time", [Int(ms, _)]) if ms > 0 => World(AdvanceTime(natural(ms)))
+		("write-file", [Text(path, _), Text(text, _)]) => World(WriteFile(path, text))
+		("remove-file", [Text(path, _)]) => World(RemoveFile(path))
+		("files", [_, ..]) => World(
+			Files(
+				args.map_try(
+					|arg| match arg {
+						Text(path, _) => Ok(path)
+						other => Err({ pos: Sexp.pos_of(other), message: "a file is a path in the folder of the run, such as \"notes/a.txt\"" })
+					},
+				)?,
+			),
+		)
+		("folder", [Text(path, _)]) => World(Folder(path))
+		("save-file-at", [Text(path, _)]) => World(SaveFileAt(path))
+		("cancel-files", []) => World(CancelFiles)
+		("cancel-save-file", []) => World(CancelSaveFile)
+		("close-window", []) => World(CloseWindow)
+		("leave", []) => World(Leave)
+		("stay", []) => World(Stay)
+		("stub-http", [Text(url, _), Sym(":raw", _), Text(raw, _)]) => World(StubRaw(url, raw))
+		("stub-http", [Text(url, _), Sym(":status", _), Int(status, _), .. as rest]) if status >= 200 and status <= 999 => World(StubHttp(url, stub(rest, { status: natural(status), headers: [], body: "" }, pos)?))
+		("fail-http", [Text(url, _), Sym(":kind", _), Text(kind, _)]) => World(FailHttp(url, kind))
+		("expect-file", [Text(path, _), Text(text, _)]) => ExpectFile(path, text)
+		("expect-clipboard", [Text(text, _)]) => ExpectClipboard(text)
+		("expect-opened", [Text(text, _)]) => ExpectOpened(text)
+		("expect-ended", []) => ExpectEnded
 		("await", [at]) => Await(locator(at)?)
 		("expect-visible", [at]) => ExpectVisible(locator(at)?)
 		("expect-absent", [at]) => ExpectAbsent(locator(at)?)
@@ -268,9 +325,9 @@ step = |sexp| {
 		("expect-work", [_, ..]) => ExpectWork(args.map_try(rule)?)
 		("expect-growth", [Sym("constant", _)]) => ExpectGrowth(Constant)
 		("expect-growth", [Sym("linear", _)]) => ExpectGrowth(Linear)
-		_ => return match forms.find_first(|form| form.starts_with("(${verb} ")) {
+		_ => return match forms.find_first(|form| form.starts_with("(${verb} ") or form == "(${verb})") {
 			Ok(form) => wrong(form)
-			Err(_) => Err({ pos, message: "there is no step ${Sexp.quote(verb)}; the steps are ${Str.join_with(forms.map(|form| form.drop_prefix("(").split_on(" ").first() ?? ""), ", ")}" })
+			Err(_) => Err({ pos, message: "there is no step ${Sexp.quote(verb)}; the steps are ${Str.join_with(forms.map(|form| form.drop_prefix("(").drop_suffix(")").split_on(" ").first() ?? ""), ", ")}" })
 		}
 	}
 	Ok({ pos, text: Sexp.render(sexp), op })
@@ -286,7 +343,24 @@ forms = [
 	"(drag LOCATOR ACROSS DOWN)",
 	"(appearance dark) or (appearance light)",
 	"(screenshot \"NAME\")",
+	"(advance-time MILLISECONDS)",
+	"(write-file \"PATH\" \"TEXT\")",
+	"(remove-file \"PATH\")",
+	"(files \"PATH\" …)",
+	"(folder \"PATH\")",
+	"(save-file-at \"PATH\")",
+	"(cancel-files)",
+	"(cancel-save-file)",
+	"(close-window)",
+	"(leave)",
+	"(stay)",
+	"(stub-http \"URL\" :status N :headers ((\"NAME\" \"VALUE\") …) :body \"TEXT\") or (stub-http \"URL\" :raw \"BYTES\")",
+	"(fail-http \"URL\" :kind \"KIND\")",
 	"(await LOCATOR)",
+	"(expect-file \"PATH\" \"TEXT\")",
+	"(expect-clipboard \"TEXT\")",
+	"(expect-opened \"URL OR FILE NAME\")",
+	"(expect-ended)",
 	"(expect-visible LOCATOR)",
 	"(expect-absent LOCATOR)",
 	"(expect-count LOCATOR N)",
@@ -300,6 +374,23 @@ forms = [
 	"(expect-work (COUNTER <= N) …), with <=, = or >=",
 	"(expect-growth constant) or (expect-growth linear)",
 ]
+
+## The rest of an answer: its headers and its body, both optional.
+stub = |rest, answer, pos|
+	match rest {
+		[] => Ok(answer)
+		[Sym(":headers", _), Form(pairs, _), .. as more] if answer.headers.is_empty() => {
+			headers = pairs.map_try(
+				|pair| match pair {
+					Form([Text(name, _), Text(value, _)], _) => Ok((name, value))
+					other => Err({ pos: Sexp.pos_of(other), message: "a header is (\"NAME\" \"VALUE\")" })
+				},
+			)?
+			stub(more, { ..answer, headers }, pos)
+		}
+		[Sym(":body", _), Text(body, _)] => Ok({ ..answer, body })
+		_ => Err({ pos, message: "an answer has :status N, then :headers ((\"NAME\" \"VALUE\") …), then :body \"TEXT\"" })
+	}
 
 times : List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
 times = |rest, pos|
@@ -432,6 +523,11 @@ lowered = |op, size, shots| {
 		Appearance(Dark) => ["appearance", "dark"]
 		Appearance(Light) => ["appearance", "light"]
 		Screenshot(name) => ["capture", "${shots}/${name}.png"]
+		World(world) => lowered_world(world)
+		ExpectFile(path, _) => ["read-file", path]
+		ExpectClipboard(_) => ["clipboard"]
+		ExpectOpened(_) => ["opened"]
+		ExpectEnded => ["ended"]
 		ExpectVisible(at) | ExpectAbsent(at) | ExpectCount(at, _) | ExpectText(at, _) | ExpectValue(at, _) | ExpectExpanded(at, _) | ExpectDisabled(at, _) | ExpectFocused(at) => ["find"].concat(parts(at))
 		ExpectTree(at, _) => ["tree"].concat(parts(at))
 		ExpectWork(_) => ["work"]
@@ -439,6 +535,25 @@ lowered = |op, size, shots| {
 		ExpectGrowth(Linear) => ["work", "linear"]
 	}
 }
+
+lowered_world : Spec.World -> List(Str)
+lowered_world = |world|
+	match world {
+		AdvanceTime(ms) => ["advance-time", ms.to_str()]
+		WriteFile(path, text) => ["write-file", path, text]
+		RemoveFile(path) => ["remove-file", path]
+		Files(paths) => ["files"].concat(paths)
+		Folder(path) => ["folder", path]
+		SaveFileAt(path) => ["save-file-at", path]
+		CancelFiles => ["cancel-files"]
+		CancelSaveFile => ["cancel-save-file"]
+		CloseWindow => ["close-window"]
+		Leave => ["leave"]
+		Stay => ["stay"]
+		StubHttp(url, { status, headers, body }) => ["stub-http", url, status.to_str(), body].concat(headers.map(|(name, value)| [name, value]).join())
+		StubRaw(url, raw) => ["stub-raw", url, raw]
+		FailHttp(url, kind) => ["fail-http", url, kind]
+	}
 
 ## Two fields for each part: the role, with `*` for any name and `#N` for the
 ## Nth of several, and the name.
@@ -484,6 +599,16 @@ expect in_steps("(appearance blue)").contains("write this step as (appearance da
 expect in_steps("(expect-tree (row) _)") == "tree\trow*\t"
 expect in_steps("(screenshot \"first\")") == "capture\tout/first.png"
 expect in_steps("(expect-work (turns = 1) (commands <= 4))") == "work"
+
+## Steps move the world outside.
+expect in_steps("(files \"a\" \"b/c\")") == "files\ta\tb/c"
+expect in_steps("(cancel-files)") == "cancel-files"
+expect in_steps("(stub-http \"http://a.test/\" :status 200 :headers ((\"A\" \"b\")) :body \"c\")") == "stub-http\thttp://a.test/\t200\tc\tA\tb"
+expect in_steps("(stub-http \"http://a.test/\" :status 204)") == "stub-http\thttp://a.test/\t204\t"
+expect in_steps("(stub-http \"http://a.test/\" :status 200 :body 1)").contains("an answer has :status N")
+expect in_steps("(expect-file \"a\" \"b\")") == "read-file\ta"
+expect in_steps("(leave 1)").contains("write this step as (leave)")
+expect lines_of("(test \"t\" (setup (env \"NAME\" \"x\") (live-effects http)) (steps (stay)))") == ["env\tNAME\tx", "live-effects\thttp", "1:63\tstay"]
 
 ## A mistake is named where it is, with what to write.
 expect in_steps("(clik (button \"a\"))").contains("there is no step \"clik\"; the steps are click, hover")

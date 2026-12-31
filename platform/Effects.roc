@@ -10,7 +10,7 @@ import WaitHost
 ## function, so no bare hosted function is stored as a value.
 Effects := [].{
 
-	## The worker effects served by the macOS host.
+	## The worker effects served by the host.
 	job : FileInternal.JobEffects
 	job = {
 		read!: |token, start, len| Hosted.read!(token, start, len),

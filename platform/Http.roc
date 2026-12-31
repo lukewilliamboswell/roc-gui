@@ -5,15 +5,9 @@ import FileInternal
 import HttpInternal
 import ServiceWire
 
-## HTTP requests and file uploads through macOS's native networking stack.
+## HTTP requests and file uploads.
 ## The app lists each origin in `Grants.http`.
 Http := [].{
-
-	## Cache behavior selected for an HTTP request.
-	Cache : ServiceWire.Cache
-
-	## Credential policy carried by an HTTP request.
-	Credentials : ServiceWire.Credentials
 
 	## The HTTP request method, validated as an HTTP token.
 	Method : ServiceWire.Method
@@ -29,8 +23,6 @@ Http := [].{
 		headers : List((Str, Str)) ?? [],
 		body : Str ?? "",
 		timeout : [Unlimited, Ms(Clock.Milliseconds)] ?? Unlimited,
-		cache : Cache ?? Default,
-		credentials : Credentials ?? SameOrigin,
 		max_bytes : U64 ?? 16_777_216,
 	}
 
@@ -40,7 +32,6 @@ Http := [].{
 		method : UploadMethod ?? "POST",
 		headers : List((Str, Str)) ?? [],
 		timeout : [Unlimited, Ms(Clock.Milliseconds)] ?? Unlimited,
-		credentials : Credentials ?? SameOrigin,
 		max_bytes : U64 ?? 16_777_216,
 	}
 
@@ -52,24 +43,28 @@ Http := [].{
 	HttpFailure : HttpInternal.HttpFailure
 
 	## Send an HTTP request. The app classifies every returned status.
+	##
+	## A redirect to the same scheme, host and port is followed. One to another server that
+	## `Grants.http` lists is the response, so that the app decides what that server may see.
+	## One to any other server is `NotGranted`. The host keeps no cookies and no cache.
 	http : HttpProps -> Effect.Ask(Response, HttpFailure)
-	http = |HttpProps.({ method, url, headers, body, timeout, cache, credentials, max_bytes })| {
+	http = |HttpProps.({ method, url, headers, body, timeout, max_bytes })| {
 		head = ServiceWire.request_head({ method: method.text(), url, headers })
-		http_ask(1, [], ServiceWire.put_str(head, body), { timeout, cache, credentials, max_bytes })
+		http_ask(1, [], ServiceWire.put_str(head, body), { timeout, max_bytes })
 	}
 
 	## Send a file, or a part of one, as the body of an HTTP request. The app never has the bytes.
-	## A change to the file while it is sent doesn't reach the server. One before that is `FileUnreadable`.
+	## A file that changed since the app got it, or that changes while it is sent, is `FileUnreadable`.
 	## `max_bytes` is for the answer, as in `http`.
 	upload : FileInternal.File, UploadProps -> Effect.Ask(Response, HttpFailure)
-	upload = |file, UploadProps.({ method, url, headers, timeout, credentials, max_bytes })| {
+	upload = |file, UploadProps.({ method, url, headers, timeout, max_bytes })| {
 		head = ServiceWire.request_head({ method: method.text(), url, headers })
 		{ handle, start, len } = FileInternal.file_range(file)
-		http_ask(12, [handle], ServiceWire.put_u64(ServiceWire.put_u64(head, start), len), { timeout, cache: Default, credentials, max_bytes })
+		http_ask(12, [handle], ServiceWire.put_u64(ServiceWire.put_u64(head, start), len), { timeout, max_bytes })
 	}
 }
 
-http_ask : U16, List(EngineHost.HostHandle), List(U8), { timeout : [Unlimited, Ms(Clock.Milliseconds)], cache : ServiceWire.Cache, credentials : ServiceWire.Credentials, max_bytes : U64 } -> Effect.Ask(HttpInternal.Response, HttpInternal.HttpFailure)
+http_ask : U16, List(EngineHost.HostHandle), List(U8), { timeout : [Unlimited, Ms(Clock.Milliseconds)], max_bytes : U64 } -> Effect.Ask(HttpInternal.Response, HttpInternal.HttpFailure)
 http_ask = |kind, handles, request, policy| Effect.ask(
 	{
 		kind,
