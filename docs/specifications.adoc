@@ -81,7 +81,8 @@ fails when the element is outside the window.
 modifiers before it, as in `"ctrl+shift+ArrowUp"`. They are `ctrl`, `alt`,
 `shift`, `cmd` and `primary`, which is `cmd` on a Mac and `ctrl` elsewhere.
 `(type "TEXT")`:: Type into the text field that has the focus, a letter at a
-time. It fails when no text field has it.
+time. It fails when no text field has it. `(type "TEXT" size)` types the size of the
+run after the text.
 `(scroll LOCATOR ACROSS DOWN)`:: Turn the wheel over the element, by this many
 pixels. Negative numbers go left and up.
 `(drag LOCATOR ACROSS DOWN)`:: Press on the element, move this many pixels and

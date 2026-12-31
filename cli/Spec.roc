@@ -29,6 +29,9 @@ Spec := [].{
 		Hover(Loc),
 		Press(Str, Times),
 		Type(Str),
+
+		## The text, and the size of the run after it.
+		TypeSize(Str),
 		Scroll(Loc, I64, I64),
 		Drag(Loc, I64, I64),
 		Appearance([Dark, Light]),
@@ -140,6 +143,7 @@ Spec := [].{
 		for { pos: at, op, .. } in parsed.steps {
 			match op {
 				ExpectGrowth(_) if !sized => return Err({ pos: at, message: "(expect-growth …) compares three sizes, so the setup needs (sizes SMALL MEDIUM LARGE)" })
+				TypeSize(_) if !sized => return Err({ pos: at, message: "(type … size) needs (sizes SMALL MEDIUM LARGE)" })
 				Click(_, EachSize) | Press(_, EachSize) | World(WriteFile(_, _, EachSize)) | World(CopyFile(_, _, EachSize)) if !sized => return Err({ pos: at, message: ":times size repeats a step as often as the run's size, so the setup needs (sizes SMALL MEDIUM LARGE)" })
 				_ => {}
 			}
@@ -316,6 +320,7 @@ step = |sexp| {
 		("hover", [at]) => Hover(locator(at)?)
 		("press", [Text(chord, at), .. as rest]) => Press(keystroke(chord).map_err(|message| { pos: at, message })?, times(rest, pos)?)
 		("type", [Text(text, _)]) if !text.is_empty() => Type(text)
+		("type", [Text(text, _), Sym("size", _)]) => TypeSize(text)
 		("scroll", [at, Int(across, _), Int(down, _)]) => Scroll(locator(at)?, across, down)
 		("drag", [at, Int(across, _), Int(down, _)]) => Drag(locator(at)?, across, down)
 		("appearance", [Sym("dark", _)]) => Appearance(Dark)
@@ -382,7 +387,7 @@ forms = [
 	"(click LOCATOR) or (click LOCATOR :times N)",
 	"(hover LOCATOR)",
 	"(press \"KEYS\") or (press \"KEYS\" :times N)",
-	"(type \"TEXT\")",
+	"(type \"TEXT\") or (type \"TEXT\" size)",
 	"(scroll LOCATOR ACROSS DOWN)",
 	"(drag LOCATOR ACROSS DOWN)",
 	"(appearance dark) or (appearance light)",
@@ -581,6 +586,7 @@ lowered = |op, size, { shots, home }| {
 		Press(chord, often) => repeated(often, ["press", chord])
 		Await(at) => ["await"].concat(parts(at))
 		Type(text) => ["type", text]
+		TypeSize(text) => ["type", "${text}${size.to_str()}"]
 		Scroll(at, across, down) => ["scroll", across.to_str(), down.to_str()].concat(parts(at))
 		Drag(at, across, down) => ["drag", across.to_str(), down.to_str()].concat(parts(at))
 		Appearance(Dark) => ["appearance", "dark"]
@@ -664,6 +670,7 @@ expect in_steps("(click (within (group \"A\\tB\") (button 2)) :times 3)") == "re
 expect in_steps("(expect-text (text \"1\" 2) \"1\")") == "find\ttext#2\t1"
 expect in_steps("(press \"ctrl+shift+ArrowUp\")") == "press\tctrl-shift-up"
 expect in_steps("(press \"primary++\")") == "press\tsecondary-+"
+expect in_steps("(type \"a\" size)").contains("needs (sizes SMALL MEDIUM LARGE)")
 expect in_steps("(type \"a\\tb\")") == "type\ta\\tb"
 expect in_steps("(scroll (list) 0 -40) (drag (slider \"Size\") 30 0)") == "scroll\t0\t-40\tlist*\t|1:40\tdrag\t30\t0\tslider\tSize"
 expect in_steps("(appearance blue)").contains("write this step as (appearance dark) or (appearance light)")
