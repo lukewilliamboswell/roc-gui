@@ -234,3 +234,21 @@ fn a_shortcut_has_a_key_before_the_list_scrolls() {
     bench.press("pagedown");
     assert!(seen(&mut bench)[0].0 > 5);
 }
+
+/// The program holds files and folders, which close when it goes.
+#[test]
+fn the_program_goes_with_its_window() {
+    let mut bench = Bench::new(&page(0, 40), rows());
+    seen(&mut bench);
+    let Bench {
+        mut cx,
+        window,
+        heard,
+        ..
+    } = bench;
+    assert_eq!(std::rc::Rc::strong_count(&heard), 2);
+    cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(std::rc::Rc::strong_count(&heard), 1);
+}

@@ -812,10 +812,12 @@ fn reveal_in(handle: &gpui::ScrollHandle, across: bool, align: u8, bounds: &mut 
 }
 
 impl Drop for AppView {
-    /// Parts and editors know what they share, which knows them.
+    /// Parts, editors and the scrolling of lists know what they share, which
+    /// knows them.
     fn drop(&mut self) {
         self.shared.parts.borrow_mut().clear();
         self.shared.editors.borrow_mut().clear();
+        self.shared.lists.borrow_mut().clear();
     }
 }
 
