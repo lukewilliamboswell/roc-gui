@@ -21,6 +21,8 @@ the size of the run, or N times with `:times N`. Each `#` becomes the number of 
 repeat, from 1.
 `(env "NAME" "VALUE")`:: An environment variable that the application declares. It
 sees no variable of the machine.
+`(window WIDTH HEIGHT)`:: How large the window is when it opens, in place of what the
+application asks for.
 `(live-effects tcp cmd http)`:: Let worker jobs make connections or start programs,
 or let requests go to real servers. Name those that the run needs. Without them
 `Tcp` and `Cmd` answer `Unavailable(NoFixture)`, and HTTP requests get the answers
