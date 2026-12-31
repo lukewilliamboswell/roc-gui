@@ -5,8 +5,8 @@ Roc GUI runs on Linux x86-64, macOS on Apple silicon, and Windows x86-64.
 == Use a published platform
 
 An application names a released platform by its URL and needs nothing else.
-Build it with a current Roc nightly. The release page carries the URL and
-names the nightly the release was built and tested with:
+Build it with the latest numbered Roc release. The release page carries the URL
+and names the compiler the release was built and tested with:
 
 [source,roc]
 ----
@@ -24,9 +24,9 @@ already pointing at that platform, so they build without a checkout.
 
 == Work from a checkout instead
 
-Contributors build the platform locally. Install a current Roc nightly as
-`roc` and the `blueprint` binary from the
-https://github.com/lukewilliamboswell/roc-blueprint/releases/tag/0.13.0[roc-blueprint 0.13.0 release].
+Contributors build the platform locally. Install the latest
+numbered Roc release as `roc` and the `blueprint` binary from the
+https://github.com/lukewilliamboswell/roc-blueprint/releases/tag/0.16.0[roc-blueprint 0.16.0 release].
 On Linux x86-64 or Apple silicon macOS, install Nix with flakes enabled for the
 native toolchain, then enter the development shell from the repository root:
 
@@ -40,7 +40,8 @@ selects the toolchain in `rust-toolchain.toml`. On Windows, install the Rust
 toolchain directly. No application names a compiler: each builds with the
 `roc` on the machine.
 
-The host archive is part of every Roc GUI executable. Build it first:
+The host archive is part of every Roc GUI executable. Build it first, with
+every application:
 
 [source,sh]
 ----

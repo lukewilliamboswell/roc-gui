@@ -20,11 +20,11 @@ directory it examined.
 
 == An application stops building after a Roc update
 
-The platform follows the latest Roc nightly. A checkout builds with a current
-nightly; `roc version` names the one on the machine. A released platform names
-the nightly it was built and tested with in its release notes, and a newer
-nightly can reject code that an older one accepted. Update the platform to its
-latest release, or build with the nightly its notes name.
+The platform follows the latest numbered Roc release. `roc version` names the
+one on the machine. The notes of a released platform name the compiler it was
+built and tested with, and a newer one can reject code that an older one
+accepted. Update the platform to its latest release, or build with the compiler
+its notes name.
 
 == The executable rejects an argument
 
