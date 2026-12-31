@@ -557,6 +557,7 @@ Counters : {
 
 CheckedProps : {
 	media : List(Str),
+	max_inflight : U64,
 	decl_bytes : List(U8),
 	snapshot_declarations : List(U8),
 }
@@ -680,6 +681,7 @@ validate_props = |props| {
 		|> put_decl_section(14, [0])
 	{
 		media,
+		max_inflight: props.max_inflight,
 		decl_bytes,
 		snapshot_declarations: Environment.snapshot_declarations(props),
 	}
@@ -2810,8 +2812,8 @@ run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, star
 						}
 						Err(Ignore) => {}
 					}
-					NoAgain => match send_req.data.local_refusal {
-						Refused(refusal_bytes) => match (send_req.on_result)(LocalRefused(refusal_bytes)) {
+					NoAgain => match refused_here(send_req.data.local_refusal, $pending.open.len(), checked.max_inflight) {
+						Refuse(outcome) => match (send_req.on_result)(outcome) {
 							Ok(msg) => {
 								(next_m, next_cmd) = (spec.update)($model, msg)
 								$model = next_m
@@ -2820,7 +2822,7 @@ run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, star
 							}
 							Err(Ignore) => {}
 						}
-						None => {
+						AskHost => {
 							check_service(checked.media, worker_names, send_req.data.kind, send_req.data.payload)
 							req_id = $req
 							$req = req_id + 1
@@ -2844,6 +2846,15 @@ run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, star
 		}
 	}
 	($model, $enc, $req, $pending, $changed)
+}
+
+## A request that is answered without the host: its own data is no good, or as
+## many are open as `max_inflight` allows. Subscriptions are counted apart,
+## because they stay open.
+refused_here : [None, Refused(List(U8))], U64, U64 -> [Refuse(EngineHost.ServiceOutcome), AskHost]
+refused_here = |local_refusal, open, max_inflight| match local_refusal {
+	Refused(why) => Refuse(LocalRefused(why))
+	None => if (open < max_inflight) AskHost else Refuse(Refused)
 }
 
 push_cmds_reversed : List(TeaRuntime.Cmd(msg)), List(TeaRuntime.Cmd(msg)) -> List(TeaRuntime.Cmd(msg))
@@ -2977,6 +2988,7 @@ reconcile_subs = |checked, worker_names, enc, next_req, old_subs, sub_tree| {
 		return ($enc, next_req, [], new_guard, [])
 	}
 	var $req = next_req
+	var $open = old_subs.count_if(|old| old.request != Settled)
 	var $next_active = List.with_capacity(new_subs.len())
 	var $immediate_msgs = []
 	for old in old_subs {
@@ -2985,6 +2997,7 @@ reconcile_subs = |checked, worker_names, enc, next_req, old_subs, sub_tree| {
 			_ => match old.request {
 				Open(req_id) => {
 					$enc = emit_cancel($enc, req_id)
+					$open = $open - 1
 				}
 				Settled => {}
 			}
@@ -2999,9 +3012,9 @@ reconcile_subs = |checked, worker_names, enc, next_req, old_subs, sub_tree| {
 			_ => {
 				here = match ns.local_again {
 					RunAgain(run) => Here(run())
-					NoAgain => match ns.data.local_refusal {
-						Refused(refusal) => Here((ns.on_result)(LocalRefused(refusal)))
-						None => AskHost
+					NoAgain => match refused_here(ns.data.local_refusal, $open, checked.max_inflight) {
+						Refuse(outcome) => Here((ns.on_result)(outcome))
+						AskHost => AskHost
 					}
 				}
 				match here {
@@ -3018,6 +3031,7 @@ reconcile_subs = |checked, worker_names, enc, next_req, old_subs, sub_tree| {
 						check_service(checked.media, worker_names, ns.data.kind, ns.data.payload)
 						req_id = $req
 						$req = req_id + 1
+						$open = $open + 1
 						$enc = emit_service_fx($enc, req_id, ns.data.kind, 0, handles, ns.data.payload)
 						$next_active = $next_active.append({ key: ns.key, request: Open(req_id), kind: ns.data.kind, handles, payload: ns.data.payload, on_result: ns.on_result })
 					}
@@ -5030,4 +5044,41 @@ expect {
 	said(|_| TeaRuntime.cancel("k")) == { heard: [], cancels: 1, stopped: True }
 		and said(|next| TeaRuntime.batch([TeaRuntime.none(), TeaRuntime.latest("k", next, |_| Got("new"))])) == { heard: ["new"], cancels: 1, stopped: True }
 		and said(|_| TeaRuntime.cancel("other")) == { heard: ["old"], cancels: 0, stopped: False }
+}
+
+## A request over `max_inflight` is refused and not made. An answer, a
+## cancellation or a newer request under its key gives its place back.
+## Subscriptions have as many places of their own.
+expect {
+	policy : EngineHost.ServicePolicy
+	policy = { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 }
+	ask = Effect.ask(
+		{ kind: 9, payload: [], handles: [], policy, local_refusal: None },
+		|outcome| match outcome {
+			Refused => Err({})
+			_ => Ok({})
+		},
+	)
+	latest = |key| TeaRuntime.latest(key, ask, |res| Heard(key, res.is_ok()))
+	prog = TeaRuntime.program({
+		props: { max_inflight: 2 },
+		init: |_| ([], TeaRuntime.batch(["a", "b", "c"].map(latest))),
+		update: |heard, msg| match msg {
+			Heard(key, ok) => (heard.append((key, ok)), TeaRuntime.none())
+			More => (heard, TeaRuntime.batch([latest("d"), latest("b"), TeaRuntime.cancel("d"), latest("e"), latest("f")]))
+		},
+		view: |_| t_elem("gui-column", NoKey, [], [], [{ event: "go", kind: 0, policies: 0, handler: Tap(More) }], Unnamed, []),
+		subscriptions: |_| TeaRuntime.subs(["x", "y", "z"].map(|key| TeaRuntime.listen(key, ask, |res| Heard(key, res.is_ok())))),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(s1, b1, w1) = (d.settle)((d.collect)(s0, 1, [32, 1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0], []), b0, w0)
+	(s2, _, _) = (d.event)(s1, b1, w1, 1, 1, [])
+	[s0, s1, s2].map(|state| Box.unbox(state.model)) == [
+		[("c", Bool.False), ("z", Bool.False)],
+		[("c", Bool.False), ("z", Bool.False), ("a", Bool.True)],
+		[("c", Bool.False), ("z", Bool.False), ("a", Bool.True), ("f", Bool.False)],
+	]
+		and s0.counters.fx_issued == 4
+		and s2.counters.fx_issued == 7
 }

@@ -686,7 +686,9 @@ count = |file| Tea.latest("count", count_lines.ask(file), |answer| Counted(answe
   and `Grants.workers` in the grants.
 * A job that waits, for a timer, a server or a file, holds no thread. Thousands can wait
   at once. `max_inflight` in the program's declarations says how many requests may be
-  open, 32 unless you raise it.
+  open, 32 unless you raise it. One more is answered `Refused` and does not start.
+  Subscriptions are counted apart, up to the same number. In `Signals`, a request that a
+  cell's `sent_by` makes waits for its turn instead.
 * A job that is cancelled stops at once. `on_cancel` and `on_quit` let it finish.
 * A job that crashes ends alone, and the page gets `Lost`.
 
