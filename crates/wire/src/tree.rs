@@ -12,9 +12,9 @@ use std::rc::Rc;
 pub const MAX_DEPTH: usize = 256;
 /// The most nodes a tree may hold. One small command can clone a large
 /// template, so the size of a batch does not bound the tree that it makes.
-pub const MAX_NODES: usize = 1 << 21;
+pub const MAX_NODES: usize = 1 << 20;
 /// The most template bytes that all live rows together may repeat.
-pub const MAX_ROW_BYTES: usize = 1 << 30;
+pub const MAX_ROW_BYTES: usize = 1 << 28;
 
 pub type Key = usize;
 pub const ROOT: Key = 0;
@@ -1856,5 +1856,32 @@ mod tests {
         Commands::new().remove(1).apply(&mut tree).unwrap();
         tree.check_invariants().unwrap();
         assert!(!tree.has_document_keys());
+    }
+
+    /// A small command that repeats a large template can't fill the memory.
+    #[test]
+    fn rows_end_at_the_limits_of_the_tree() {
+        use crate::build::Commands;
+        let mut tree = Tree::new();
+        assert!(tree.admit(ROOT, MAX_NODES - 1, 0).is_ok());
+        assert!(tree.admit(ROOT, MAX_NODES, 0).is_err());
+
+        let template = [2, 1, 0, 0, 0, b'x', 0];
+        let row = |id| {
+            let mut commands = Commands::new();
+            commands.instantiate(id, 0, 0, 1, &[]);
+            commands
+        };
+        let mut define = Commands::new();
+        define.template(1, &template).apply(&mut tree).unwrap();
+        row(1).apply(&mut tree).unwrap();
+        assert_eq!(tree.row_bytes, template.len());
+        tree.row_bytes = MAX_ROW_BYTES - template.len();
+        row(2).apply(&mut tree).unwrap();
+        assert!(row(3).apply(&mut tree).is_err());
+        assert!(tree.key(3).is_none());
+        // A row that goes makes room for another.
+        Commands::new().remove(2).apply(&mut tree).unwrap();
+        row(3).apply(&mut tree).unwrap();
     }
 }
