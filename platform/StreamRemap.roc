@@ -2,6 +2,7 @@ import engine.Engine
 import engine.EngineHost
 import Clock
 import Effect
+import IdIndex
 import ServiceWire
 
 ## Protocol 28 command-stream remapper for embedding a `roc-signals` instance
@@ -36,6 +37,16 @@ StreamRemap := [].{
 		templates : Dict(U32, List(U8)),
 		bound_refs : Dict(U32, {}),
 		guard_on : Bool,
+		open : Open,
+	}
+
+	## What the host still does for the child, by the child's own numbers: its
+	## requests, the tickets of requests that wait to be sent, and its deferred
+	## task. A turn changes only the entries that it names.
+	Open : {
+		requests : IdIndex({}),
+		tickets : IdIndex({}),
+		deferred : [None, Some(U64)],
 	}
 
 	## One remapped turn: updated state, host-ready Protocol 28 batch bytes,
@@ -63,7 +74,7 @@ StreamRemap := [].{
 
 	## Initial empty remapper state before mounting a child island.
 	empty : () -> State
-	empty = || State.{ templates: Dict.empty(), bound_refs: Dict.empty(), guard_on: Bool.False }
+	empty = || State.{ templates: Dict.empty(), bound_refs: Dict.empty(), guard_on: Bool.False, open: { requests: IdIndex.empty(), tickets: IdIndex.empty(), deferred: None } }
 
 	## Alias for [empty].
 	init : () -> State
@@ -73,11 +84,32 @@ StreamRemap := [].{
 	is_guarded : State -> Bool
 	is_guarded = |State.({ guard_on, .. })| guard_on
 
+	## Note an answer that the child gets. The last one closes its request.
+	answered : State, U64, List(U8) -> State
+	answered = |state, id, record|
+		if (record.get(1) == Ok(0)) state else { ..state, open: { ..state.open, requests: state.open.requests.remove(id) } }
+
+	## Note that the host ran the child's deferred task.
+	ran_deferred : State -> State
+	ran_deferred = |state| { ..state, open: { ..state.open, deferred: None } }
+
+	## The commands that end all that the host still does for the child. They
+	## continue a batch, so they have no flags of their own.
+	closing : State, Offsets -> List(U8)
+	closing = |State.({ open: { requests, tickets, deferred }, .. }), Offsets.({ req_offset, .. })| {
+		cancelled = requests.keys().fold([], |out, id| ServiceWire.put_u64(out.append(14), id + req_offset))
+		dropped = tickets.keys().fold(cancelled, |out, ticket| ServiceWire.put_u64(out.append(36), ticket + req_offset))
+		match deferred {
+			None => dropped
+			Some(generation) => ServiceWire.put_u64(dropped.append(31).append(0), generation + req_offset)
+		}
+	}
+
 	## Remap one Protocol 28 command batch emitted by a child `roc-signals` instance.
 	remap : State, Offsets, List(U8) -> Try(RemapResult, RemapError)
-	remap = |State.({ templates, bound_refs, guard_on }), Offsets.(offsets), batch| {
+	remap = |State.({ templates, bound_refs, guard_on, open }), Offsets.(offsets), batch| {
 		if batch.is_empty() {
-			return Ok({ state: State.{ templates, bound_refs, guard_on }, bytes: [], emitted: [] })
+			return Ok({ state: State.{ templates, bound_refs, guard_on, open }, bytes: [], emitted: [] })
 		}
 		flags = read_u8(batch, 0)?
 		if flags > 1 {
@@ -88,6 +120,9 @@ StreamRemap := [].{
 		var $templates = templates
 		var $bound_refs = bound_refs
 		var $guard_on = guard_on
+		var $requests = open.requests
+		var $tickets = open.tickets
+		var $deferred = open.deferred
 		var $emitted = []
 		var $transition = []
 
@@ -264,6 +299,7 @@ StreamRemap := [].{
 					# CANCEL id:u64
 					raw_id = read_u64(batch, $at)?
 					$at = $at + 8
+					$requests = $requests.remove(raw_id)
 					$out = ServiceWire.put_u64($out.append(14), remap_req(raw_id))
 				}
 				18 => {
@@ -382,12 +418,14 @@ StreamRemap := [].{
 					# OPPORTUNITY action:u8 generation:u64
 					action = read_u8(batch, $at)?
 					gen = read_u64(batch, $at + 1)?
+					$deferred = if (action == 0) None else Some(gen)
 					$at = $at + 9
 					$out = ServiceWire.put_u64($out.append(31).append(action), remap_req(gen))
 				}
 				32 => {
 					# SERVICE_FX id:u64 kind:u16 progress_ms:u32 handles body
 					raw_id = read_u64(batch, $at)?
+					$requests = $requests.insert({ key: raw_id, value: {} })
 					head = ServiceWire.put_u64($out.append(32), remap_req(raw_id))
 					(after_meta, out_meta) = copy_raw(batch, $at + 8, 6, head)?
 					(after_env, out_env) = copy_service_envelope(batch, after_meta, out_meta)?
@@ -415,6 +453,7 @@ StreamRemap := [].{
 				34 => {
 					# SERVICE_WAIT ticket:u64 kind:u16 progress_ms:u32 handles body
 					raw_ticket = read_u64(batch, $at)?
+					$tickets = $tickets.insert({ key: raw_ticket, value: {} })
 					head = ServiceWire.put_u64($out.append(34), remap_req(raw_ticket))
 					(after_meta, out_meta) = copy_raw(batch, $at + 8, 6, head)?
 					(after_env, out_env) = copy_service_envelope(batch, after_meta, out_meta)?
@@ -425,6 +464,8 @@ StreamRemap := [].{
 					# SERVICE_SEND ticket:u64 id:u64
 					raw_ticket = read_u64(batch, $at)?
 					raw_id = read_u64(batch, $at + 8)?
+					$tickets = $tickets.remove(raw_ticket)
+					$requests = $requests.insert({ key: raw_id, value: {} })
 					$at = $at + 16
 					$out = ServiceWire.put_u64(ServiceWire.put_u64($out.append(35), remap_req(raw_ticket)), remap_req(raw_id))
 				}
@@ -432,6 +473,7 @@ StreamRemap := [].{
 					# SERVICE_DROP ticket:u64
 					raw_ticket = read_u64(batch, $at)?
 					$at = $at + 8
+					$tickets = $tickets.remove(raw_ticket)
 					$out = ServiceWire.put_u64($out.append(36), remap_req(raw_ticket))
 				}
 				37 => {
@@ -459,7 +501,7 @@ StreamRemap := [].{
 			[flags].concat($transition).concat($out.drop_first(1))
 		} else if ($out.len() == 1 and flags == 0) [] else $out
 		Ok({
-			state: State.{ templates: $templates, bound_refs: $bound_refs, guard_on: $guard_on },
+			state: State.{ templates: $templates, bound_refs: $bound_refs, guard_on: $guard_on, open: { requests: $requests, tickets: $tickets, deferred: $deferred } },
 			bytes: final_bytes,
 			emitted: $emitted,
 		})
@@ -1431,4 +1473,32 @@ expect {
 		and outside_route == Err(OutsideIsland)
 		and bad_op_ok
 		and StreamRemap.remap(StreamRemap.init(), offsets, [1, 30]).map_ok(|_| {}) == Err(BadBatchFlags(1))
+}
+
+## The state knows what the host still does for the child, and `closing` ends
+## just that, by the host's numbers.
+expect {
+	offsets : StreamRemap.Offsets
+	offsets = { parent_node_id: 1, node_offset: 200, template_offset: 50, ref_offset: 400, req_offset: 1000 }
+	request = |bytes, id| ServiceWire.put_u64(bytes.append(32), id).concat([7, 0]).concat(List.repeat(0, 12))
+	wait = |bytes, ticket| ServiceWire.put_u64(bytes.append(34), ticket).concat([7, 0]).concat(List.repeat(0, 12))
+	step = |state, batch| StreamRemap.remap(state, offsets, batch).map_ok(|done| done.state)
+	ends = |cancels, drops| drops.fold(cancels.fold([], |out, id| ServiceWire.put_u64(out.append(14), id)), |out, ticket| ServiceWire.put_u64(out.append(36), ticket))
+
+	asked = step(StreamRemap.init(), [0].concat([1, 2, 3].fold([], request)))?
+	cancelled = step(asked, ServiceWire.put_u64([0, 14], 2))?
+	last = StreamRemap.answered(cancelled, 3, [32, 1, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+	update = StreamRemap.answered(last, 1, [32, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+	waiting = step(update, [0].concat([8, 9, 10].fold([], wait)))?
+	sent = step(waiting, ServiceWire.put_u64(ServiceWire.put_u64([0, 35], 8), 4))?
+	dropped = step(sent, ServiceWire.put_u64([0, 36], 9))?
+	deferred = step(dropped, ServiceWire.put_u64([0, 31, 1], 6))?
+
+	StreamRemap.closing(StreamRemap.init(), offsets) == []
+		and StreamRemap.closing(asked, offsets) == ends([1001, 1002, 1003], [])
+		and StreamRemap.closing(update, offsets) == ends([1001], [])
+		and StreamRemap.closing(waiting, offsets) == ends([1001], [1008, 1009, 1010])
+		and StreamRemap.closing(dropped, offsets) == ends([1001, 1004], [1010])
+		and StreamRemap.closing(deferred, offsets) == ends([1001, 1004], [1010]).concat(ServiceWire.put_u64([31, 0], 1006))
+		and StreamRemap.closing(StreamRemap.ran_deferred(deferred), offsets) == ends([1001, 1004], [1010])
 }

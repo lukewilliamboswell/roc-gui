@@ -153,6 +153,11 @@ Tea := [].{
 	subs = TeaRuntime.subs
 
 	## Subscribe to a keyed platform request stream (`Clock.interval`, `App.events`, `App.media_changes`).
+	##
+	## The request is made once, when `subscriptions` first returns the key. If it
+	## ends, fails or is refused, `to_msg` hears so once and nothing is asked for
+	## again while the program returns the same key and request. To try again,
+	## change the request, or leave the key out for a turn.
 	sub : Str, Effect.Ask(a, e), (Try(a, e) -> msg) -> Sub(msg)
 	sub = TeaRuntime.listen
 
