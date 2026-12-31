@@ -1,0 +1,17 @@
+(test "a statement without an end is stopped, or gives way to the next"
+  (steps
+    (copy-file "fixture/garden.db" "garden.db")
+    (press "primary+o")
+    (files "garden.db")
+    (await (button "plant"))
+    (click (textbox "SQL"))
+    (type "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n")
+    (press "primary+Enter")
+    (expect-visible (text "Running…"))
+    (press "Escape")
+    (expect-visible (text "Stopped. The rows below are from before."))
+    (expect-disabled (button "Stop") true)
+    (press "primary+Enter")
+    (click (button "bed"))
+    (await (text "3 rows"))
+    (expect-visible (text "By the wall"))))

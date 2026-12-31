@@ -1,0 +1,15 @@
+(test "a file that is no database, and one that went, are said in words"
+  (setup (storage "rows-at-once" "a lot"))
+  (steps
+    (write-file "notes.db" "This is no database, and it is long enough that nobody could take it for an empty one.")
+    (press "primary+o")
+    (files "notes.db")
+    (await (text "SQLite says: file is not a database."))
+    (expect-value (select "Rows at once") "1000")
+    (copy-file "fixture/garden.db" "garden.db")
+    (press "primary+o")
+    (files "garden.db")
+    (await (button "bed"))
+    (write-file "garden.db" "Something else is here now")
+    (click (button "bed"))
+    (await (text "The file can't be read any more. Choose it again."))))

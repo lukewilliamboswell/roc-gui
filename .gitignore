@@ -22,7 +22,6 @@ __pycache__
 /.artifact-cache/
 /.release-out/
 /examples/music-player/fixture/*.wav
-/examples/database-browser/fixture/bookstore.db
 /examples/observatory/fixture/
 .DS_Store
 
