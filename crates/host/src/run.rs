@@ -981,7 +981,7 @@ fn open(
         app_id: id,
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| {
+    cx.open_window(options, move |window, cx| {
         let closing = native.clone();
         window.on_window_should_close(cx, move |_, cx| {
             // The end closes it, once nothing has to be waited for.
@@ -990,6 +990,11 @@ fn open(
             }
             false
         });
+        if cfg!(target_os = "macos") && !is_headless {
+            // GPUI takes the title bar out of the size that a window opens
+            // with, and the application asks for the room inside.
+            window.resize(size);
+        }
         native.looks(window);
         cx.new(|cx| {
             for looks in [
