@@ -1,59 +1,60 @@
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../../platform/main.roc" }
 
-import pf.Gui
+import pf.App
+import pf.Color
+import pf.Grants
+import pf.Tea
+import pf.TeaUi as Ui
 
-State : { body : Str, memoized : Bool, loaded : Bool }
+## A long note that a person and the program both change.
+Model : { body : Str, saved : Bool }
 
-payload = |size| Str.join_with(List.repeat("x", size), "")
+Msg : [Write(Str), Sign, Save]
 
-## Replace the final Unicode scalar while preserving the preceding text.
-edit_last : Str -> Str
-edit_last = |body| {
-	bytes = body.to_utf8()
-	if bytes.is_empty() {
-		return body
-	}
-	var $cut = bytes.len() - 1
-	while $cut > 0 and (bytes.get($cut) ?? 0) >= 0x80 and (bytes.get($cut) ?? 0) < 0xC0 {
-		$cut = $cut - 1
-	}
-	prefix = Str.from_utf8(bytes.take_first($cut)) ?? crash "invalid UTF-8 prefix"
-	prefix.concat("y")
+grants : Grants.Config
+grants = Grants.none
+
+main : Tea.Program(Model, Msg)
+main = Tea.program_boot({ storage_keys: ["bytes"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+
+init : App.Boot -> (Model, Tea.Cmd(Msg))
+init = |boot| ({ body: note(U64.from_str(App.boot_storage(boot, "bytes") ?? "") ?? 1000), saved: Bool.True }, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| match msg {
+	Write(body) => ({ body, saved: Bool.False }, Tea.none())
+	Sign => ({ body: model.body.concat("\nRead and agreed."), saved: Bool.False }, Tea.none())
+	Save => ({ ..model, saved: Bool.True }, Tea.none())
 }
 
-editor : Str -> Gui.Elem(Str)
-editor = |body| Gui.col(
-	{},
-	[
-		Gui.textarea({ label: "Large request body", value: body, on_input: |_, event| Gui.Action.update(event.value), height: Fill, grow: True }),
-		Gui.button({ caption: "Edit last byte", label: "Edit last byte", on_press: |latest, _| Gui.Action.update(edit_last(latest)) }),
-		Gui.button({ caption: "Append byte", label: "Append byte", on_press: |latest, _| Gui.Action.update(latest.concat("x")) }),
-	],
-)
+view : Model -> Tea.View(Msg)
+view = |{ body, saved }|
+	Ui.window(
+		{ title: "Note", width: 640, height: 520, style: { padding: 16, gap: 12 } },
+		[
+			Ui.row(
+				{ style: { align: Center } },
+				[
+					Ui.text("${body.count_utf8_bytes().to_str()} bytes", { style: { grow: Bool.True } }),
+					Ui.text(if (saved) "Saved" else "Not saved", { style: { fg: Color.adaptive(0x6c6c72, 0x98989f) } }),
+					Ui.button("Sign", { on_press: Sign }),
+					Ui.button("Save", { on_press: Save, enabled: !saved }),
+				],
+			),
+			Ui.text_area(body, { label: "Note", on_input: |text| Write(text), style: { grow: Bool.True } }),
+		],
+	)
 
-render : State -> Gui.Elem(State)
-render = |state| Gui.col(
-	{ width: Fill, height: Fill, grow: True, padding: 16 },
-	[
-		Gui.row(
-			{},
-			[
-				Gui.button({ caption: "Load 100 bytes", label: "Load 100 bytes", on_press: |latest, _| Gui.Action.update({ ..latest, body: payload(100), loaded: True }) }),
-				Gui.button({ caption: "Load 1,000 bytes", label: "Load 1000 bytes", on_press: |latest, _| Gui.Action.update({ ..latest, body: payload(1000), loaded: True }) }),
-				Gui.button({ caption: "Load 10,000 bytes", label: "Load 10000 bytes", on_press: |latest, _| Gui.Action.update({ ..latest, body: payload(10000), loaded: True }) }),
-				Gui.button({ caption: "Load 100,000 bytes", label: "Load 100000 bytes", on_press: |latest, _| Gui.Action.update({ ..latest, body: payload(100000), loaded: True }) }),
-				Gui.button({ caption: "Memoized", label: "Use memoized editor", on_press: |latest, _| Gui.Action.update({ ..latest, memoized: True }) }),
-				Gui.button({ caption: "Unmemoized", label: "Use unmemoized editor", on_press: |latest, _| Gui.Action.update({ ..latest, memoized: False }) }),
-				Gui.button({ caption: "Refresh", label: "Refresh editor", on_press: |latest, _| Gui.Action.update(latest) }),
-			],
-		),
-		if (state.loaded) Gui.translate_with(editor, { key: "body", get: |parent| parent.body, set: |parent, body| { ..parent, body }, memo: if (state.memoized) Some(|previous, next| previous == next) else None }) else Gui.text("Load a request body"),
-	],
-)
+## Paragraphs of a few lines each, `bytes` long together.
+note : U64 -> Str
+note = |bytes| {
+	var $text = List.with_capacity(bytes)
+	var $day = 1.U64
+	while $text.len() < bytes {
+		$text = $text.concat("Day ${$day.to_str()}. The pump ran from six until noon and the tank was full by one. Nobody came to read the meter, so it says what it said yesterday.\n".to_utf8())
+		$day = $day + 1
+	}
+	Str.from_utf8($text.take_first(bytes)) ?? crash "the note is ASCII"
+}
 
-main : Gui.Program(State)
-main = Gui.run({
-	init: |_access| { body: "", memoized: True, loaded: False },
-	render,
-	window: { title: "Textarea benchmark", width: 900, height: 650 },
-})
+expect note(300).count_utf8_bytes() == 300

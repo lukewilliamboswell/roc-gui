@@ -1,125 +1,121 @@
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../../platform/main.roc" }
 
-import pf.Gui
+import pf.App
+import pf.Color
+import pf.Grants
+import pf.Signals exposing [Signal]
+import pf.SignalsUi as Ui
+import pf.Style
 
-Cell : { id : U64, key : Gui.Key, inside : Bool, lit : Bool, generation : U64 }
+## A grid of small cells that light up under the pointer. A cell that the
+## pointer leaves keeps a trace until the grid is cleared. A write names the
+## cells that it changes, so nothing else is looked at.
+grants : Grants.Config
+grants = Grants.none
 
-State : { cells : Gui.Index(Cell), count : U64, columns : U64, next_identity : U64 }
+main : App.Program(_)
+main = Signals.program_store(
+	{ storage_keys: ["cells"] },
+	|boot| store.with_initial(cells.count, U64.from_str(App.boot_storage(boot, "cells") ?? "") ?? 1000),
+	|_| view,
+)
 
-idle = 0x263247.Gui.Color
+Hover := [Hover]
 
-active = 0x66E0FF.Gui.Color
+Light : [Dark, Lit, Trace]
 
-trailing = 0xD58AFF.Gui.Color
+store = Signals.store(
+	Hover.Hover,
+	{
+		count: Signals.cell(0.U64),
+		lights: Signals.table(Signals.Table.empty({})),
+	}.Signals.Cells,
+)
 
-create_grid : U64, U64 -> State
-create_grid = |count, first_identity| {
-	var $cells = Gui.Index.empty()
-	var $id = 1.U64
-	for _ in List.repeat({}, count) {
-		$cells = Gui.Index.set($cells, $id, { id: $id, key: Gui.Key.id(first_identity + $id - 1), inside: False, lit: False, generation: 0 })
-		$id = $id + 1
-	}
-	{ cells: $cells, count, columns: if (count == 100) 10 else 125, next_identity: first_identity + count }
-}
+cells : { count : Signals.Cell(_, U64), lights : Signals.Cell(_, Signals.Table(Str, Light)) }
+cells = store.cells()
 
-enter : Cell -> Gui.Action(Cell)
-enter = |cell| if (cell.inside) Gui.Action.none() else Gui.Action.update({ ..cell, inside: True, lit: True, generation: cell.generation + 1 })
+say = |text| Signals.const(text)
 
-leave : Cell -> Gui.Action(Cell)
-leave = |cell| if !cell.inside {
-	Gui.Action.none()
-} else {
-	generation = cell.generation
-	Gui.Action.task({
-		pending: { ..cell, inside: False },
-		run: || match Gui.Timer.start!({ interval_ms: 200 }) {
-			Ok(timer) => {
-				tick = timer.next!()
-				_ = timer.cancel!()
-				tick
-			}
-			Err(_) => Canceled
-		},
-		resolve: |latest, tick| if tick == Fired and !latest.inside and latest.generation == generation {
-			Gui.Action.update({ ..latest, lit: False })
-		} else {
-			Gui.Action.none()
-		},
-	})
-}
+## How many cells a row has, so that the grid keeps its shape as it grows.
+across : U64 -> U64
+across = |count| if (count <= 100) 10 else if (count <= 1000) 40 else 125
 
-render_cell : Cell -> Gui.Elem(Cell)
-render_cell = |cell| Gui.button({
-	caption: "",
-	label: "Cell ${cell.id.to_str()}",
-	on_press: |_, _| Gui.Action.none(),
-	on_hover_enter: Some(|latest, _| enter(latest)),
-	on_hover_exit: Some(|latest, _| leave(latest)),
-	width: Px(5),
-	height: Px(5),
-	min_width: Px(5),
-	min_height: Px(5),
-	max_width: Px(5),
-	max_height: Px(5),
-	padding: 0,
-	gap: 0,
-	radius: 1,
-	font_size: 1,
-	bg: if (cell.inside) active else if (cell.lit) trailing else idle,
-	hover_bg: Default,
-	active_bg: Default,
-})
-
-render : State -> Gui.Elem(State)
-render = |state| {
-	grid_width = U64.to_u32_wrap(state.columns * 6 - 1)
-	grid_height = U64.to_u32_wrap((state.count / state.columns) * 6 - 1)
-	var $rows = []
-	var $id = 1.U64
-	for _ in List.repeat({}, state.count / state.columns) {
-		var $cells = []
-		for _ in List.repeat({}, state.columns) {
-			id = $id
-			cell = Gui.Index.get(state.cells, id) ?? crash "visible cell is missing"
-			$cells = $cells.append(
-				Gui.try_translate(
-					render_cell,
-					{
-						key: cell.key,
-						get: |parent| Gui.Index.get(parent.cells, id).map_err(|_| Removed),
-						set: |parent, next| match Gui.Index.get(parent.cells, id) {
-							Ok(_) => Ok({ ..parent, cells: Gui.Index.set(parent.cells, id, next) })
-							Err(_) => Err(Removed)
-						},
-					},
-				),
-			)
-			$id = $id + 1
-		}
-		$rows = $rows.append(Gui.row({ gap: 1, padding: 0, width: Px(grid_width), min_width: Px(grid_width), max_width: Px(grid_width), height: Px(5), min_height: Px(5), max_height: Px(5), grow: False }, $cells))
-	}
-	Gui.col(
-		{ label: "Hover grid", gap: 8, padding: 12, font_size: 13 },
+view : Signals.Elem(Signals.StoreRoot(_))
+view = {
+	count = cells.count.signal()
+	looks = Signals.keyed_table(cells.lights, |light| look(light ?? Dark))
+	Ui.window(
+		{ title: say("Hover trail"), width: 800, height: 600, style: { padding: 16, gap: 12 } },
 		[
-			Gui.text("Move across ${state.count.to_str()} cells · cyan under pointer · violet trail"),
-			Gui.row(
-				{ gap: 8 },
+			Ui.row(
+				{ style: { align: Center } },
 				[
-					Gui.button({ caption: "100 cells", label: "Create 100 cells", on_press: |latest, _| Gui.Action.update(create_grid(100, latest.next_identity)) }),
-					Gui.button({ caption: "1,000 cells", label: "Create 1000 cells", on_press: |latest, _| Gui.Action.update(create_grid(1000, latest.next_identity)) }),
-					Gui.button({ caption: "10,000 cells", label: "Create 10000 cells", on_press: |latest, _| Gui.Action.update(create_grid(10000, latest.next_identity)) }),
-					Gui.button({ caption: "Clear trail", label: "Reset grid", on_press: |latest, _| Gui.Action.update(create_grid(latest.count, latest.next_identity)) }),
+					Ui.text(count.map(|n| "Move over the ${n.to_str()} cells"), { style: { grow: Bool.True } }),
+					Ui.button(say("Clear"), { on_press: Signals.handle(|_| [cells.lights.update(|lights| lights.to_list().fold(lights, |rest, { key, .. }| rest.remove(key)))]) }),
 				],
 			),
-			Gui.col({ label: "Cells", gap: 1, padding: 0, width: Px(grid_width), min_width: Px(grid_width), max_width: Px(grid_width), height: Px(grid_height), min_height: Px(grid_height), max_height: Px(grid_height), grow: False }, $rows),
+			Ui.column(
+				{ label: say("Cells"), style: { gap: 1 } },
+				[Signals.each(count.map(|n| Signals.Rows.by_position(rows(n))), |row| line(row.item(), looks.lift_row()))],
+			),
 		],
 	)
 }
 
-main : Gui.Program(State)
-main = Gui.run({
-	init: |_access| create_grid(100, 1),
-	render,
-	window: { title: "Hover trail", width: 800, height: 640, background: 0x111827, foreground: 0xE5EDF7 },
-})
+## One row of cells: its first cell's number and how many it has.
+line = |row, looks|
+	Ui.row(
+		{ style: { gap: 1, height: Px(5) } },
+		[
+			Signals.each(
+				row.map(|{ first, long }| Signals.Rows.distinct(up_from(first, long), |number| number.to_str())),
+				|cell|
+					Ui.row(
+						{
+							label: cell.key().map(|number| "Cell ${number}"),
+							on_hover: Handled(Signals.handle_by(cell.key(), |number, inside| [cells.lights.update(|lights| lights.put(number, if (inside) Lit else Trace))])),
+							restyle: Follows(looks.select()),
+						},
+						[],
+					),
+			),
+		],
+	)
+
+look : Light -> Style.Style
+look = |light| {
+	width: Px(5),
+	height: Px(5),
+	radius: 1,
+	bg: match light {
+		Dark => Color.adaptive(0xd5dae3, 0x263247)
+		Lit => Color.adaptive(0x0a7ea4, 0x66e0ff)
+		Trace => Color.adaptive(0xa04fd0, 0xd58aff)
+	},
+}
+
+rows : U64 -> List({ first : U64, long : U64 })
+rows = |count| {
+	long = across(count)
+	var $rows = []
+	var $first = 1.U64
+	while $first <= count {
+		$rows = $rows.append({ first: $first, long })
+		$first = $first + long
+	}
+	$rows
+}
+
+up_from : U64, U64 -> List(U64)
+up_from = |first, count| {
+	var $all = List.with_capacity(count)
+	var $at = first
+	while $at < first + count {
+		$all = $all.append($at)
+		$at = $at + 1
+	}
+	$all
+}
+
+expect rows(1000).len() == 25 and up_from(3, 2) == [3, 4]
