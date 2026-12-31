@@ -16,7 +16,7 @@ main! = |_| {
 		_ => ":"
 	}
 	selected = Env.var_str!("ROC_GUI_SELECTED_APPS") ?? ""
-	for name in ["database-browser", "music-player", "observatory"] {
+	for name in ["database-browser", "music-player"] {
 		if selected == "" or selected.split_on(separator).contains("examples/${name}") {
 			Cmd.new("python3").arg(OsStr.from_str("examples/${name}/generate_fixture.py")).call!()?
 		}
