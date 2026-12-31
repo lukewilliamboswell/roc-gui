@@ -3,13 +3,10 @@
 ##
 ## The reader and the comparison come from `cli/Spec.roc` of roc-native-macos
 ## (e8f4e65, Copyright © 2026 Luke Boswell, UPL 1.0).
-Sexp := [Sym(Str, Pos), Text(Str, Pos), Int(I64, Pos), Form(List(Sexp), Span)].{
+Sexp := [Sym(Str, Pos), Text(Str, Pos), Int(I64, Pos), Form(List(Sexp), Pos)].{
 
 	## A source position, from 1.
 	Pos : { line : U64, column : U64 }
-
-	## Where a list starts, and its first byte and the one after its last.
-	Span : { pos : Pos, start : U64, end : U64 }
 
 	## What is wrong, and where.
 	Problem : { pos : Pos, message : Str }
@@ -29,13 +26,27 @@ Sexp := [Sym(Str, Pos), Text(Str, Pos), Int(I64, Pos), Form(List(Sexp), Span)].{
 		Ok(sexp)
 	}
 
+	## The first byte of the expression at a position, and the one after its last.
+	extent : Str, Pos -> Try({ start : U64, end : U64 }, Problem)
+	extent = |text, pos| {
+		var $r = { bytes: text.to_utf8(), at: 0, line: 1, column: 1 }
+		while here($r) != pos {
+			if $r.at >= $r.bytes.len() {
+				return Err({ pos, message: "there is nothing here to read" })
+			}
+			$r = advance($r)
+		}
+		(_, after) = read_expr($r, 0)?
+		Ok({ start: $r.at, end: after.at })
+	}
+
 	pos_of : Sexp -> Pos
 	pos_of = |sexp|
 		match sexp {
 			Sym(_, pos) => pos
 			Text(_, pos) => pos
 			Int(_, pos) => pos
-			Form(_, { pos, .. }) => pos
+			Form(_, pos) => pos
 		}
 
 	## As canonical text on one line.
@@ -139,7 +150,7 @@ read_list = |r0, depth| {
 		$r = skip_trivia(next)
 	}
 	next = advance($r)
-	Ok((Form($items, { pos: start, start: r0.at, end: next.at }), next))
+	Ok((Form($items, start), next))
 }
 
 read_text : R -> Try((Sexp, R), Sexp.Problem)

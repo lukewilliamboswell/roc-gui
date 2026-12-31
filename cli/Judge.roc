@@ -67,7 +67,8 @@ Judge := [].{
 					Err(message) => Ok({ pos: step.pos, message })
 				}
 				# The run stopped before this step, and says where.
-				Err(_) => Err(NotReached)
+				Err(_) if !run.done or !is_answered(step.op) => Err(NotReached)
+				Err(_) => Ok({ pos: step.pos, message: "the host says nothing of this step, so it was not checked" })
 			},
 		)
 		stopped = stops("failed")
@@ -87,7 +88,7 @@ Judge := [].{
 	update = |source, { lines, .. }, run| {
 		edits = lines.keep_oks(
 			|{ line, step }| match step.op {
-				ExpectTree(_, { start, end, column, .. }) => {
+				ExpectTree(_, want) => {
 					entry = run.seen.find_first(|given| given.line == line and given.verb == "tree") ? |_| Same
 					if met(step.op, entry.lines).is_ok() and !is_blank(step.op) {
 						return Err(Same)
@@ -95,7 +96,8 @@ Judge := [].{
 					if reason(entry.lines).starts_with("count ") {
 						return Err(Same)
 					}
-					pad = Str.repeat(" ", column - 1)
+					{ start, end } = Sexp.extent(source, Sexp.pos_of(want)) ? |_| Same
+					pad = Str.repeat(" ", Sexp.pos_of(want).column - 1)
 					Ok({ start, end, text: Str.join_with(entry.lines, "\n${pad}") })
 				}
 				_ => Err(Same)
@@ -127,7 +129,15 @@ Judge := [].{
 is_blank : Spec.Op -> Bool
 is_blank = |op|
 	match op {
-		ExpectTree(_, { want: Sym("_", _), .. }) => Bool.True
+		ExpectTree(_, Sym("_", _)) => Bool.True
+		_ => Bool.False
+	}
+
+## Whether the host says something when it did this step.
+is_answered : Spec.Op -> Bool
+is_answered = |op|
+	match op {
+		ExpectFile(_, _) | ExpectRequest(_, _) | ExpectClipboard(_) | ExpectOpened(_) | ExpectVisible(_) | ExpectAbsent(_) | ExpectCount(_, _) | ExpectText(_, _) | ExpectValue(_, _) | ExpectExpanded(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectTree(_, _) | ExpectQuery(_, _) | ExpectWork(_) => Bool.True
 		_ => Bool.False
 	}
 
@@ -196,7 +206,7 @@ met = |op, lines| {
 		ExpectExpanded(at, want) => property(at, "expanded", if (want) "true" else "false", if (want) "to be open, but it is not" else "to be closed, but it is not")
 		ExpectDisabled(at, want) => property(at, "enabled", if (want) "false" else "true", if (want) "to be disabled, but it can be used" else "to be usable, but it is disabled")
 		ExpectFocused(at) => property(at, "focused", "true", "to have the keyboard focus, but it does not")
-		ExpectTree(at, { want, .. }) => {
+		ExpectTree(at, want) => {
 			if reason(lines).starts_with("count ") {
 				return one(at)
 			}
@@ -361,4 +371,22 @@ expect {
 	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
 	run = Judge.read("@3 tree\n|(window\n|  (text \"é\"))\n@4 tree\n|(row 1)\n@done\n")
 	Judge.update(source, spec, run) == "(test \"t\"\n  (steps\n    (expect-dump (window\n                   (text \"é\"))) ; first\n    (expect-tree (row) (row _))))"
+}
+
+## An atom ends where it ends, not where the list around it does.
+expect {
+	source = "(test \"t\" (steps (expect-dump _ ; all\n )))"
+	parsed = Spec.parse(source) ?? crash "parse"
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
+	Judge.update(source, spec, Judge.read("@3 tree\n|(window)\n@done\n")) == "(test \"t\" (steps (expect-dump (window) ; all\n )))"
+}
+
+## A run that says it is done has answered each expectation. An action needs no
+## answer.
+expect {
+	parsed = Spec.parse("(test \"t\" (steps (click (button \"a\")) (expect-absent (button \"b\"))))") ?? crash "parse"
+	spec = Spec.lower(parsed, { file: "t", size: Whole, shots: "", home: "", kept: [] })
+	judged = |printed| Judge.judge(spec, Judge.read(printed))
+	judged("@4 find\n|count 0\n@done\n") == Passed
+		and judged("@done\n") == Failed([{ pos: { line: 1, column: 39 }, message: "the host says nothing of this step, so it was not checked" }])
 }
