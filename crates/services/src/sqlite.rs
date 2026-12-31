@@ -156,7 +156,8 @@ impl Databases {
             let folder = run.as_ref().expect("just made").path();
             folder.canonicalize()?
         };
-        Ok(folder.join(format!("{name}.db")))
+        let name = crate::place::file_name(&format!("{name}.db")).expect("a short name");
+        Ok(folder.join(name))
     }
 
     /// Open a database. The error is an answer.
@@ -268,7 +269,6 @@ fn no_place(since: u64) -> Vec<u8> {
         return too_many(MOST);
     }
     let mut answer = vec![NO_PLACE_YET];
-    answer.extend(1u64.to_le_bytes());
     answer.extend(since.to_le_bytes());
     answer
 }
@@ -278,7 +278,6 @@ fn decode(
     input: &mut Reader<'_>,
     part: impl Fn(u64, u64, u64) -> Option<Part>,
 ) -> Result<(u64, Option<Asked>), String> {
-    let _is_waiting = input.u64()?;
     let since = input.u64()?;
     let form = input.u8()?;
     let asked = match form {

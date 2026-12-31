@@ -409,7 +409,7 @@ name_byte = |b| (b >= 'a' and b <= 'z') or (b >= '0' and b <= '9') or b == '-' o
 
 open! : List(U8) => Try(Sqlite.Db, Sqlite.OpenError)
 open! = |request| {
-	var $wait = List.repeat(0.U8, 16)
+	var $wait = List.repeat(0.U8, 8)
 	var $tries = 0.U64
 	while True {
 		asked = $wait.concat(request)

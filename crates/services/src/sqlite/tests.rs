@@ -372,7 +372,7 @@ fn a_link_in_the_place_of_a_database_is_not_followed() {
 #[test]
 fn names_are_not_paths() {
     for name in ["", "a/b", "..", "A", "a.db", "a\0", &"a".repeat(65)] {
-        let request = [&[0; 16][..], &[1], &text(name)].concat();
+        let request = [&[0; 8][..], &[1], &text(name)].concat();
         let result = decode(&mut Reader::new(&request), |_, _, _| None);
         assert!(result.is_err(), "{name:?}");
     }
@@ -382,7 +382,7 @@ fn names_are_not_paths() {
 fn a_full_house_is_waited_for_and_then_said() {
     let answer = no_place(0);
     assert_eq!(answer[0], NO_PLACE_YET);
-    let since = u64::from_le_bytes(answer[9..17].try_into().unwrap());
+    let since = u64::from_le_bytes(answer[1..9].try_into().unwrap());
     assert_eq!(no_place(since)[0], NO_PLACE_YET);
     assert!(now_ms() < PATIENCE_MS, "the test runs early");
 }

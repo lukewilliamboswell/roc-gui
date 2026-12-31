@@ -250,7 +250,7 @@ fn token(index: usize) -> u64 {
     Token::new(FILE, index as u32, 1).0
 }
 
-/// What `crates/web/src/jobs.rs` says of a job:
+/// What `crates/web/src/services/jobs.rs` says of a job:
 /// `memory_mib:u32 stream:u8 files:u32 (size:u64 start:u64 len:u64 name:str
 /// mime:str)*files prepares:u8 (files:u32 length:u32 payload)?prepares payload`.
 /// The files of the preparation come first.
