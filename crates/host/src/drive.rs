@@ -4,17 +4,23 @@
 //! An answer is `@LINE step` and then a line after a `|` for each thing to
 //! say. `@done` ends a run whose every step was carried out.
 
+use crate::film::Film;
+use crate::pace::{self, Press};
 use crate::run::Native;
-use crate::{EXIT_FAILED, EXIT_FAULT, world};
+use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, world};
 use gpui::{
     AppContext, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, Window, WindowHandle, point, px,
+    ScrollEvent, Size, Window, WindowHandle, point, px,
 };
 use roc_gui_observe::{SpecStep, SpecWork};
 use roc_gui_view::steps::{self, Found, Line, Locator, Seen, Step, World, escape, outline};
-use roc_gui_view::{AppView, semantics};
+use roc_gui_view::{AppView, Held, semantics};
+use roc_gui_wire::session::Session;
 use roc_gui_workers::counters::COUNTERS;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -44,6 +50,12 @@ struct Driver<'a> {
     mark: Counts,
     /// What the last `work` step answered.
     cost: Counts,
+    film: Option<Film>,
+    /// The next step waits for what this one asks for. How far that has come
+    /// depends on the machine, so a film does not look before.
+    waits: bool,
+    /// A job goes on for long, so a film does not wait for its end.
+    endless: bool,
 }
 
 /// The deterministic counters by name. `None` was not measured.
@@ -74,6 +86,7 @@ pub async fn run(
     lines: &[Line],
     window: WindowHandle<AppView>,
     native: &Native,
+    film: Option<PathBuf>,
     cx: &mut AsyncApp,
 ) -> i32 {
     let mut driver = Driver {
@@ -82,12 +95,17 @@ pub async fn run(
         cx,
         mark: Counts::new(),
         cost: Counts::new(),
+        film: None,
+        waits: false,
+        endless: false,
     };
-    if let Err(Trouble::Failed(reason, _) | Trouble::Defect(reason)) = driver.drawn().await {
+    if let Err(Trouble::Failed(reason, _) | Trouble::Defect(reason)) = driver.begin(film).await {
         eprintln!("roc-gui: {reason}");
         return EXIT_FAULT;
     }
-    for line in lines {
+    for (at, line) in lines.iter().enumerate() {
+        let next = lines.get(at + 1).map(|line| &line.step);
+        driver.waits = matches!(next, Some(Step::Await(_) | Step::AwaitJobs));
         CURRENT.store(line.number, Ordering::Relaxed);
         let recorder = crate::observing::recorder();
         let start_ns = recorder.now();
@@ -137,6 +155,10 @@ pub async fn run(
             }
         }
     }
+    if let Some(Err(reason)) = driver.film.map(Film::end) {
+        eprintln!("roc-gui: {reason}");
+        return EXIT_USAGE;
+    }
     println!("@done");
     0
 }
@@ -165,7 +187,96 @@ fn names(found: &Found) -> Vec<String> {
 }
 
 impl Driver<'_> {
+    async fn begin(&mut self, film: Option<PathBuf>) -> Result<(), Trouble> {
+        self.drawn().await?;
+        if let Some(path) = film {
+            let (session, held, size) = self.now()?;
+            let film = Film::begin(path, session, held, size).map_err(Trouble::Defect)?;
+            self.film = Some(film);
+        }
+        Ok(())
+    }
+
+    /// Everything that a picture of the window needs.
+    fn now(&mut self) -> Result<(Rc<RefCell<Session>>, Held, Size<Pixels>), Trouble> {
+        self.window
+            .update(self.cx, |view, window, cx| {
+                let session = view.session().clone();
+                (session, view.held(window, cx), window.viewport_size())
+            })
+            .map_err(|error| Trouble::Defect(error.to_string()))
+    }
+
+    /// Have a film show what the window shows, for this long.
+    async fn show(&mut self, ms: u64) -> Result<(), Trouble> {
+        self.look_again().await?;
+        if let Some(film) = &mut self.film {
+            film.show(ms);
+        }
+        Ok(())
+    }
+
+    /// The same after the last part of a step, whose result may still be on
+    /// its way.
+    async fn show_end(&mut self, ms: u64) -> Result<(), Trouble> {
+        if !self.waits {
+            self.look_again().await?;
+        }
+        if let Some(film) = &mut self.film {
+            film.show(ms);
+        }
+        Ok(())
+    }
+
+    /// Have a film look at the window. Answers whether it saw something new.
+    async fn look_again(&mut self) -> Result<bool, Trouble> {
+        if self.film.is_none() {
+            return Ok(false);
+        }
+        self.come_to_rest().await?;
+        let (session, held, _) = self.now()?;
+        let film = self.film.as_mut().expect("it was there");
+        // Drawing a picture is not the application's work.
+        let recorder = crate::observing::recorder();
+        recorder
+            .aside(|| film.see(session, held))
+            .map_err(Trouble::Defect)
+    }
+
+    /// Wait until no job works, so that a film is the same each time. One that
+    /// goes on for long is waited for once.
+    async fn come_to_rest(&mut self) -> Result<(), Trouble> {
+        const LONG: Duration = Duration::from_secs(2);
+        let started = Instant::now();
+        loop {
+            self.drawn().await?;
+            if !self.native.works() {
+                self.endless = false;
+                return Ok(());
+            }
+            if self.endless || started.elapsed() > LONG {
+                self.endless = true;
+                return Ok(());
+            }
+            self.cx.background_executor().timer(LOOK).await;
+        }
+    }
+
     async fn step(&mut self, step: &Step) -> Result<Vec<String>, Trouble> {
+        let answer = self.carry_out(step).await?;
+        match step {
+            Step::Await(_) | Step::AwaitJobs => self.show_end(pace::AFTER).await?,
+            _ if step.acts() => {}
+            _ => {
+                if let Some(film) = &mut self.film {
+                    film.read();
+                }
+            }
+        }
+        Ok(answer)
+    }
+
+    async fn carry_out(&mut self, step: &Step) -> Result<Vec<String>, Trouble> {
         if let Step::Seen(seen) = step {
             return self.seen(seen);
         }
@@ -224,13 +335,7 @@ impl Driver<'_> {
                     .collect())
             }
             Step::Capture(path) => {
-                let (session, size, held) = self
-                    .window
-                    .update(self.cx, |view, window, cx| {
-                        let session = view.session().clone();
-                        (session, window.viewport_size(), view.held(window, cx))
-                    })
-                    .map_err(|error| Trouble::Defect(error.to_string()))?;
+                let (session, held, size) = self.now()?;
                 // Drawing the image is not the application's work.
                 let recorder = crate::observing::recorder();
                 recorder.aside(|| capture(session, held, size, path))?;
@@ -278,23 +383,25 @@ impl Driver<'_> {
 
     /// Do one action and wait until its result is drawn.
     async fn act(&mut self, action: &Step) -> Result<(), Trouble> {
-        let events = match action {
+        match action {
             Step::Click(at) => {
-                let position = self.middle(at)?;
-                vec![moved(position, false), down(position), up(position)]
+                let position = self.point_at(at).await?;
+                self.send(down(position))?;
+                self.pointer(Press::Down);
+                self.show(pace::PRESS).await?;
+                self.send(up(position))?;
+                self.pointer(Press::Released);
+                self.show_end(pace::RELEASE).await?;
+                self.pointer(Press::Up);
+                self.linger(pace::AFTER);
             }
-            Step::Hover(at) => vec![moved(self.middle(at)?, false)],
+            Step::Hover(at) => {
+                self.point_at(at).await?;
+                self.show_end(pace::AFTER).await?;
+            }
             Step::Type(text) => return self.type_text(text).await,
             Step::Scroll(at, across, down) => {
-                let position = self.middle(at)?;
-                vec![
-                    moved(position, false),
-                    PlatformInput::Scroll(ScrollEvent {
-                        position,
-                        delta: ScrollDelta::Pixels(point(px(-*across as f32), px(-*down as f32))),
-                        ..Default::default()
-                    }),
-                ]
+                return self.scroll(at, *across as f32, *down as f32).await;
             }
             Step::Drag(at, across, down) => {
                 return self
@@ -309,24 +416,69 @@ impl Driver<'_> {
                         crate::run::deliver(self.native, view, window, cx);
                     })
                     .map_err(|error| Trouble::Defect(error.to_string()))?;
-                return self.drawn().await;
+                self.show_end(pace::AFTER).await?;
             }
             Step::World(world) => return self.world(world).await,
-            Step::Press(keystroke) => vec![
-                PlatformInput::KeyDown(KeyDownEvent {
+            Step::Press(keystroke) => {
+                self.send(PlatformInput::KeyDown(KeyDownEvent {
                     keystroke: keystroke.clone(),
                     is_held: false,
                     prefer_character_input: false,
-                }),
-                PlatformInput::KeyUp(KeyUpEvent {
+                }))?;
+                self.send(PlatformInput::KeyUp(KeyUpEvent {
                     keystroke: keystroke.clone(),
-                }),
-            ],
+                }))?;
+                self.show_end(pace::AFTER).await?;
+            }
             _ => unreachable!("only actions act"),
-        };
-        for event in events {
-            self.send(event)?;
         }
+        self.drawn().await
+    }
+
+    /// Move the pointer to the middle of an element.
+    async fn point_at(&mut self, at: &Locator) -> Result<Point<Pixels>, Trouble> {
+        let position = self.middle(at)?;
+        if let Some(film) = &mut self.film {
+            film.glide(position);
+        }
+        self.send(moved(position, false))?;
+        Ok(position)
+    }
+
+    /// The pointer of a film.
+    fn pointer(&mut self, press: Press) {
+        if let Some(film) = &mut self.film {
+            film.press(press);
+        }
+    }
+
+    /// Keep a film where it is.
+    fn linger(&mut self, ms: u64) {
+        if let Some(film) = &mut self.film {
+            film.show(ms);
+        }
+    }
+
+    /// Turn the wheel, all at once unless a film shows it.
+    async fn scroll(&mut self, at: &Locator, across: f32, down: f32) -> Result<(), Trouble> {
+        let position = self.point_at(at).await?;
+        let way = point(px(-across), px(-down));
+        let parts = match self.film {
+            Some(_) => pace::haul(way),
+            None => vec![1.],
+        };
+        let mut turned = point(px(0.), px(0.));
+        for part in parts {
+            let now = point((way.x * part).round(), (way.y * part).round());
+            self.send(PlatformInput::Scroll(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(now - turned),
+                ..Default::default()
+            }))?;
+            turned = now;
+            self.show(pace::FRAME).await?;
+        }
+        self.linger(pace::AFTER);
         self.drawn().await
     }
 
@@ -340,16 +492,29 @@ impl Driver<'_> {
                     self.cx.update(|cx| native.end(cx));
                 }
             }
-            World::AdvanceTime(ms) => self
-                .window
-                .update(self.cx, |view, window, cx| {
-                    world::advance(native, *ms, view, window, cx);
-                })
-                .map_err(|error| Trouble::Defect(error.to_string()))?,
+            World::AdvanceTime(ms) => {
+                let ticks = match self.film {
+                    Some(_) => pace::ticks(*ms),
+                    None => vec![*ms],
+                };
+                for tick in ticks {
+                    self.window
+                        .update(self.cx, |view, window, cx| {
+                            world::advance(native, tick, view, window, cx);
+                        })
+                        .map_err(|error| Trouble::Defect(error.to_string()))?;
+                    self.show(tick).await?;
+                }
+                return self.drawn().await;
+            }
             other => {
                 let outer = native.outer.as_ref().expect("a run with steps has one");
                 outer.act(other)?;
             }
+        }
+        // Much of this shows nothing, and that takes no time.
+        if !self.waits && self.look_again().await? {
+            self.linger(pace::AFTER);
         }
         self.drawn().await
     }
@@ -383,7 +548,11 @@ impl Driver<'_> {
 
     /// Type a letter at a time, each as a key press that a field may take.
     async fn type_text(&mut self, text: &str) -> Result<(), Trouble> {
-        for letter in text.chars() {
+        if let Some(film) = &mut self.film {
+            film.hide();
+        }
+        let last = text.chars().count();
+        for (at, letter) in text.chars().enumerate() {
             if !self.look(|view, window| view.takes_text(window))? {
                 return Err("nothing that takes text has the focus".to_owned().into());
             }
@@ -398,22 +567,38 @@ impl Driver<'_> {
                 })
                 .map_err(|error| Trouble::Defect(error.to_string()))?;
             self.drawn().await?;
+            if at + 1 < last {
+                self.show(pace::LETTER).await?;
+            }
         }
-        Ok(())
+        self.show_end(pace::AFTER).await
     }
 
     /// Press, move in a few steps as a hand does, and let go.
     async fn drag(&mut self, at: &Locator, by: Point<Pixels>) -> Result<(), Trouble> {
-        const MOVES: usize = 4;
-        let from = self.middle(at)?;
-        self.send(moved(from, false))?;
+        let from = self.point_at(at).await?;
+        let parts = match self.film {
+            Some(_) => pace::haul(by),
+            None => vec![0.25, 0.5, 0.75, 1.],
+        };
         self.send(down(from))?;
-        for step in 1..=MOVES {
+        self.pointer(Press::Down);
+        self.show(pace::PRESS).await?;
+        for part in parts {
             self.drawn().await?;
-            self.send(moved(from + by * (step as f32 / MOVES as f32), true))?;
+            let now = from + by * part;
+            self.send(moved(now, true))?;
+            if let Some(film) = &mut self.film {
+                film.follow(now);
+            }
+            self.show(pace::FRAME).await?;
         }
         self.drawn().await?;
         self.send(up(from + by))?;
+        self.pointer(Press::Released);
+        self.show_end(pace::RELEASE).await?;
+        self.pointer(Press::Up);
+        self.linger(pace::AFTER);
         self.drawn().await
     }
 

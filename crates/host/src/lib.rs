@@ -7,9 +7,14 @@ mod access_panel;
 mod capture;
 mod desk;
 mod drive;
+#[cfg_attr(not(feature = "film"), path = "no_film.rs")]
+mod film;
 mod hosted;
 mod jobs;
 mod observing;
+mod pace;
+#[cfg(feature = "film")]
+mod pointer;
 #[allow(clippy::all, dead_code, unused_imports, non_snake_case, unsafe_op_in_unsafe_fn)]
 #[rustfmt::skip]
 mod roc_platform_abi;

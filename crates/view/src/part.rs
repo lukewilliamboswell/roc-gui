@@ -36,6 +36,8 @@ pub struct Held {
     /// Whether the ring around the focused control shows.
     pub ring: bool,
     pub opened: Option<(Key, usize)>,
+    /// The control that a pointer holds down.
+    pub pressed: Option<Key>,
     pub cards: HashMap<Key, u8>,
     pub places: HashMap<Key, Place>,
     pub scrolls: HashMap<Key, Point<Pixels>>,
