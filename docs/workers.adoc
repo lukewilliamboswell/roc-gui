@@ -28,10 +28,10 @@ closes its connections and ends its programs with everything that they started. 
 crash ends only its own job, and the page gets it as an error.
 
 `on_cancel: Finish` lets a cancelled job go on behind the others on its thread, and
-`on_quit: Finish` makes the application wait for a job before it quits. A stream
-that finishes at quit no longer waits for its reader.
+`on_quit: Finish` makes the application wait for a job before it quits. A stream that
+finishes then drops the updates that nobody reads.
 
-Before that, a job gives up a file, a connection or a program when its code drops
+While it runs, a job gives up a file, a connection or a program when its code drops
 the last copy. A job at its limit of these waits a moment for one that it has
 already given up, and gets the limit as an error only when none comes free.
 
