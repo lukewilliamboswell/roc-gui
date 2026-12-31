@@ -70,6 +70,29 @@ impl FileData {
         }
     }
 
+    /// Where the file is now, if it is on the disk and has not changed. This
+    /// may block.
+    #[cfg(target_os = "linux")]
+    pub fn path(&self) -> Option<std::path::PathBuf> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let Body::Disk { file, changed } = &self.body else {
+            return None;
+        };
+        let path = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+        // Another file may have that name since.
+        let (there, own) = (std::fs::metadata(&path).ok()?, file.metadata().ok()?);
+        let is_same = (there.dev(), there.ino()) == (own.dev(), own.ino());
+        let is_unchanged = own.len() == self.size && own.modified().ok()? == *changed;
+        (is_same && is_unchanged).then_some(path)
+    }
+
+    /// This system does not say where an open file is.
+    #[cfg(not(target_os = "linux"))]
+    pub fn path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// Whether reading never waits for a disk.
     pub fn is_in_memory(&self) -> bool {
         matches!(self.body, Body::Memory(_))

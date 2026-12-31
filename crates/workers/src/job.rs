@@ -255,8 +255,7 @@ impl Frame {
     }
 
     /// Between two steps of Roc's code, but in the host's: end the job if it
-    /// must end, and let
-    /// others run if its slice is over.
+    /// must end, and let others run if its slice is over.
     fn between(&self) {
         loop {
             if self.job.stopped().is_some() {
@@ -416,6 +415,19 @@ pub fn wait(deadline: Option<Deadline>, start: impl FnOnce(Waker)) -> Result<Wak
         Some(FireCause::Wake(cause)) if job.stopped().is_none() => Ok(cause),
         _ => Err(Stopped),
     }
+}
+
+/// Let other jobs run if this one has had its slice, in the middle of a long
+/// call.
+pub fn give_way() -> Result<(), Stopped> {
+    let frame = current().expect("only a job gives way");
+    if frame.job.stopped().is_some() {
+        return Err(Stopped);
+    }
+    if frame.slice_over.swap(false, Ordering::Relaxed) {
+        frame.leave(Step::Slice);
+    }
+    Ok(())
 }
 
 /// Wait this long.

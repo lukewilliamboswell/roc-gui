@@ -23,11 +23,15 @@
 pub mod blocking;
 pub mod calls;
 pub mod clock;
+#[cfg(unix)]
+mod cmd;
 pub mod counters;
 pub mod files;
 pub mod grants;
 pub mod handles;
 pub mod heap;
+#[cfg(unix)]
+mod incoming;
 pub mod job;
 pub mod pool;
 mod preempt;
@@ -35,6 +39,8 @@ pub mod reactor;
 pub mod requests;
 pub mod service;
 mod stack;
+#[cfg(unix)]
+mod tcp;
 mod updates;
 
 /// The text of a lock whose last holder panicked is still whole here: every

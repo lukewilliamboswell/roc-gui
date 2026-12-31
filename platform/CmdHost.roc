@@ -1,5 +1,5 @@
-## The hosted functions behind `Cmd`. The ones that wait are the worker
-## runtime's (`host/zig/src/cmd.zig`). An answer holds little-endian numbers and
+## The hosted functions behind `Cmd`. The ones that wait let other
+## jobs run (`crates/workers/src/cmd.rs`). An answer holds little-endian numbers and
 ## starts with a status byte, which `Cmd.roc` decodes.
 CmdHost := [].{
 

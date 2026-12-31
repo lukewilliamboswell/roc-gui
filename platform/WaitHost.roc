@@ -1,7 +1,7 @@
 ## The hosted functions of effects that wait. While one waits, its job holds
 ## no thread, so other jobs run. Only a worker task's job may wait.
 ##
-## The worker runtime (`host/zig/src/jobs.zig`) defines these functions, and
+## The host (`crates/host/src/hosted.rs`) defines these functions, and
 ## only the module that offers an effect imports them, so an app that never
 ## waits links nothing for it.
 WaitHost := [].{
@@ -12,7 +12,7 @@ WaitHost := [].{
 
 	## Wait this many milliseconds before another look for what other work
 	## frees, such as a lock. The second number is how often the caller has
-	## looked for it since it first had to wait. This is the Mac's own time,
+	## looked for it since it first had to wait. This is the system's own time,
 	## even in a spec, because only that work ends the wait. Answers as `sleep!`.
 	look_again! : U64, U64 => U8
 

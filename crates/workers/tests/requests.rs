@@ -149,6 +149,8 @@ impl Page {
         let facts = Facts::Fixed {
             now_ms: 0,
             seed: [7; 16],
+            tcp: true,
+            programs: true,
         };
         let workers = Rc::new(Workers::new(
             Arc::new(Pool::start(2).unwrap()),

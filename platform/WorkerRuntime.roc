@@ -5,7 +5,7 @@ import HandleWire
 import ServiceWire
 import StreamHost
 
-## macOS worker registration and the adapters at the UI and worker
+## Worker registration and the adapters at the UI and worker
 ## boundaries. It preserves the prepared state's one opaque box. Requests
 ## and answers carry host handles of any kind alike (`HandleWire`).
 WorkerRuntime := [].{

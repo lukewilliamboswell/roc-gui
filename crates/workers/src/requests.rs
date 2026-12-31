@@ -84,6 +84,10 @@ pub enum Facts {
     Fixed {
         now_ms: u64,
         seed: [u8; 16],
+        /// Jobs may connect to others.
+        tcp: bool,
+        /// Jobs may start programs.
+        programs: bool,
     },
 }
 
@@ -119,6 +123,10 @@ impl Workers {
         // The kinds of handles exist before a token of them can come.
         LazyLock::force(&FILES);
         LazyLock::force(&KEPT_INPUTS);
+        #[cfg(unix)]
+        crate::tcp::register();
+        #[cfg(unix)]
+        crate::cmd::register();
         Self {
             central: Arc::new(Central {
                 pool,

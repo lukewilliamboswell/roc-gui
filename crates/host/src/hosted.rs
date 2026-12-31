@@ -9,6 +9,7 @@
 use crate::abi::{Bytes, list, take};
 use roc_gui_workers::calls::{Call, in_job};
 use roc_gui_workers::handles::boxed;
+use roc_gui_workers::handles::token::Token;
 use roc_gui_workers::job::{self, Failure, Stopped};
 
 /// Registration only records that the service may start. The sealed grants
@@ -131,11 +132,81 @@ extern "C" fn roc_task_mint() -> *mut u64 {
     or_fail("roc_task_mint", minted)
 }
 
+// The system calls behind these are written for Unix.
+#[cfg(unix)]
+hosted! {
+    roc_tcp_boxed(_call, token: u64) -> *mut u64 { boxed(Token(token)) }
+    roc_tcp_close(call, connection: u64) -> u8 { call.tcp_close(connection) }
+    roc_wait_tcp_read(call, connection: u64, most: u64) -> Bytes {
+        list(&call.tcp_read(connection, most)?)
+    }
+    roc_wait_tcp_line(call, connection: u64) -> Bytes { list(&call.tcp_line(connection)?) }
+    roc_wait_tcp_write(call, connection: u64, bytes: Bytes) -> Bytes {
+        let bytes = take(bytes);
+        list(&call.tcp_write(connection, &bytes)?)
+    }
+    roc_cmd_boxed(_call, token: u64) -> *mut u64 { boxed(Token(token)) }
+    roc_cmd_close_input(call, program: u64) -> u8 { call.cmd_close_input(program) }
+    roc_cmd_kill(call, program: u64) -> u8 { call.cmd_kill(program) }
+    roc_wait_cmd_read(call, program: u64, stream: u8) -> Bytes {
+        list(&call.cmd_read(program, stream)?)
+    }
+    roc_wait_cmd_line(call, program: u64) -> Bytes { list(&call.cmd_line(program)?) }
+    roc_wait_cmd_write(call, program: u64, bytes: Bytes) -> Bytes {
+        let bytes = take(bytes);
+        list(&call.cmd_write(program, &bytes)?)
+    }
+    roc_wait_cmd_wait(call, program: u64) -> Bytes { list(&call.cmd_wait(program)?) }
+}
+
+/// Functions that take a request, which can be malformed.
+#[cfg(unix)]
+macro_rules! asked {
+    ($($name:ident = $method:ident;)*) => {$(
+        #[unsafe(no_mangle)]
+        extern "C" fn $name(request: Bytes) -> Bytes {
+            let answer = in_job(|call| {
+                let request = take(request);
+                Ok(match call.$method(&request)? {
+                    Ok(answer) => Ok(list(&answer)),
+                    Err(sentence) => {
+                        eprintln!("roc-gui: {sentence}");
+                        Err(Failure::Contract)
+                    }
+                })
+            });
+            or_fail(stringify!($name), answer)
+        }
+    )*};
+}
+
+#[cfg(unix)]
+asked! {
+    roc_wait_tcp_connect = tcp_connect;
+    roc_cmd_spawn = cmd_spawn;
+    roc_wait_cmd_output = cmd_output;
+}
+
+#[cfg(not(unix))]
 missing! {
     roc_cmd_boxed(u64) -> *mut u64;
     roc_cmd_close_input(u64) -> u8;
     roc_cmd_kill(u64) -> u8;
     roc_cmd_spawn(Bytes) -> Bytes;
+    roc_tcp_boxed(u64) -> *mut u64;
+    roc_tcp_close(u64) -> u8;
+    roc_wait_cmd_line(u64) -> Bytes;
+    roc_wait_cmd_output(Bytes) -> Bytes;
+    roc_wait_cmd_read(u64, u8) -> Bytes;
+    roc_wait_cmd_wait(u64) -> Bytes;
+    roc_wait_cmd_write(u64, Bytes) -> Bytes;
+    roc_wait_tcp_connect(Bytes) -> Bytes;
+    roc_wait_tcp_line(u64) -> Bytes;
+    roc_wait_tcp_read(u64, u64) -> Bytes;
+    roc_wait_tcp_write(u64, Bytes) -> Bytes;
+}
+
+missing! {
     roc_folder_boxed(u64) -> *mut u64;
     roc_sqlite_boxed(u64) -> *mut u64;
     roc_sqlite_open(Bytes) -> Bytes;
@@ -145,19 +216,8 @@ missing! {
     roc_task_remove_stored(Bytes) -> u8;
     roc_task_store(u64, u64, u64, Bytes) -> u8;
     roc_task_stored(Bytes) -> u8;
-    roc_tcp_boxed(u64) -> *mut u64;
-    roc_tcp_close(u64) -> u8;
-    roc_wait_cmd_line(u64) -> Bytes;
-    roc_wait_cmd_output(Bytes) -> Bytes;
-    roc_wait_cmd_read(u64, u8) -> Bytes;
-    roc_wait_cmd_wait(u64) -> Bytes;
-    roc_wait_cmd_write(u64, Bytes) -> Bytes;
     roc_wait_folder_entries(u64, u8) -> Bytes;
     roc_wait_folder_more(u64, u64) -> Bytes;
     roc_wait_folder_open(u64, Bytes) -> Bytes;
     roc_wait_stored() -> u8;
-    roc_wait_tcp_connect(Bytes) -> Bytes;
-    roc_wait_tcp_line(u64) -> Bytes;
-    roc_wait_tcp_read(u64, u64) -> Bytes;
-    roc_wait_tcp_write(u64, Bytes) -> Bytes;
 }

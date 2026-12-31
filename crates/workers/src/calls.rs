@@ -189,7 +189,7 @@ impl Call<'_> {
 
     // -- Files --
 
-    fn owned(&self) -> impl Fn(roc_gui_handles::slot::Owner) -> bool {
+    pub(crate) fn owned(&self) -> impl Fn(roc_gui_handles::slot::Owner) -> bool {
         let own = self.attempt.instance.owner;
         move |owner| owner == own
     }

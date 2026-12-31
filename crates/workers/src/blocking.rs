@@ -7,6 +7,7 @@
 use crate::counters::COUNTERS;
 use crate::job::{Stopped, wait};
 use crate::lock;
+use roc_gui_reactor::time::Deadline;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -69,9 +70,19 @@ fn work() {
 /// When the job is stopped, `f` still runs to its end and its result is dropped
 /// there.
 pub fn run<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, Stopped> {
+    let value = run_until(None, f)?;
+    Ok(value.expect("the wait ends when the result is here"))
+}
+
+/// As [`run`], but answer `None` when the deadline passes first. `f` still runs
+/// to its end.
+pub fn run_until<R: Send + 'static>(
+    deadline: Option<Deadline>,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Result<Option<R>, Stopped> {
     let slot = Arc::new(Mutex::new(None));
     let result = slot.clone();
-    wait(None, |waker| {
+    wait(deadline, |waker| {
         submit(move || {
             let value = f();
             *lock(&slot) = Some(value);
@@ -79,5 +90,5 @@ pub fn run<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<
         });
     })?;
     let value = lock(&result).take();
-    Ok(value.expect("the wait ends when the result is here"))
+    Ok(value)
 }
