@@ -1,4 +1,4 @@
-## Build, run, test and observe roc-gui applications.
+## Build, run, test, film and observe roc-gui applications.
 app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
 	observatory: "../observatory/main.roc",
@@ -62,6 +62,7 @@ perform! = |command|
 			found = App.find!(path)?
 			dev!(found, App.program!(found)?, opt)
 		}
+		Film(asked) => film!(asked)
 		Record(asked) => record!(asked)
 		Query({ capture, query }) => {
 			Reading.query!(capture, query)?
@@ -95,6 +96,20 @@ test! = |{ apps, window, specs, jobs, update, check, opt }| {
 	}
 	{ passed, failed, status, .. } = Testing.run!(current, options)?
 	Stdout.line!("\n${passed.to_str()} passed, ${failed.to_str()} failed in ${seconds!(began)}")?
+	Ok(status)
+}
+
+film! : Command.Film => Try(I32, _)
+film! = |{ path, spec, output, opt }| {
+	plans = Testing.plans!([App.find!(path)?], [spec])?
+	for { file, parsed, .. } in plans {
+		if parsed.sizes != Once {
+			return Err(App.unusable("${file} runs at three sizes, and a film shows one run"))
+		}
+	}
+	# Peers do the same, so the film is of the application itself.
+	alone = plans.map(|plan| { ..plan, parsed: { ..plan.parsed, peers: [] } })
+	{ status, .. } = Testing.run!(alone, { window: Bool.False, jobs: Fitting, opt, capture: Film(output), update: Bool.False })?
 	Ok(status)
 }
 

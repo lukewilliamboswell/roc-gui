@@ -113,6 +113,38 @@ shows, right or wrong.
 `.gui/shots/APP/SPEC/after.png`, and the report prints the path. The host draws
 the picture itself, so it needs no display and nothing can cover it.
 
+[#film]
+== Film it
+
+A film shows a specification at work, for a README or a page about your application:
+
+[source,sh]
+----
+gui film my-app counting counting.png
+----
+
+It is an animated PNG, 840 pixels wide, which browsers and GitHub play by themselves. The
+steps run as in `gui test`, without a display, and a specification that fails makes no
+film. The film adds what a person needs to follow it:
+
+* A pointer moves to what a step is about, and shows when it is pressed. The application
+does not see it on the way.
+* Text appears a letter at a time.
+* A drag, a turn of the wheel and `advance-time` go in small steps of 40 milliseconds. The
+application gets an event for each, so a specification that bounds the costs of these does
+not belong in a film.
+* The film rests for a moment at the first expectation after something changed. Put one
+where there is something to read.
+
+Time in a film is its own, so a slow machine makes the same one. An answer from a server
+or a job can come sooner or later: write `await` or `await-jobs` after the step that asks
+for it, and the film goes on when the answer is there. Text is drawn with the fonts of the
+machine.
+
+Give the window a size with `(window 800 500)` in the setup, so that text is large enough
+to read in a small picture. Films need a host with the `film` feature, which
+`blueprint run build -- --host-only --film` builds in a checkout of the platform.
+
 == Test two applications with one specification
 
 Applications that must behave alike share a file. The specification names the

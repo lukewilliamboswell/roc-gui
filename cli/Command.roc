@@ -6,6 +6,8 @@ Command := [].{
 
 	Test : { apps : List(Str), window : Bool, specs : List(Str), jobs : [Fitting, Jobs(U64)], update : Bool, check : Bool, opt : Str }
 
+	Film : { path : Str, spec : Str, output : Str, opt : Str }
+
 	## With `specs` the tool drives the application, and without it a person does.
 	Record : { path : Str, specs : [Person, All, Named(List(Str))], window : Bool, opt : Str, output : Str }
 
@@ -17,6 +19,7 @@ Command := [].{
 		Test(Test),
 		Build({ path : Str, opt : Str, output : [Default, To(Str)] }),
 		Dev({ path : Str, opt : Str }),
+		Film(Film),
 		Record(Record),
 		Query({ capture : Str, query : Query }),
 		Compare({ before : Str, after : Str }),
@@ -47,6 +50,14 @@ Command := [].{
 				{ given, plain } = options(rest, [Takes("--opt")])?
 				Ok(Dev({ path: one_app(plain)?, opt: opt(given)? }))
 			}
+			["film", .. as rest] => {
+				{ given, plain } = options(rest, [Takes("--opt")])?
+				match plain {
+					[path, spec, output] if output.ends_with(".png") => Ok(Film({ path, spec, output, opt: opt(given)? }))
+					[_, _, _] => Err("a film is an animated PNG, so its name ends in .png")
+					_ => Err("write this command as gui film APP SPEC OUTPUT.png")
+				}
+			}
 			["observe", "record", .. as rest] => record(rest)
 			["observe", "query"] | ["observe", "query", "--list"] => Ok(Help(listing))
 			["observe", "query", capture] => Ok(Query({ capture, query: Overview }))
@@ -67,17 +78,19 @@ help = |topic|
 		"test" => Ok(Help(test_usage))
 		"build" => Ok(Help(build_usage))
 		"dev" => Ok(Help(dev_usage))
+		"film" => Ok(Help(film_usage))
 		"observe" => Ok(Help(observe_usage))
 		_ => Err("there is no command ${topic}\n\n${usage}")
 	}
 
 usage : Str
 usage =
-	\\Build, run, test and observe roc-gui applications.
+	\\Build, run, test, film and observe roc-gui applications.
 	\\
 	\\  gui test [APP …]       run the specifications beside each application
 	\\  gui dev [APP]          run an application, and again after each change
 	\\  gui build [APP]        build an application
+	\\  gui film APP SPEC FILE show a specification as an animated picture
 	\\  gui observe …          record what a run costs, and read recordings
 	\\  gui help COMMAND       say more about a command
 	\\  gui version            say which release this tool belongs to
@@ -114,6 +127,15 @@ dev_usage =
 	\\
 	\\It watches the .roc files in the application's directory. A version that does
 	\\not build leaves the last one running. Close the window to end.
+	\\
+
+film_usage : Str
+film_usage =
+	\\gui film APP SPEC OUTPUT.png
+	\\  --opt LEVEL    dev (the default), size or speed
+	\\
+	\\It runs APP/specs/SPEC.scm without a display and shows it as an animated PNG,
+	\\with a pointer. The film rests where the specification says what to expect.
 	\\
 
 listing : Str
@@ -250,6 +272,10 @@ expect Command.parse(["test", "--windw"]).map_err(|message| message.starts_with(
 expect Command.parse(["build", "a", "b"]) == Err("this command takes one application")
 
 expect Command.parse(["build", "a", "--opt", "fast"]) == Err("--opt takes dev, size or speed")
+
+expect Command.parse(["film", "a", "tour", "a.png"]) == Ok(Film({ path: "a", spec: "tour", output: "a.png", opt: "dev" }))
+
+expect [["a", "tour"], ["a", "tour", "a.gif"]].all(|rest| Command.parse(["film"].concat(rest)).is_err())
 
 expect Command.parse(["observe", "record", "a"]) == Ok(Record({ path: "a", specs: Person, window: Bool.False, opt: "dev", output: ".gui/captures" }))
 

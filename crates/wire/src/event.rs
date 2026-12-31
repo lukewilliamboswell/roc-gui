@@ -108,91 +108,6 @@ pub fn click(modifiers: Modifiers) -> Vec<u8> {
     vec![modifiers.bits(), 0]
 }
 
-/// A click on a link.
-pub fn link(modifiers: Modifiers, href: &str, target: &str, download: bool) -> Vec<u8> {
-    let mut out = vec![modifiers.bits(), 1];
-    put_str(&mut out, href);
-    put_str(&mut out, target);
-    out.push(u8::from(download));
-    out
-}
-
-/// Whether a dialog, a popover or a box is open or checked now.
-pub fn open_state(on: bool) -> Vec<u8> {
-    vec![u8::from(on)]
-}
-
-/// How far an element is scrolled, in pixels.
-pub fn scroll(top: u32, left: u32) -> Vec<u8> {
-    [top.to_le_bytes(), left.to_le_bytes()].concat()
-}
-
-/// Whether an element is in view, and how many thousandths of it are.
-pub fn seen(intersecting: bool, ratio: u16) -> Vec<u8> {
-    let [low, high] = ratio.min(1000).to_le_bytes();
-    vec![u8::from(intersecting), low, high]
-}
-
-/// Pasted text, or `None` when it is too large to deliver.
-pub fn paste(text: Option<&str>) -> Vec<u8> {
-    match text {
-        Some(text) => [&[0], text.as_bytes()].concat(),
-        None => vec![1],
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Device {
-    Mouse,
-    Pen,
-    Touch,
-    Other,
-}
-
-/// What the pointer did, for one of the four pointer events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pointer<'a> {
-    pub id: u32,
-    pub device: Device,
-    /// The button that changed: 0 none, 1 main, 2 middle, 3 secondary,
-    /// 4 back, 5 forward, and others above.
-    pub button: u8,
-    /// Which are held: 1 main, 2 secondary, 4 middle, 8 back, 16 forward.
-    pub buttons: u16,
-    pub modifiers: Modifiers,
-    pub primary: bool,
-    /// The zone under the pointer, and where in it by ten-thousandths of its
-    /// width and height. `None` outside every zone, and when the pointer was
-    /// cancelled.
-    pub at: Option<(&'a str, u16, u16)>,
-}
-
-pub fn pointer(event: &Pointer<'_>) -> Vec<u8> {
-    let mut out = event.id.to_le_bytes().to_vec();
-    out.push(event.device as u8);
-    out.push(event.button);
-    out.extend_from_slice(&event.buttons.to_le_bytes());
-    // The one payload that counts Shift first.
-    let held = event.modifiers;
-    out.push(
-        u8::from(held.shift)
-            | u8::from(held.ctrl) << 1
-            | u8::from(held.alt) << 2
-            | u8::from(held.meta) << 3,
-    );
-    out.push(u8::from(event.primary));
-    match event.at {
-        Some((zone, x, y)) if !zone.is_empty() => {
-            out.push(1);
-            out.extend_from_slice(&x.min(10_000).to_le_bytes());
-            out.extend_from_slice(&y.min(10_000).to_le_bytes());
-            put_str(&mut out, zone);
-        }
-        _ => out.push(0),
-    }
-    out
-}
-
 /// One file or folder that a person gave, in the order of the handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given<'a> {
@@ -334,10 +249,7 @@ mod tests {
             alt: true,
             ..NONE
         };
-        assert_eq!(
-            link(held, "https://x", "_blank", false),
-            joined(&[&[3, 1], &text(b"https://x"), &text(b"_blank"), &[0]])
-        );
+        assert_eq!(click(held), [3, 0]);
         let ctrl = Modifiers { ctrl: true, ..NONE };
         let press = KeyPress {
             key: "a",
@@ -356,28 +268,7 @@ mod tests {
             joined(&[&[1], &text(b"a"), &text(b"KeyA"), &[17], &text(b"a")])
         );
         assert_eq!(size(800, 600), [32, 3, 0, 0, 88, 2, 0, 0]);
-        let shift = Modifiers {
-            shift: true,
-            ..NONE
-        };
-        let drag = Pointer {
-            id: 7,
-            device: Device::Mouse,
-            button: 1,
-            buttons: 1,
-            modifiers: shift,
-            primary: true,
-            at: Some(("canvas", 100, 200)),
-        };
-        assert_eq!(
-            pointer(&drag),
-            joined(&[
-                &[7, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 100, 0, 200, 0],
-                &text(b"canvas")
-            ])
-        );
         assert_eq!(files(&[], 2), [0, 0, 0, 0, 2, 0, 0, 0]);
-        assert_eq!((open_state(true), open_state(false)), (vec![1], vec![0]));
         assert_eq!(
             progress(Direction::Download, 50, Some(100)),
             [
@@ -400,21 +291,6 @@ mod tests {
     #[test]
     fn payloads_follow_the_protocols_table() {
         assert_eq!(click(Modifiers { meta: true, ..NONE }), [8, 0]);
-        assert_eq!(scroll(258, 3), [2, 1, 0, 0, 3, 0, 0, 0]);
-        assert_eq!(seen(true, 1000), [1, 232, 3]);
-        assert_eq!(seen(false, 0), [0, 0, 0]);
-        assert_eq!(paste(Some("hi")), [0, 104, 105]);
-        assert_eq!(paste(None), [1]);
-        let cancelled = Pointer {
-            id: 1,
-            device: Device::Touch,
-            button: 0,
-            buttons: 0,
-            modifiers: NONE,
-            primary: false,
-            at: None,
-        };
-        assert_eq!(pointer(&cancelled), [1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0]);
         let given = [
             Given::File {
                 size: 3,

@@ -1176,7 +1176,7 @@ mod tests {
             let mut out = Commands::new();
             out.element(1, 0, 0, "gui-text-field")
                 .attr(1, "value", Some("ab"))
-                .listen_with(1, 7, "input", 1, roc_gui_wire::tree::EDITED_POLICY);
+                .listen_with(1, 7, "input", 1, roc_gui_wire::event::policy::EDITED);
             [&[0], out.bytes()].concat()
         }
 

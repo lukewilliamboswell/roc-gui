@@ -42,6 +42,7 @@ const USAGE: &str = "options:
   --headless    run without a display
   --steps       read steps from standard input, run them and quit
   --record FILE record what the run costs to a new SQLite file
+  --film FILE   show the steps as an animated PNG
   --assets DIR  read the files that the application ships from here
   --data DIR    keep what the application stores here";
 
@@ -49,6 +50,7 @@ struct Options {
     headless: bool,
     script: Option<Script>,
     record: Option<PathBuf>,
+    film: Option<PathBuf>,
     assets: Option<PathBuf>,
     data: Option<PathBuf>,
 }
@@ -58,6 +60,7 @@ fn options() -> Result<Options, String> {
         headless: false,
         script: None,
         record: None,
+        film: None,
         assets: None,
         data: None,
     };
@@ -81,6 +84,10 @@ fn options() -> Result<Options, String> {
                 let path = args.next().ok_or("--record needs the name of a new file")?;
                 out.record = Some(path.into());
             }
+            "--film" => {
+                let path = args.next().ok_or("--film needs the name of a file")?;
+                out.film = Some(path.into());
+            }
             "--assets" => {
                 let path = args
                     .next()
@@ -93,6 +100,12 @@ fn options() -> Result<Options, String> {
             }
             other => return Err(format!("unknown option {other:?}\n{USAGE}")),
         }
+    }
+    if out.film.is_some() && out.script.is_none() {
+        return Err("--film shows what --steps do, so it needs them".into());
+    }
+    if out.film.is_some() && !cfg!(feature = "film") {
+        return Err("this host was built without the film feature; `blueprint run build -- --host-only --film` builds one with it".into());
     }
     Ok(out)
 }
@@ -837,7 +850,8 @@ fn start(options: Options, ending: &Rc<Ending>, cx: &mut App) {
     let session = Rc::new(RefCell::new(session));
     let native = Rc::new(native);
     NATIVE.set(Some(native.clone()));
-    let opening = open(id, session, native.clone(), cx);
+    let size = options.script.as_ref().and_then(|script| script.window);
+    let opening = open(id, session, native.clone(), size, cx);
     access_panel::install(native.clone(), cx);
     if cfg!(target_os = "linux") {
         // The other desktops have a dialog of their own.
@@ -910,7 +924,7 @@ fn start(options: Options, ending: &Rc<Ending>, cx: &mut App) {
         let Some(script) = options.script else {
             return;
         };
-        let status = drive::run(&script.steps, window, &native, cx).await;
+        let status = drive::run(&script.steps, window, &native, options.film, cx).await;
         ending.status.set(status);
         cx.update(|cx| cx.quit());
     })
@@ -921,10 +935,12 @@ fn open(
     id: Option<String>,
     session: Rc<RefCell<Session>>,
     native: Rc<Native>,
+    given: Option<(f32, f32)>,
     cx: &mut App,
 ) -> Task<anyhow::Result<WindowHandle<AppView>>> {
     let request = WindowRequest::of(session.borrow().tree());
-    let bounds = Bounds::centered(None, size(px(request.width), px(request.height)), cx);
+    let (width, height) = given.unwrap_or((request.width, request.height));
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {

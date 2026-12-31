@@ -38,6 +38,10 @@ the host without optimization and `--host-only` leaves the applications out.
 | Builds some examples as web pages and drives them in the Chromium that the
 `CHROME` environment variable names. `-- build` stops after the build.
 
+| `blueprint run gallery`
+| Films the `specs/film.scm` of each example into `.docs-out/site/gallery`, for the
+README. It needs a host from `blueprint run build -- --host-only --film`.
+
 | `blueprint run observe -- <command>`
 | Records, queries and compares captures; see <<understanding-captures>>.
 
@@ -48,7 +52,7 @@ the host without optimization and `--host-only` leaves the applications out.
 | Starts a shell in the development environment.
 |===
 
-`check`, `test` and `observe` need no Nix: they fetch their tools as verified
+`check`, `test`, `gallery` and `observe` need no Nix: they fetch their tools as verified
 binaries and expect `roc`, `git` and Python 3.12 or newer on the machine.
 `build`, `test-rust`, `lint` and `web` take their libraries and tools from the
 pinned Nix package set on Linux and macOS. On Windows, install `rustup` and
@@ -167,6 +171,11 @@ python3 scripts/check_docs.py
 The site is in `.docs-out/site/` and the manual at `.docs-out/roc-gui.pdf`.
 The second command checks links, listings, the API reference and the PDF.
 Pass options for the renderer after `--`.
+
+The films in the README are on the site and not in the repository. After the first command,
+which empties the site, `blueprint run gallery` makes them; `python3 scripts/check_docs.py
+--gallery` checks that each is there, moves, and has at most 1 MB, and all of them 8 MB. CI
+does this for each change and publishes them with the site. See <<film>>.
 
 `blueprint run check` compiles every listing that is marked `[source,roc]`. One that
 starts with `app` is a whole application. The others are top-level definitions that leave

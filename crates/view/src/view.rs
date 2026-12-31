@@ -155,7 +155,7 @@ impl AppView {
             gripped: Cell::default(),
             target: RefCell::default(),
             scrolling: Cell::default(),
-            held: Cell::default(),
+            held: Cell::new(held.pressed),
             opened: Cell::new(held.opened),
             dialogs: RefCell::default(),
             follower: RefCell::default(),
@@ -182,6 +182,7 @@ impl AppView {
             focus: shared.focused(window),
             ring: shared.shows_focus(window),
             opened: shared.opened.get(),
+            pressed: shared.held.get(),
             cards: shared.cards.borrow().clone(),
             places: shared.places.borrow().clone(),
             scrolls: shared

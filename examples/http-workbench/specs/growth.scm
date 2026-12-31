@@ -7,6 +7,7 @@
     (await (text "200 OK"))
     (await (textbox "Body of the answer"))
     (press "Enter")
+    (await-jobs)
     (expect-growth constant)
     (type "x")
     (expect-growth constant)))

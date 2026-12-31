@@ -37,6 +37,8 @@ pub struct Script {
     /// What the run may reach outside of itself: `tcp`, `cmd`, `http`.
     pub live: Vec<String>,
     pub servers: Vec<Server>,
+    /// The size of the window, in place of what the application asks for.
+    pub window: Option<(f32, f32)>,
     pub steps: Vec<Line>,
 }
 
@@ -306,6 +308,15 @@ impl Script {
                     args: args.iter().map(|&arg| arg.into()).collect(),
                 });
             }
+            ["window", width, height] => {
+                let side = |text: &str| match text.parse::<u16>() {
+                    Ok(side @ 100..=10_000) => Ok(f32::from(side)),
+                    _ => Err(format!(
+                        "a window is 100 to 10000 wide and high, not {text}"
+                    )),
+                };
+                self.window = Some((side(width)?, side(height)?));
+            }
             ["storage", key, value] => self.storage.push((key.into(), value.into())),
             ["env", name, value] => self.env.push((name.into(), value.into())),
             [first, ref rest @ ..] => {
@@ -366,7 +377,8 @@ fn step(fields: &[&str]) -> Result<Step, String> {
         ["press", keys] => Keystroke::parse_with_os(keys, OS)
             .ok()
             .filter(|keystroke| !keystroke.key.is_empty())
-            .map(Step::Press)
+            // A keyboard sends the character along with the key.
+            .map(|keystroke| Step::Press(keystroke.with_simulated_ime()))
             .ok_or_else(|| format!("{keys:?} is not a keystroke")),
         ["type", text] if !text.is_empty() => Ok(Step::Type(text.into())),
         ["scroll", across, down, ref at @ ..] if !at.is_empty() => {
@@ -838,6 +850,15 @@ mod tests {
     }
 
     #[test]
+    fn a_window_has_a_size_that_a_screen_could_have() {
+        let script = parse("window\t640\t400\nended").unwrap();
+        assert_eq!(script.window, Some((640., 400.)));
+        for bad in ["window\t640", "window\t64\t400", "window\t640\t-1"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn waiting_for_jobs_is_no_action() {
         let step = parse("await-jobs").unwrap().steps[0].step.clone();
         assert_eq!((step.name(), step.acts()), ("await-jobs", false));
@@ -855,6 +876,12 @@ mod tests {
                 .contains("the roles are button, canvas")
         );
         assert!(reason("click\tbutton").reason.contains("pairs"));
+        for (keys, typed) in [("a", Some("a")), ("shift-a", Some("A")), ("ctrl-a", None)] {
+            let Ok(Step::Press(pressed)) = step(&["press", keys]) else {
+                panic!("{keys} is a keystroke");
+            };
+            assert_eq!(pressed.key_char.as_deref(), typed);
+        }
         assert!(reason("press\tctrl-").reason.contains("not a keystroke"));
         assert!(
             reason("repeat\t2\ttree")

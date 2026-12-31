@@ -115,6 +115,10 @@ Spec := [].{
 
 		## Programs of the application's directory that stand in for servers.
 		servers : List({ address : Str, file : Str, args : List([Word(Str), Size]) }),
+
+		## How wide and high the window is, in place of what the application
+		## asks for.
+		window : [Own, Given(U64, U64)],
 		sizes : Sizes,
 		recordings : List(Recording),
 		steps : List(Step),
@@ -133,7 +137,7 @@ Spec := [].{
 			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
 			other => return Err({ pos: Sexp.pos_of(other), message: usage })
 		}
-		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], servers: [], sizes: Once, recordings: [], steps: [] }
+		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], servers: [], window: Own, sizes: Once, recordings: [], steps: [] }
 		parsed = match sections {
 			[Form([Sym("setup", _), .. as facts], _), Form([Sym("steps", _), .. as steps], _)] => {
 				setup = facts.fold_try(none, fact)?
@@ -216,11 +220,15 @@ Spec := [].{
 			(Each({ key: Key(key), .. }), Size(n)) => [(key, n.to_str())]
 			_ => []
 		}
+		window = match parsed.window {
+			Own => []
+			Given(width, height) => [fields(["window", width.to_str(), height.to_str()])]
+		}
 		(suffix, times) = match size {
 			Size(n) => (n.to_str(), n)
 			Whole => ("-", 1)
 		}
-		head = [fields(["protocol", protocol]), fields(["spec", file, parsed.digest, suffix])].concat(parsed.storage.map(|value| (value.key, stored_value(value, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect]))).concat(
+		head = [fields(["protocol", protocol]), fields(["spec", file, parsed.digest, suffix])].concat(window).concat(parsed.storage.map(|value| (value.key, stored_value(value, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect]))).concat(
 			parsed.servers.map(
 				|server| fields(
 					["server", server.address, "${home}/${server.file}"].concat(
@@ -320,6 +328,12 @@ fact = |parsed, sexp|
 			)?
 			Ok({ ..parsed, servers: parsed.servers.append({ address, file, args }) })
 		}
+		Form([Sym("window", pos), Int(width, _), Int(height, _)], _) =>
+			if [width, height].any(|side| side < 100 or side > 10_000) {
+				Err({ pos, message: "a window is 100 to 10000 wide and high" })
+			} else {
+				Ok({ ..parsed, window: Given(natural(width), natural(height)) })
+			}
 		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
 		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
 		Form([Sym("recording", _), Text(name, _), Text(from, _), Text(spec, _), .. as options], _) => {
@@ -329,7 +343,7 @@ fact = |parsed, sexp|
 			}
 			Ok({ ..parsed, recordings: parsed.recordings.append(made) })
 		}
-		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) or (storage KEY VALUE :times N), (env NAME VALUE), (live-effects EFFECT …), (server \"HOST:PORT\" \"FILE\" ARGUMENT …), (recording NAME APPLICATION SPECIFICATION) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) or (storage KEY VALUE :times N), (env NAME VALUE), (window WIDTH HEIGHT), (live-effects EFFECT …), (server \"HOST:PORT\" \"FILE\" ARGUMENT …), (recording NAME APPLICATION SPECIFICATION) and (sizes [KEY] SMALL MEDIUM LARGE)" })
 	}
 
 recording = |sexp, { name, from, spec, options }| {
@@ -770,6 +784,8 @@ expect in_steps("(expect-request \"POST http://a.test/\" :headers ((\"A\" \"b\")
 expect in_steps("(expect-file \"a\" \"b\")") == "read-file\ta"
 expect in_steps("(leave 1)").contains("write this step as (leave)")
 expect lines_of("(test \"t\" (setup (env \"NAME\" \"x\") (live-effects http)) (steps (stay)))") == ["env\tNAME\tx", "live-effects\thttp", "1:63\tstay"]
+expect lines_of("(test \"t\" (setup (window 640 400)) (steps (stay)))") == ["window\t640\t400", "1:43\tstay"]
+expect lines_of("(test \"t\" (setup (window 64 400)) (steps (stay)))") == ["1:19: a window is 100 to 10000 wide and high"]
 expect lines_of("(test \"t\" (setup (server \"a.test:80\" \"fixture/s.py\" \"slow\")) (steps (stay)))") == ["server\ta.test:80\t/app/fixture/s.py\tslow", "1:69\tstay"]
 expect lines_of("(test \"t\" (setup (server \"a.test:80\" \"s.py\" size)) (steps (stay)))").first().map_ok(|line| line.contains("needs (sizes")) == Ok(Bool.True)
 

@@ -28,6 +28,20 @@ view = |count| Ui.window(
   with or without a display.
 - **Measured**: a recording holds what an application costs, from an event to its frame.
 
+## Examples
+
+Each is a [whole application](examples/) in Roc, filmed while one of its specifications
+runs it.
+
+| | |
+| :---: | :---: |
+| [![A person adds two todos at once, ticks one off and edits another in place](https://lukewilliamboswell.github.io/roc-gui/gallery/todos.png)](examples/todos/)<br>[Todos](examples/todos/) | [![Pictures of a folder grow with a slider, and one is opened](https://lukewilliamboswell.github.io/roc-gui/gallery/image-library.png)](examples/image-library/)<br>[Image Library](examples/image-library/) |
+| [![A shape is dragged to a place at two moments of a time line, and then moves between them](https://lukewilliamboswell.github.io/roc-gui/gallery/animation-studio.png)](examples/animation-studio/)<br>[Animation Studio](examples/animation-studio/) | [![A theme and a text size are chosen and change the window at once](https://lukewilliamboswell.github.io/roc-gui/gallery/settings-center.png)](examples/settings-center/)<br>[Settings Center](examples/settings-center/) |
+| [![A table of a database is opened, and a statement is typed and run](https://lukewilliamboswell.github.io/roc-gui/gallery/database-browser.png)](examples/database-browser/)<br>[Database Browser](examples/database-browser/) | [![A request is sent, and its answer comes as laid out JSON](https://lukewilliamboswell.github.io/roc-gui/gallery/http-workbench.png)](examples/http-workbench/)<br>[HTTP Workbench](examples/http-workbench/) |
+| [![A person walks into a folder, reads the start of its files and filters them](https://lukewilliamboswell.github.io/roc-gui/gallery/file-explorer.png)](examples/file-explorer/)<br>[File Explorer](examples/file-explorer/) | [![One terminal runs a program while a second one sorts words, and the output is searched](https://lukewilliamboswell.github.io/roc-gui/gallery/terminal-workspace.png)](examples/terminal-workspace/)<br>[Terminal Workspace](examples/terminal-workspace/) |
+| [![A text is kept, another is found, copied and pinned](https://lukewilliamboswell.github.io/roc-gui/gallery/clipboard-history.png)](examples/clipboard-history/)<br>[Clipboard History](examples/clipboard-history/) | [![Keys of a Redis server are looked for, and their values are read](https://lukewilliamboswell.github.io/roc-gui/gallery/redis-explorer.png)](examples/redis-explorer/)<br>[Redis Explorer](examples/redis-explorer/) |
+| [![Three recordings show how the costs of an application grow, and two are compared](https://lukewilliamboswell.github.io/roc-gui/gallery/observatory.png)](observatory/viewer/)<br>[Observatory](observatory/viewer/) | |
+
 ## Start
 
 [Getting started](docs/getting-started.adoc) goes from nothing to a counter that runs and is

@@ -19,6 +19,9 @@ SOURCES = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 
+MOST_FILM = 1_000_000
+MOST_GALLERY = 8_000_000
+
 
 class Page(HTMLParser):
     def __init__(self, source: str) -> None:
@@ -49,6 +52,22 @@ class Page(HTMLParser):
         if tag == "code" and self._language is not None:
             self.listings.append((self._language, "".join(self._text)))
             self._language = None
+
+
+def check_gallery(output: Path) -> None:
+    """Every film that the README shows is on the site, moves and loads fast."""
+    films = re.findall(r"https://lukewilliamboswell\.github\.io/roc-gui/gallery/([\w-]+\.png)", (ROOT / "README.md").read_text())
+    assert films, "the README shows no films"
+    sizes = {}
+    for name in films:
+        path = output / "site/gallery" / name
+        assert path.is_file(), f"the README shows {name}, which was not filmed"
+        data = path.read_bytes()
+        assert data.startswith(b"\x89PNG\r\n\x1a\n") and b"acTL" in data[:64], f"{name} is not an animated PNG"
+        assert len(data) <= MOST_FILM, f"{name} has {len(data)} bytes, more than {MOST_FILM}"
+        sizes[name] = len(data)
+    assert sum(sizes.values()) <= MOST_GALLERY, f"the films have {sum(sizes.values())} bytes together, more than {MOST_GALLERY}"
+    print(f"Checked {len(sizes)} films of {sum(sizes.values())} bytes")
 
 
 def check(output: Path) -> None:
@@ -96,4 +115,8 @@ def check(output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".docs-out")
-    check(parser.parse_args().output)
+    parser.add_argument("--gallery", action="store_true", help="also check the films of `blueprint run gallery`")
+    arguments = parser.parse_args()
+    check(arguments.output)
+    if arguments.gallery:
+        check_gallery(arguments.output)

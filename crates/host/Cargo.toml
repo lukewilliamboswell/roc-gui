@@ -20,6 +20,9 @@ default = ["capture"]
 # The `capture` step, which writes what is drawn to a PNG file.
 capture = ["dep:png", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/text-system"]
 
+# The `--film` option, for the pictures of the gallery. No released host has it.
+film = ["capture"]
+
 [dependencies]
 anyhow = "1"
 async-channel = "2.5"

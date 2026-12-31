@@ -9,6 +9,7 @@
 #     blueprint run observe -- query FILE  # record, query and compare captures
 #     CHROME=PATH blueprint run web        # examples as web pages, checked in Chromium
 #     blueprint run docs                   # HTML, PDF, Markdown and compiler API reference
+#     blueprint run gallery                # the films of the examples that the README shows
 #     blueprint shell                      # the development environment
 #     blueprint update                     # refresh Blueprint.lock
 #
@@ -99,6 +100,7 @@ config = [
 	Task("observe", [Use("scripts"), Run(["roc", "cli/main.roc", "observe"])]),
 	Task("web", [Use("web"), Run(["roc-stable", "scripts/web.roc"])]),
 	Task("docs", [Use("docs"), Run(["roc-docs", "build", "--workspace", ".", "--pdf-filename", "roc-gui.pdf", "--site-url", "https://lukewilliamboswell.github.io/roc-gui/", "--api-entrypoint", "platform/main.roc"])]),
+	Task("gallery", [Use("scripts"), Run(["roc-stable", "scripts/gallery.roc"])]),
 	Task("docs-path", [Use("docs"), Run(["sh", "-c", "realpath \"$(command -v roc-docs)\""])]),
 	Task("link-inputs", [Use("scripts"), Run(["roc-stable", "scripts/link_inputs.roc"])]),
 	Task("release-version", [Use("scripts"), Run(["roc-stable", "scripts/release_version.roc"])]),

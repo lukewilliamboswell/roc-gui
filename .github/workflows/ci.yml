@@ -135,9 +135,42 @@ jobs:
     uses: ./.github/workflows/native.yml
     with: { os: windows-2025, target: x64mingw }
 
+  # The films that the README shows, made with software graphics by a host
+  # that no release has.
+  gallery:
+    name: Films of the examples
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
+        with:
+          install-nix: 'true'
+          cache: 'true'
+          cache-workload: dev
+      - run: blueprint run build -- --host-only --film
+      - name: Install software graphics and fonts
+        run: |
+          python3 scripts/runtime_prerequisites.py
+          sudo apt-get install -y libvulkan1 mesa-vulkan-drivers fonts-ubuntu
+      - run: blueprint run gallery
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gallery
+          path: .docs-out/site/gallery
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
   # This site tracks the branch.
   docs:
     name: Documentation
+    needs: gallery
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -152,8 +185,12 @@ jobs:
           cache: 'true'
           cache-workload: docs
       - run: blueprint run docs -- --docs-version main
-      - name: Check links, source text and the API reference
-        run: python3 scripts/check_docs.py
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: gallery
+          path: .docs-out/site/gallery
+      - name: Check links, source text, the API reference and the films
+        run: python3 scripts/check_docs.py --gallery
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with: { path: .docs-out/site }
 
@@ -188,6 +225,7 @@ jobs:
       - native-x64glibc
       - native-arm64mac
       - native-x64mingw
+      - gallery
       - docs
     runs-on: ubuntu-24.04
     timeout-minutes: 5

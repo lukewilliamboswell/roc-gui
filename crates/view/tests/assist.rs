@@ -87,7 +87,7 @@ fn asking_is_the_same_as_doing() {
         .listen_with(5, 3, "change", TEXT, 0)
         .element(6, 1, 0, "gui-text-field")
         .attr(6, "value", Some("old"))
-        .listen_with(6, 4, "input", TEXT, roc_gui_wire::tree::EDITED_POLICY)
+        .listen_with(6, 4, "input", TEXT, roc_gui_wire::event::policy::EDITED)
         .element(7, 1, 0, "gui-button")
         .attr(7, "enabled", Some("false"))
         .listen(7, 5, "click")
@@ -213,7 +213,7 @@ fn an_edit_that_the_program_takes_as_it_is_is_news() {
         1,
         "input",
         TEXT,
-        roc_gui_wire::tree::EDITED_POLICY,
+        roc_gui_wire::event::policy::EDITED,
     );
     let mut bench = Bench::new(&page, |_, _, _| Commands::new());
     follow(&mut bench);
