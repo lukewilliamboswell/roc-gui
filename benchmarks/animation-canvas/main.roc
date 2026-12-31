@@ -15,7 +15,7 @@ presentation = |count| {
 	var $x = 8
 	var $y = 8
 	while $id <= count {
-		$shapes = $shapes.append({ id: $id, x: $x, y: $y, color: if $id % 3 == 0 0xe07a5f else 0x81b29a })
+		$shapes = $shapes.append({ id: $id, x: $x, y: $y, color: if ($id % 3 == 0) 0xe07a5f else 0x81b29a })
 		$x = $x + 22
 		if $x > 850 {
 			$x = 8
@@ -36,7 +36,7 @@ pointer_state = |state, event| match event.phase {
 	}
 	Move => match state.drag {
 		Idle => state
-		Moving(move) => { ..state, shapes: state.shapes.map(|shape| if shape.id == move.id { ..shape, x: move.origin_x + event.x - move.start_x, y: move.origin_y + event.y - move.start_y } else shape) }
+		Moving(move) => { ..state, shapes: state.shapes.map(|shape| if (shape.id == move.id) { ..shape, x: move.origin_x + event.x - move.start_x, y: move.origin_y + event.y - move.start_y } else shape) }
 	}
 	End => { ..state, drag: Idle }
 }

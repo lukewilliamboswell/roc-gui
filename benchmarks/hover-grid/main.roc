@@ -20,11 +20,11 @@ create_grid = |count, first_identity| {
 		$cells = Gui.Index.set($cells, $id, { id: $id, key: Gui.Key.id(first_identity + $id - 1), inside: False, lit: False, generation: 0 })
 		$id = $id + 1
 	}
-	{ cells: $cells, count, columns: if count == 100 10 else 125, next_identity: first_identity + count }
+	{ cells: $cells, count, columns: if (count == 100) 10 else 125, next_identity: first_identity + count }
 }
 
 enter : Cell -> Gui.Action(Cell)
-enter = |cell| if cell.inside Gui.Action.none() else Gui.Action.update({ ..cell, inside: True, lit: True, generation: cell.generation + 1 })
+enter = |cell| if (cell.inside) Gui.Action.none() else Gui.Action.update({ ..cell, inside: True, lit: True, generation: cell.generation + 1 })
 
 leave : Cell -> Gui.Action(Cell)
 leave = |cell| if !cell.inside {
@@ -66,7 +66,7 @@ render_cell = |cell| Gui.button({
 	gap: 0,
 	radius: 1,
 	font_size: 1,
-	bg: if cell.inside active else if cell.lit trailing else idle,
+	bg: if (cell.inside) active else if (cell.lit) trailing else idle,
 	hover_bg: Default,
 	active_bg: Default,
 })

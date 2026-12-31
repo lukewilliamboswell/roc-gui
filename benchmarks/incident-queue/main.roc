@@ -111,17 +111,17 @@ render_incident = |row| {
 	card = Gui.col(
 		{ padding: 4, gap: 3 },
 		[
-			Gui.text("Incident ${incident.id.to_str()} · ${if incident.acknowledged "acknowledged" else "open"}"),
+			Gui.text("Incident ${incident.id.to_str()} · ${if (incident.acknowledged) "acknowledged" else "open"}"),
 			Gui.row(
 				{ gap: 3 },
 				[
 					Gui.button({
-						caption: if incident.acknowledged "Reopen" else "Acknowledge",
+						caption: if (incident.acknowledged) "Reopen" else "Acknowledge",
 						label: "Toggle incident ${incident.id.to_str()}",
 						on_press: |current, _| incident_update(current, |value| { ..value, acknowledged: !value.acknowledged }),
 					}),
 					Gui.button({
-						caption: if incident.expanded "Collapse" else "Investigate",
+						caption: if (incident.expanded) "Collapse" else "Investigate",
 						label: "Toggle details for incident ${incident.id.to_str()}",
 						on_press: |current, _| incident_update(current, |value| { ..value, expanded: !value.expanded }),
 					}),

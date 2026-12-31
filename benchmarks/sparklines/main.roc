@@ -21,7 +21,7 @@ latencies = |id| {
 	var $index = 0.U64
 	while $index < samples_per_line {
 		phase = (id * 7 + $index * 5) % 40
-		rise = if phase < 20 phase else 40 - phase
+		rise = if (phase < 20) phase else 40 - phase
 		$samples = $samples.append(U64.to_u32_wrap(12 + rise * 3 + (id % 9)))
 		$index = $index + 1
 	}
@@ -53,12 +53,12 @@ ceiling = 90
 ## the newest at the right.
 bars : Service, U32 -> List(Gui.CanvasPrimitive)
 bars = |service, laid_out| {
-	width = if laid_out == 0 start_width else laid_out
+	width = if (laid_out == 0) start_width else laid_out
 	pitch = width / U64.to_u32_wrap(samples_per_line)
-	mark = if pitch > 1 pitch - 1 else 1
+	mark = if (pitch > 1) pitch - 1 else 1
 	service.samples.map_with_index(
 		|latency, index| {
-			height = (if latency > ceiling ceiling else latency) * line_height / ceiling
+			height = (if (latency > ceiling) ceiling else latency) * line_height / ceiling
 			x = width - (U64.to_u32_wrap(samples_per_line - index) * pitch)
 			Gui.rectangle({
 				key: index + 1,
@@ -67,7 +67,7 @@ bars = |service, laid_out| {
 				y: U32.to_i32_wrap(line_height - height),
 				width: mark,
 				height,
-				fill: if latency >= 60 0xE07A5F else 0x81B29A,
+				fill: if (latency >= 60) 0xE07A5F else 0x81B29A,
 			})
 		},
 	)
@@ -82,7 +82,7 @@ line = |service, width| Gui.row(
 			label: "Latency ${service.name}",
 			primitives: bars(service, width),
 			on_pointer: |_, _| Gui.Action.none(),
-			on_size: Some(|current, laid_out| if laid_out.width == current.width Gui.Action.none() else Gui.Action.update({ ..current, width: laid_out.width })),
+			on_size: Some(|current, laid_out| if (laid_out.width == current.width) Gui.Action.none() else Gui.Action.update({ ..current, width: laid_out.width })),
 			width: Fill,
 			grow: True,
 			height: Px(line_height + 2),

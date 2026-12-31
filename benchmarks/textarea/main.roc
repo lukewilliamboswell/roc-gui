@@ -47,7 +47,7 @@ render = |state| Gui.col(
 				Gui.button({ caption: "Refresh", label: "Refresh editor", on_press: |latest, _| Gui.Action.update(latest) }),
 			],
 		),
-		if state.loaded Gui.translate_with(editor, { key: "body", get: |parent| parent.body, set: |parent, body| { ..parent, body }, memo: if state.memoized Some(|previous, next| previous == next) else None }) else Gui.text("Load a request body"),
+		if (state.loaded) Gui.translate_with(editor, { key: "body", get: |parent| parent.body, set: |parent, body| { ..parent, body }, memo: if (state.memoized) Some(|previous, next| previous == next) else None }) else Gui.text("Load a request body"),
 	],
 )
 
