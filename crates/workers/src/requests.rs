@@ -820,7 +820,6 @@ impl Attempt {
         let count = reader.u32().map_err(broken)?;
         let mut answer = Answer::last(self.id, RESULT, Vec::new());
         let mut snapshots = Vec::new();
-        let mut files = 0_u32;
         for _ in 0..count {
             let token = Token(reader.u64().map_err(broken)?);
             if token.kind() == files::KIND {
@@ -834,7 +833,6 @@ impl Attempt {
                     );
                     return Err(Failure::Contract);
                 };
-                files += 1;
                 snapshots.extend_from_slice(&file.data.size.to_le_bytes());
                 put_str(&mut snapshots, &file.data.name);
                 put_str(&mut snapshots, &file.data.mime);
@@ -844,7 +842,8 @@ impl Attempt {
                 .pass(token, self.instance.owner)
                 .map_err(|_| Failure::HandleUnavailable)?;
         }
-        answer.body.extend_from_slice(&files.to_le_bytes());
+        // Every handle counts, and a file has its snapshot too.
+        answer.body.extend_from_slice(&count.to_le_bytes());
         answer.body.extend_from_slice(&snapshots);
         answer.body.extend_from_slice(reader.rest());
         Ok(answer)
