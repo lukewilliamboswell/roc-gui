@@ -299,7 +299,7 @@ Files := [].{
 	}
 
 	## As `asset`, in a worker job, and not in a preparation. A name that leads to no file
-	## stops the app here too.
+	## ends the job with a fault.
 	asset! : Str => Try(FileInternal.File, [TooManyHandles, Unavailable])
 	asset! = |path| {
 		_ = Hosted.asset!(path.to_utf8())
