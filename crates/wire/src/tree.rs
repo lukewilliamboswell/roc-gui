@@ -3,11 +3,18 @@
 //! Ported from roc-native-windows `235419790947`, `host/src/wire.rs`, and
 //! extended to protocol 28 with `UNLISTEN` (38).
 
-use crate::Result;
 use crate::reader::Reader;
+use crate::{Result, event, keymap};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-const MAX_DEPTH: usize = 256;
+/// How deeply nodes may nest below the root.
+pub const MAX_DEPTH: usize = 256;
+/// The most nodes a tree may hold. One small command can clone a large
+/// template, so the size of a batch does not bound the tree that it makes.
+pub const MAX_NODES: usize = 1 << 20;
+/// The most template bytes that all live rows together may repeat.
+pub const MAX_ROW_BYTES: usize = 1 << 28;
 
 pub type Key = usize;
 pub const ROOT: Key = 0;
@@ -324,7 +331,10 @@ pub struct Node {
     /// This node's slot in its parent's `children`.
     slot: u32,
     id: Option<u32>,
-    holes: Vec<(Key, HoleKind)>,
+    /// What this node was cloned from, when it is the root of a row.
+    row: Option<Box<Row>>,
+    /// The mount number of each document key listener that is registered.
+    document: BTreeMap<String, u64>,
     /// The ref ids that point here, so forgetting the node drops exactly
     /// its refs instead of sweeping every ref (wire-4).
     refs: Vec<u32>,
@@ -346,7 +356,8 @@ impl Node {
             parent: None,
             slot: NIL,
             id: None,
-            holes: Vec::new(),
+            row: None,
+            document: BTreeMap::new(),
             refs: Vec::new(),
             revision: 0,
             subtree_revision: 0,
@@ -423,7 +434,14 @@ pub struct Changes {
     pub removed: Vec<Key>,
 }
 
+/// A row's side of its template.
 #[derive(Clone)]
+struct Row {
+    template: Rc<Template>,
+    /// The node of each hole, in the template's order.
+    targets: Vec<Key>,
+}
+
 enum HoleKind {
     Text,
     Attr(String),
@@ -433,91 +451,188 @@ enum HoleKind {
     Prop(String),
 }
 
-#[derive(Clone)]
 struct Hole {
     kind: HoleKind,
-    path: Vec<usize>,
+    /// Which of the template's nodes it fills.
+    at: usize,
 }
 
-#[derive(Clone)]
-struct TemplateNode {
-    node: Node,
-    children: Vec<Self>,
-}
-
-#[derive(Clone)]
 struct Template {
-    root: TemplateNode,
+    /// Every node, each parent before its children, with the index of its
+    /// parent. The root names itself.
+    nodes: Vec<(Node, usize)>,
     holes: Vec<Hole>,
+    /// How far the deepest node is below the root.
+    depth: usize,
+    /// The size of its encoding, which bounds what a clone copies.
+    bytes: usize,
+}
+
+/// What an `INST` command brings for one hole.
+enum Filling {
+    Text(String),
+    Attr(Option<String>),
+    Id(u32),
+    Nothing,
 }
 
 impl Template {
     fn decode(bytes: &[u8]) -> Result<Self> {
-        fn node(reader: &mut Reader<'_>, depth: usize) -> Result<TemplateNode> {
+        struct Shape {
+            nodes: Vec<(Node, usize)>,
+            children: Vec<Vec<usize>>,
+            depth: usize,
+        }
+
+        fn node(
+            reader: &mut Reader<'_>,
+            shape: &mut Shape,
+            parent: usize,
+            depth: usize,
+        ) -> Result<usize> {
             if depth > MAX_DEPTH {
                 return Err("template nesting is too deep".into());
             }
-            let (node, children) = match reader.u8()? {
+            shape.depth = shape.depth.max(depth);
+            let kind = reader.u8()?;
+            let at = shape.nodes.len();
+            let made = match kind {
                 1 => {
-                    let mut element = Node::new(Kind::Element(reader.name()?), String::new());
-                    reader.u8()?; // Child container.
+                    let mut element =
+                        Node::new(Kind::Element(reader.element_name()?), String::new());
+                    reader.container()?;
                     for _ in 0..reader.u8()? {
-                        element.attrs.insert(reader.name()?, reader.str()?);
+                        let name = reader.attribute_name()?;
+                        let value = reader.str()?;
+                        check_value(&name, &value)?;
+                        element.attrs.insert(name, value);
                     }
-                    let children = (0..reader.u8()?)
-                        .map(|_| node(reader, depth + 1))
-                        .collect::<Result<_>>()?;
-                    (element, children)
+                    element
                 }
-                2 => (Node::new(Kind::Text, reader.str()?), Vec::new()),
-                3 => (Node::new(Kind::Comment, reader.str()?), Vec::new()),
+                2 => Node::new(Kind::Text, reader.str()?),
+                3 => Node::new(Kind::Comment, reader.str()?),
                 kind => return Err(format!("unknown template node {kind}")),
             };
-            Ok(TemplateNode { node, children })
+            shape.nodes.push((made, parent));
+            shape.children.push(Vec::new());
+            if kind == 1 {
+                for _ in 0..reader.u8()? {
+                    let child = node(reader, shape, at, depth + 1)?;
+                    shape.children[at].push(child);
+                }
+            }
+            Ok(at)
         }
-
         let mut reader = Reader::new(bytes);
-        let root = node(&mut reader, 0)?;
+        let mut shape = Shape {
+            nodes: Vec::new(),
+            children: Vec::new(),
+            depth: 0,
+        };
+        node(&mut reader, &mut shape, 0, 0)?;
         let mut holes = Vec::new();
+        let mut placeholders = BTreeSet::new();
         for _ in 0..reader.u8()? {
             let tag = reader.u8()?;
-            let path = (0..reader.u8()?)
-                .map(|_| {
-                    reader.u8()?;
-                    Ok(reader.u8()? as usize)
-                })
-                .collect::<Result<_>>()?;
+            let mut at = 0;
+            for _ in 0..reader.u8()? {
+                reader.container()?;
+                let index = reader.u8()? as usize;
+                at = *shape.children[at]
+                    .get(index)
+                    .ok_or("a hole's path leads to no node")?;
+            }
             let kind = match tag {
                 1 => HoleKind::Text,
-                2 => HoleKind::Attr(reader.name()?),
+                2 => HoleKind::Attr(reader.attribute_name()?),
                 3 => {
                     let handler = u32::from(reader.u8()?);
-                    let event = reader.str()?;
-                    let kind = reader.u8()?;
-                    let policies = reader.u32()?;
-                    HoleKind::Event(
-                        event,
-                        Listener {
-                            handler,
-                            kind,
-                            policies,
-                        },
-                    )
+                    let (event, listener) = listener(&mut reader, handler)?;
+                    HoleKind::Event(event, listener)
                 }
                 4 => HoleKind::Id,
                 5 => HoleKind::Ref,
                 6 => HoleKind::Prop(property(reader.u8()?)?),
                 other => return Err(format!("unknown hole type {other}")),
             };
-            holes.push(Hole { kind, path });
+            let fits = match (&kind, &shape.nodes[at].0.kind) {
+                (HoleKind::Text, Kind::Text) => true,
+                // Its id names the placeholder of a part that comes and goes.
+                (HoleKind::Id, Kind::Text) => placeholders.insert(at),
+                (HoleKind::Text | HoleKind::Id, _) => false,
+                (_, kind) => matches!(kind, Kind::Element(_)),
+            };
+            if !fits {
+                return Err(format!("a hole of type {tag} does not fit its node"));
+            }
+            holes.push(Hole { kind, at });
         }
         if !reader.done() {
             return Err("unread template data".into());
         }
-        Ok(Self { root, holes })
+        Ok(Self {
+            nodes: shape.nodes,
+            holes,
+            depth: shape.depth,
+            bytes: bytes.len(),
+        })
+    }
+
+    /// Read what `INST` brings for each hole.
+    fn fillings(&self, reader: &mut Reader<'_>) -> Result<Vec<Filling>> {
+        self.holes
+            .iter()
+            .map(|hole| {
+                Ok(match &hole.kind {
+                    HoleKind::Text => Filling::Text(reader.str()?),
+                    HoleKind::Attr(name) => {
+                        let value = reader.presence()?;
+                        if let Some(value) = &value {
+                            check_value(name, value)?;
+                        }
+                        Filling::Attr(value)
+                    }
+                    HoleKind::Prop(name) => {
+                        let value = reader.str()?;
+                        check_value(name, &value)?;
+                        Filling::Attr(Some(value))
+                    }
+                    HoleKind::Id | HoleKind::Ref => Filling::Id(reader.u32()?),
+                    HoleKind::Event(..) => Filling::Nothing,
+                })
+            })
+            .collect()
     }
 }
 
+/// The rest of a listener after its handler, checked.
+fn listener(reader: &mut Reader<'_>, handler: u32) -> Result<(String, Listener)> {
+    let name = reader.str()?;
+    let kind = reader.u8()?;
+    let policies = reader.u32()?;
+    event::check_listener(&name, kind, policies)?;
+    Ok((
+        name,
+        Listener {
+            handler,
+            kind,
+            policies,
+        },
+    ))
+}
+
+/// Refuse a value that its attribute's readers could not use.
+fn check_value(name: &str, value: &str) -> Result<()> {
+    match name {
+        "keymap-down" | "keymap-up" => keymap::decode(value).map(|_| ()),
+        "checked" if !matches!(value, "true" | "false") => {
+            Err(format!("checked is {value:?}, not true or false"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The attribute that an element property is kept as.
 fn property(id: u8) -> Result<String> {
     match id {
         1 => Ok("value".into()),
@@ -533,7 +648,9 @@ pub struct Tree {
     nodes: BTreeMap<Key, Node>,
     ids: BTreeMap<u32, Key>,
     refs: BTreeMap<u32, Key>,
-    templates: BTreeMap<u32, Template>,
+    templates: BTreeMap<u32, Rc<Template>>,
+    /// The template bytes that the live rows repeat.
+    row_bytes: usize,
     next: Key,
     /// Bumped by every command that changes a node's value or a child list.
     revision: u64,
@@ -544,9 +661,14 @@ pub struct Tree {
     changes: Changes,
     /// Child-slot lookups so far, a deterministic measure of tree work.
     scans: std::cell::Cell<u64>,
-    /// Active document-level key registrations (`Engine.on_document_key`), in
-    /// mount order so reverse iteration finds the most recently mounted match.
-    document_keys: Vec<(Key, String)>,
+    /// Active document-level key registrations (`Engine.on_document_key`) by
+    /// mount number, so reverse iteration finds the most recently mounted
+    /// match. Each node lists its own.
+    document_keys: BTreeMap<u64, (Key, String)>,
+    /// How many document key listeners were ever mounted.
+    mounts: u64,
+    /// What every key names once the tree is abandoned.
+    gone: Option<Box<Node>>,
 }
 
 impl Default for Tree {
@@ -564,18 +686,33 @@ impl Tree {
             ids: BTreeMap::from([(0, ROOT)]),
             refs: BTreeMap::new(),
             templates: BTreeMap::new(),
+            row_bytes: 0,
             next: 1,
             revision: 0,
             structure_revision: 0,
             removed_revision: 0,
             changes: Changes::default(),
             scans: std::cell::Cell::new(0),
-            document_keys: Vec::new(),
+            document_keys: BTreeMap::new(),
+            mounts: 0,
+            gone: None,
         }
     }
 
+    /// Drop every node, because a batch stopped part way and what is here is
+    /// no state that the application was ever in. The tree is empty from then
+    /// on, and a key that a view still holds names an empty comment.
+    pub(crate) fn abandon(&mut self) {
+        *self = Self::new();
+        self.gone = Some(Box::new(Node::new(Kind::Comment, String::new())));
+    }
+
     pub fn node(&self, key: Key) -> &Node {
-        &self.nodes[&key]
+        match (self.nodes.get(&key), &self.gone) {
+            (Some(node), _) => node,
+            (None, Some(gone)) => gone,
+            (None, None) => panic!("key {key} names no node"),
+        }
     }
 
     pub fn parent(&self, key: Key) -> Option<Key> {
@@ -620,8 +757,8 @@ impl Tree {
     }
 
     /// Whether any child list changed since `structure_revision` returned
-    /// `revision`: a node was created, removed or moved, a list was
-    /// cleared, or an element's text replaced its children.
+    /// `revision`: a node was created, removed or moved, or a list was
+    /// cleared.
     pub fn structure_changed_since(&self, revision: u64) -> bool {
         self.structure_revision != revision
     }
@@ -647,7 +784,7 @@ impl Tree {
         event: &'a str,
     ) -> impl Iterator<Item = (Key, u32, Listener)> + 'a {
         self.document_keys
-            .iter()
+            .values()
             .rev()
             .filter_map(move |(key, ev)| {
                 if ev != event {
@@ -735,6 +872,16 @@ impl Tree {
             .ok_or_else(|| format!("unknown node {id}"))
     }
 
+    /// The element that `id` names. Text and comments have no attributes,
+    /// listeners or children.
+    fn element(&self, id: u32) -> Result<Key> {
+        let key = self.get(id)?;
+        match self.node(key).kind {
+            Kind::Element(_) => Ok(key),
+            _ => Err(format!("node {id} is not an element")),
+        }
+    }
+
     fn node_mut(&mut self, key: Key) -> &mut Node {
         self.nodes.get_mut(&key).unwrap()
     }
@@ -776,84 +923,78 @@ impl Tree {
         key
     }
 
-    fn register(&mut self, key: Key, id: u32) -> Result<()> {
-        if self.ids.contains_key(&id) {
+    /// Refuse an id that names something already, or that is reserved. Nodes
+    /// and references share one pool of ids.
+    fn vacant(&self, id: u32) -> Result<()> {
+        if id == event::PRIVATE_NODE {
+            return Err(format!("node {id} is reserved"));
+        }
+        if self.ids.contains_key(&id) || self.refs.contains_key(&id) {
             return Err(format!("duplicate node {id}"));
         }
-        if self.node(key).id.is_some() {
-            // Two id holes on one template node would orphan the first id.
-            return Err("a node has one wire id".into());
-        }
-        self.node_mut(key).id = Some(id);
-        self.ids.insert(id, key);
         Ok(())
     }
 
-    /// Point ref `id` at `key`, returning its previous target.
-    fn point(&mut self, id: u32, key: Key) -> Option<Key> {
-        let old = self.refs.insert(id, key);
-        if old != Some(key) {
-            if let Some(old) = old
-                && let Some(node) = self.nodes.get_mut(&old)
-            {
-                node.refs.retain(|&other| other != id);
-            }
-            self.node_mut(key).refs.push(id);
-        }
-        old
+    fn register(&mut self, key: Key, id: u32) {
+        self.node_mut(key).id = Some(id);
+        self.ids.insert(id, key);
     }
 
     /// Add or replace a listener, and say whether it changed.
     fn listen(&mut self, key: Key, name: String, listener: Listener) -> bool {
-        let is_doc_key =
-            listener.kind == KEY_LISTENER_KIND && (listener.policies & DOCUMENT_KEY_POLICY) != 0;
-        if is_doc_key {
-            if !self
-                .document_keys
-                .iter()
-                .any(|(existing, event)| *existing == key && event == &name)
-            {
-                self.document_keys.push((key, name.clone()));
+        if listener.kind == KEY_LISTENER_KIND && listener.policies & DOCUMENT_KEY_POLICY != 0 {
+            if !self.node(key).document.contains_key(&name) {
+                self.mounts += 1;
+                let mount = self.mounts;
+                self.document_keys.insert(mount, (key, name.clone()));
+                self.node_mut(key).document.insert(name.clone(), mount);
             }
-        } else if !self.document_keys.is_empty() {
-            self.document_keys
-                .retain(|(existing, event)| !(*existing == key && event == &name));
+        } else {
+            self.release_document_key(key, &name);
         }
         self.node_mut(key).listeners.insert(name, listener) != Some(listener)
     }
 
-    /// Release all out-of-tree document key registrations owned by `key`.
-    fn release_document_keys(&mut self, key: Key) {
-        self.document_keys.retain(|(existing, _)| *existing != key);
+    fn release_document_key(&mut self, key: Key, name: &str) {
+        if let Some(mount) = self.node_mut(key).document.remove(name) {
+            self.document_keys.remove(&mount);
+        }
     }
 
-    /// Fail unless `parent` may take a child: it is not `key` or inside
-    /// it, and it is not nested too deeply.
-    fn admit(&self, parent: Key, key: Option<Key>) -> Result<()> {
-        let mut ancestor = Some(parent);
-        for depth in 0.. {
-            let Some(at) = ancestor else { break };
-            if depth > MAX_DEPTH || Some(at) == key {
-                return Err("cyclic or too deeply nested node tree".into());
-            }
-            ancestor = self.node(at).parent;
+    /// Release every document key registration of `key`.
+    fn release_document_keys(&mut self, key: Key) {
+        let Some(node) = self.nodes.get_mut(&key) else {
+            return;
+        };
+        for mount in std::mem::take(&mut node.document).into_values() {
+            self.document_keys.remove(&mount);
+        }
+    }
+
+    /// Fail unless `parent` may take `nodes` more nodes that reach `depth`
+    /// levels below the new child.
+    fn admit(&self, parent: Key, nodes: usize, depth: usize) -> Result<()> {
+        if self.nodes.len() + nodes > MAX_NODES {
+            return Err(format!("the tree would have more than {MAX_NODES} nodes"));
+        }
+        let above = std::iter::successors(Some(parent), |&key| self.node(key).parent).count();
+        if above + depth > MAX_DEPTH {
+            return Err("node tree is nested too deeply".into());
         }
         Ok(())
     }
 
-    /// Resolve and check where a new node goes, before anything changes:
-    /// before `before_id` in its parent, or last in `parent_id`.
+    /// Where a new node goes: last in `parent_id`, or before the node
+    /// `before_id`, whose parent then counts. The engine leaves `parent_id`
+    /// at 0 when it names a sibling. Nothing changes yet.
     fn placement(&self, parent_id: u32, before_id: u32) -> Result<(Key, Option<Key>)> {
-        let parent = self.get(parent_id)?;
-        let before = (before_id != 0).then(|| self.get(before_id)).transpose()?;
-        let parent = before
-            .and_then(|key| self.node(key).parent)
-            .unwrap_or(parent);
-        if before.is_some_and(|before| self.node(before).parent != Some(parent)) {
-            return Err("anchor is outside parent".into());
+        let parent = self.element(parent_id)?;
+        if before_id == 0 {
+            return Ok((parent, None));
         }
-        self.admit(parent, None)?;
-        Ok((parent, before))
+        let before = self.get(before_id)?;
+        let parent = self.node(before).parent;
+        Ok((parent.ok_or("the root has no siblings")?, Some(before)))
     }
 
     /// The slot of `child` in `parent`'s children: one lookup, counted as
@@ -897,10 +1038,6 @@ impl Tree {
 
     /// Drop a detached subtree with its ids, refs and index entries.
     fn forget(&mut self, key: Key) {
-        self.forget_subtree(key, true);
-    }
-
-    fn forget_subtree(&mut self, key: Key, record: bool) {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
             let node = self.nodes.remove(&key).expect("forgotten nodes are live");
@@ -912,20 +1049,19 @@ impl Tree {
                     self.refs.remove(&id);
                 }
             }
-            if !self.document_keys.is_empty() {
-                self.release_document_keys(key);
+            for mount in node.document.values() {
+                self.document_keys.remove(mount);
+            }
+            if let Some(row) = &node.row {
+                self.row_bytes -= row.template.bytes;
             }
             self.changes.changed.remove(&key);
             self.changes.structure.remove(&key);
             self.changes.moved.remove(&key);
-            if record {
-                self.changes.removed.push(key);
-            }
+            self.changes.removed.push(key);
             pending.extend(&node.children);
         }
-        if record {
-            self.removed_revision = self.bump();
-        }
+        self.removed_revision = self.bump();
     }
 
     fn clear(&mut self, parent: Key) {
@@ -939,104 +1075,77 @@ impl Tree {
         self.restructure(parent);
     }
 
-    fn clone_row(
-        &mut self,
-        template: &TemplateNode,
-        parent: Option<Key>,
-        created: &mut Vec<Key>,
-    ) -> Key {
-        let mut node = template.node.clone();
-        node.parent = parent;
-        let key = self.allocate(node);
-        created.push(key);
-        for child in &template.children {
-            let child = self.clone_row(child, Some(key), created);
-            let slot = self.node_mut(key).children.link(child, None);
-            self.node_mut(child).slot = slot;
-        }
-        key
-    }
-
     fn instantiate(&mut self, reader: &mut Reader<'_>) -> Result<()> {
         let id = reader.u32()?;
         let parent = reader.u32()?;
         let before = reader.u32()?;
         let template_id = reader.u32()?;
+        // Check everything first, so that a refused row leaves no trace.
         let (parent, before) = self.placement(parent, before)?;
-        // Borrow the template out of the map instead of cloning it (wire-7).
         let template = self
             .templates
-            .remove(&template_id)
-            .ok_or_else(|| format!("unknown template {template_id}"))?;
-        let mut created = Vec::new();
-        let row = self.clone_row(&template.root, None, &mut created);
-        let mut displaced = Vec::new();
-        let filled = self.fill(row, id, &template, reader, &mut displaced);
-        self.templates.insert(template_id, template);
-        if let Err(error) = filled {
-            // Leave the tree as it was: no half-built row, no stray ids or refs.
-            self.forget_subtree(row, false);
-            for (ref_id, old) in displaced.into_iter().rev() {
-                match old {
-                    Some(old) if self.nodes.contains_key(&old) => {
-                        self.point(ref_id, old);
-                    }
-                    _ => {}
+            .get(&template_id)
+            .ok_or_else(|| format!("unknown template {template_id}"))?
+            .clone();
+        let fillings = template.fillings(reader)?;
+        self.admit(parent, template.nodes.len(), template.depth)?;
+        if self.row_bytes + template.bytes > MAX_ROW_BYTES {
+            return Err(format!(
+                "the rows would repeat more than {MAX_ROW_BYTES} bytes of templates"
+            ));
+        }
+        self.vacant(id)?;
+        let mut named = BTreeSet::from([id]);
+        for filling in &fillings {
+            if let Filling::Id(id) = *filling {
+                self.vacant(id)?;
+                if !named.insert(id) {
+                    return Err(format!("duplicate node {id}"));
                 }
             }
-            return Err(error);
         }
-        self.adopt(row, parent, before)?;
+
         let revision = self.bump();
-        for key in created {
-            let node = self.node_mut(key);
+        let row = self.next;
+        for (node, above) in &template.nodes {
+            let mut node = node.clone();
             node.revision = revision;
             node.subtree_revision = revision;
+            let key = self.allocate(node);
             self.changes.changed.insert(key);
-        }
-        self.restructure(parent);
-        Ok(())
-    }
-
-    fn fill(
-        &mut self,
-        row: Key,
-        id: u32,
-        template: &Template,
-        reader: &mut Reader<'_>,
-        displaced: &mut Vec<(u32, Option<Key>)>,
-    ) -> Result<()> {
-        self.register(row, id)?;
-        for hole in &template.holes {
-            let mut key = row;
-            for &index in &hole.path {
-                key = *self
-                    .node(key)
-                    .children
-                    .get(index)
-                    .ok_or("invalid template hole path")?;
+            if key != row {
+                let above = row + above;
+                let slot = self.node_mut(above).children.link(key, None);
+                let node = self.node_mut(key);
+                node.parent = Some(above);
+                node.slot = slot;
             }
-            match &hole.kind {
-                HoleKind::Text => self.node_mut(key).text = reader.str()?,
-                HoleKind::Attr(name) => {
-                    let value = reader.presence()?;
+        }
+        self.register(row, id);
+        let mut targets = Vec::with_capacity(template.holes.len());
+        for (hole, filling) in template.holes.iter().zip(fillings) {
+            let key = row + hole.at;
+            targets.push(key);
+            match (&hole.kind, filling) {
+                (HoleKind::Text, Filling::Text(text)) => self.node_mut(key).text = text,
+                (HoleKind::Attr(name) | HoleKind::Prop(name), Filling::Attr(value)) => {
                     self.node_mut(key).set_attr(name.clone(), value);
                 }
-                HoleKind::Event(name, listener) => {
+                (HoleKind::Id, Filling::Id(id)) => self.register(key, id),
+                (HoleKind::Ref, Filling::Id(id)) => {
+                    self.refs.insert(id, key);
+                    self.node_mut(key).refs.push(id);
+                }
+                (HoleKind::Event(name, listener), _) => {
                     self.listen(key, name.clone(), *listener);
                 }
-                HoleKind::Id => self.register(key, reader.u32()?)?,
-                HoleKind::Ref => {
-                    let ref_id = reader.u32()?;
-                    displaced.push((ref_id, self.point(ref_id, key)));
-                }
-                HoleKind::Prop(name) => {
-                    let value = reader.str()?;
-                    self.node_mut(key).set_attr(name.clone(), Some(value));
-                }
+                _ => unreachable!("each hole was read as its kind"),
             }
-            self.node_mut(row).holes.push((key, hole.kind.clone()));
         }
+        self.row_bytes += template.bytes;
+        self.node_mut(row).row = Some(Box::new(Row { template, targets }));
+        self.adopt(row, parent, before)?;
+        self.restructure(parent);
         Ok(())
     }
 
@@ -1046,14 +1155,16 @@ impl Tree {
         match opcode {
             1 => self.instantiate(reader)?,
             2 | 3 | 22 => {
-                let row = self.get(reader.u32()?)?;
+                let id = reader.u32()?;
                 let index = reader.u8()? as usize;
-                let (key, kind) = self
-                    .node(row)
-                    .holes
-                    .get(index)
-                    .ok_or("unknown row hole")?
-                    .clone();
+                let row = self
+                    .node(self.get(id)?)
+                    .row
+                    .as_ref()
+                    .ok_or_else(|| format!("node {id} is not a row"))?;
+                let key = *row.targets.get(index).ok_or("unknown row hole")?;
+                let template = row.template.clone();
+                let kind = &template.holes[index].kind;
                 if !self.nodes.contains_key(&key) {
                     return Err("row hole node was removed".into());
                 }
@@ -1064,11 +1175,15 @@ impl Tree {
                     }
                     (3, HoleKind::Attr(name)) => {
                         let value = reader.presence()?;
-                        self.node_mut(key).set_attr(name, value)
+                        if let Some(value) = &value {
+                            check_value(name, value)?;
+                        }
+                        self.node_mut(key).set_attr(name.clone(), value)
                     }
                     (22, HoleKind::Prop(name)) => {
                         let value = reader.str()?;
-                        self.node_mut(key).set_attr(name, Some(value))
+                        check_value(name, &value)?;
+                        self.node_mut(key).set_attr(name.clone(), Some(value))
                     }
                     _ => return Err("command does not match row hole".into()),
                 };
@@ -1085,7 +1200,6 @@ impl Tree {
                     if before.is_some_and(|before| self.node(before).parent != Some(parent)) {
                         return Err("anchor is outside parent".into());
                     }
-                    self.admit(parent, Some(key))?;
                     let slot = self
                         .slot_in(parent, key)
                         .ok_or("node is missing from its parent")?;
@@ -1105,15 +1219,16 @@ impl Tree {
                 self.restructure(parent);
             }
             6 => {
-                let parent = self.get(reader.u32()?)?;
-                reader.u32()?; // Site id.
+                let parent = self.element(reader.u32()?)?;
+                reader.u32()?; // The site whose rows these are.
                 self.clear(parent);
             }
             7 => {
                 let id = reader.u32()?;
                 let len = reader.u32()? as usize;
-                self.templates
-                    .insert(id, Template::decode(reader.raw(len)?)?);
+                let template = Template::decode(reader.raw(len)?)?;
+                // The rows of an earlier template with this id keep theirs.
+                self.templates.insert(id, Rc::new(template));
             }
             8 | 10 | 26 => {
                 let id = reader.u32()?;
@@ -1121,75 +1236,77 @@ impl Tree {
                 let before = reader.u32()?;
                 let node = match opcode {
                     8 => {
-                        let name = reader.name()?;
-                        reader.u8()?; // Child container.
+                        let name = reader.element_name()?;
+                        reader.container()?;
                         Node::new(Kind::Element(name), String::new())
                     }
                     10 => Node::new(Kind::Text, reader.str()?),
                     _ => Node::new(Kind::Comment, reader.str()?),
                 };
-                if self.ids.contains_key(&id) {
-                    return Err(format!("duplicate node {id}"));
-                }
+                self.vacant(id)?;
                 let (parent, before) = self.placement(parent, before)?;
+                self.admit(parent, 1, 0)?;
                 let key = self.allocate(node);
-                self.register(key, id)?;
+                self.register(key, id);
                 self.adopt(key, parent, before)?;
                 self.touch(key);
                 self.restructure(parent);
             }
             9 => {
-                let key = self.get(reader.u32()?)?;
-                let name = reader.name()?;
+                let key = self.element(reader.u32()?)?;
+                let name = reader.attribute_name()?;
                 let value = reader.presence()?;
+                if let Some(value) = &value {
+                    check_value(&name, value)?;
+                }
                 if self.node_mut(key).set_attr(name, value) {
                     self.touch(key);
                 }
             }
             11 => {
-                let key = self.get(reader.u32()?)?;
+                let key = self.element(reader.u32()?)?;
                 let handler = reader.u32()?;
-                let name = reader.str()?;
-                let kind = reader.u8()?;
-                let policies = reader.u32()?;
-                let listener = Listener {
-                    handler,
-                    kind,
-                    policies,
-                };
+                let (name, listener) = listener(reader, handler)?;
                 if self.listen(key, name, listener) {
                     self.touch(key);
                 }
             }
             12 => {
-                let key = self.get(reader.u32()?)?;
+                let id = reader.u32()?;
+                let key = self.get(id)?;
                 let text = reader.str()?;
-                if matches!(self.node(key).kind, Kind::Element(_)) {
-                    self.clear(key);
+                if !matches!(self.node(key).kind, Kind::Text) {
+                    return Err(format!("node {id} is not text"));
                 }
                 if self.node_mut(key).set_text(text) {
                     self.touch(key);
                 }
             }
             21 => {
-                let key = self.get(reader.u32()?)?;
+                let key = self.element(reader.u32()?)?;
                 let name = property(reader.u8()?)?;
                 let value = reader.str()?;
+                check_value(&name, &value)?;
                 if self.node_mut(key).set_attr(name, Some(value)) {
                     self.touch(key);
                 }
             }
             23 => {
-                let id = reader.u32()?;
-                if let Some(&key) = self.ids.get(&id) {
-                    self.release_document_keys(key);
+                let key = self.get(reader.u32()?)?;
+                self.release_document_keys(key);
+                // A row's root owns what its template elements registered.
+                let targets = match &self.node(key).row {
+                    Some(row) => row.targets.clone(),
+                    None => Vec::new(),
+                };
+                for target in targets {
+                    self.release_document_keys(target);
                 }
             }
             38 => {
-                let key = self.get(reader.u32()?)?;
+                let key = self.element(reader.u32()?)?;
                 let name = reader.str()?;
-                self.document_keys
-                    .retain(|(existing, event)| !(*existing == key && event == &name));
+                self.release_document_key(key, &name);
                 if self.node_mut(key).listeners.remove(&name).is_some() {
                     self.touch(key);
                 }
@@ -1293,8 +1410,9 @@ impl Tree {
     /// - every ref targets a live node, which lists the ref, and every ref a
     ///   node lists points to it;
     /// - every row hole names either a removed node or a node inside its row;
-    /// - the tag and listener indices hold exactly the live nodes that
-    ///   carry an indexed tag or listener;
+    /// - no id names both a node and a ref;
+    /// - each document key registration is listed by its live node, which
+    ///   has the listener;
     /// - recorded changes name only live nodes, no revision is ahead of the
     ///   tree's, and each subtree revision covers the node and its children.
     pub fn check_invariants(&self) -> std::result::Result<(), String> {
@@ -1318,16 +1436,8 @@ impl Tree {
                 }
             }
             if let Some(parent) = node.parent {
-                let listed = self
-                    .nodes
-                    .get(&parent)
-                    .ok_or(format!("{key} names removed parent {parent}"))?
-                    .children
-                    .iter()
-                    .filter(|&&child| child == key)
-                    .count();
-                if listed != 1 {
-                    return Err(format!("parent {parent} lists {key} {listed} times"));
+                if !self.nodes.contains_key(&parent) {
+                    return Err(format!("{key} names removed parent {parent}"));
                 }
             } else if key != ROOT {
                 return Err(format!("{key} is orphaned: it has no parent"));
@@ -1358,12 +1468,16 @@ impl Tree {
         }
 
         let mut seen = BTreeSet::new();
-        let mut pending = vec![ROOT];
-        while let Some(key) = pending.pop() {
+        let mut pending = vec![(ROOT, 0)];
+        while let Some((key, depth)) = pending.pop() {
             if !seen.insert(key) {
                 return Err(format!("{key} is reachable twice: a cycle or shared child"));
             }
-            pending.extend(&self.nodes[&key].children);
+            if depth > MAX_DEPTH {
+                return Err(format!("{key} is {depth} levels below the root"));
+            }
+            let children = self.nodes[&key].children.iter();
+            pending.extend(children.map(|&child| (child, depth + 1)));
         }
         if seen.len() != self.nodes.len() {
             let orphans: Vec<_> = self
@@ -1404,31 +1518,47 @@ impl Tree {
             }
         }
 
-        for (&row, node) in &self.nodes {
-            for &(hole, _) in &node.holes {
+        if let Some(id) = self.refs.keys().find(|id| self.ids.contains_key(id)) {
+            return Err(format!("{id} names both a node and a ref"));
+        }
+
+        let mut row_bytes = 0;
+        for (&key, node) in &self.nodes {
+            let Some(row) = &node.row else { continue };
+            row_bytes += row.template.bytes;
+            if row.targets.len() != row.template.holes.len() {
+                return Err(format!("row {key} has another number of holes"));
+            }
+            for &hole in &row.targets {
                 if !self.nodes.contains_key(&hole) {
                     continue;
                 }
                 let inside = std::iter::successors(Some(hole), |&key| self.nodes[&key].parent)
-                    .any(|key| key == row);
+                    .any(|at| at == key);
                 if !inside {
-                    return Err(format!("row {row} has a hole at {hole}, outside the row"));
+                    return Err(format!("row {key} has a hole at {hole}, outside the row"));
                 }
             }
         }
+        if row_bytes != self.row_bytes {
+            return Err(format!(
+                "rows repeat {row_bytes} bytes but {} are counted",
+                self.row_bytes
+            ));
+        }
 
-        let mut seen_document_keys = BTreeSet::new();
-        for (key, event) in &self.document_keys {
-            if !seen_document_keys.insert((*key, event.as_str())) {
-                return Err(format!(
-                    "duplicate document key registration ({key}, {event})"
-                ));
+        for (mount, (key, event)) in &self.document_keys {
+            if *mount > self.mounts {
+                return Err(format!("document key mount {mount} is in the future"));
             }
             let Some(node) = self.nodes.get(key) else {
                 return Err(format!(
                     "document key registration targets removed node {key}"
                 ));
             };
+            if node.document.get(event) != Some(mount) {
+                return Err(format!("{key} does not list its registration for {event}"));
+            }
             let Some(listener) = node.listeners.get(event) else {
                 return Err(format!(
                     "document key registration ({key}, {event}) has no matching listener"
@@ -1440,6 +1570,13 @@ impl Tree {
                     "document key registration ({key}, {event}) is not a document key listener"
                 ));
             }
+        }
+        let listed: usize = self.nodes.values().map(|node| node.document.len()).sum();
+        if listed != self.document_keys.len() {
+            return Err(format!(
+                "nodes list {listed} document keys but {} are registered",
+                self.document_keys.len()
+            ));
         }
 
         let recorded = self
@@ -1711,11 +1848,9 @@ mod tests {
         assert_eq!(down, vec![(4, 40), (1, 10)]);
         assert_eq!(tree.document_key_listeners("keyup").count(), 0);
 
-        // Opcode 23 for an unknown/already-gone wire id is a benign no-op.
-        let mut release_unknown = vec![23];
-        ints(&mut release_unknown, &[999]);
-        apply(&mut tree, &release_unknown);
-        tree.check_invariants().unwrap();
+        // It names a node before that is removed, never one that is gone.
+        let refused = tree.command(23, &mut Reader::new(&[231, 3, 0, 0]));
+        assert_eq!(refused, Err("unknown node 999".into()));
 
         // Replacing a document listener with a non-document one drops its registration.
         Commands::new()
@@ -1733,5 +1868,32 @@ mod tests {
         Commands::new().remove(1).apply(&mut tree).unwrap();
         tree.check_invariants().unwrap();
         assert!(!tree.has_document_keys());
+    }
+
+    /// A small command that repeats a large template can't fill the memory.
+    #[test]
+    fn rows_end_at_the_limits_of_the_tree() {
+        use crate::build::Commands;
+        let mut tree = Tree::new();
+        assert!(tree.admit(ROOT, MAX_NODES - 1, 0).is_ok());
+        assert!(tree.admit(ROOT, MAX_NODES, 0).is_err());
+
+        let template = [2, 1, 0, 0, 0, b'x', 0];
+        let row = |id| {
+            let mut commands = Commands::new();
+            commands.instantiate(id, 0, 0, 1, &[]);
+            commands
+        };
+        let mut define = Commands::new();
+        define.template(1, &template).apply(&mut tree).unwrap();
+        row(1).apply(&mut tree).unwrap();
+        assert_eq!(tree.row_bytes, template.len());
+        tree.row_bytes = MAX_ROW_BYTES - template.len();
+        row(2).apply(&mut tree).unwrap();
+        assert!(row(3).apply(&mut tree).is_err());
+        assert!(tree.key(3).is_none());
+        // A row that goes makes room for another.
+        Commands::new().remove(2).apply(&mut tree).unwrap();
+        row(3).apply(&mut tree).unwrap();
     }
 }

@@ -516,7 +516,7 @@ read_event = |event, on, read| match on {
 size_event : TeaUi.On(Layout.Size, msg) -> List(TeaRuntime.Listener(msg))
 size_event = |on| match on {
 	Ignored => []
-	Handled(f) => [{ event: "size", kind: 7, policies: 0, handler: Size(f) }]
+	Handled(f) => [{ event: "size", kind: 7, policies: 8, handler: Size(f) }]
 }
 
 editor_names : List(Str)

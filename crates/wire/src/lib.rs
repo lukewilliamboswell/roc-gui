@@ -2,7 +2,9 @@
 //! host, and the one node tree they describe.
 //!
 //! This crate knows nothing about GPUI, windows or services. Every decoder
-//! returns an error for malformed input and leaves the tree as it was.
+//! returns an error for malformed input. A refused command changes nothing, but
+//! the batch's earlier ones are applied, so `Session` then ends and empties its
+//! tree.
 
 pub mod batch;
 pub mod boot;

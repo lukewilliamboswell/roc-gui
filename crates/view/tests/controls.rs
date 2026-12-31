@@ -391,7 +391,7 @@ fn a_box_hears_the_pointer_come_and_go_and_its_size() {
         .attr(2, "width", Some("100"))
         .attr(2, "height", Some("50"))
         .listen_with(2, 7, "inside", TEXT, 0)
-        .listen_with(2, 8, "size", 7, 0);
+        .listen_with(2, 8, "size", 7, 8);
     let mut bench = Bench::new(&page, |_, handler, _| {
         let mut out = Commands::new();
         if handler == 9 {

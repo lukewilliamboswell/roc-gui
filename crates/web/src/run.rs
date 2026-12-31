@@ -73,19 +73,31 @@ fn facts(declared: &Declarations) -> Result<Facts, String> {
         let answer = window.match_media(query).ok().flatten();
         answer.is_some_and(|answer| answer.matches())
     });
+    // The address within the site, as the browser's own router has it.
+    let place = window.location();
+    let url = [place.pathname(), place.search(), place.hash()]
+        .into_iter()
+        .collect::<Result<String, _>>()
+        .map_err(sentence)?;
+    let mut languages: Vec<String> = navigator
+        .languages()
+        .iter()
+        .filter_map(|word| word.as_string())
+        .filter(|word| (1..=boot::MAX_LANGUAGE_BYTES).contains(&word.len()))
+        .take(boot::MAX_LANGUAGES)
+        .collect();
+    if languages.is_empty() {
+        languages = Facts::default().languages;
+    }
     let mut facts = Facts {
-        url: window.location().href().map_err(sentence)?,
+        url,
         online: navigator.on_line(),
         visible: window
             .document()
             .is_some_and(|page| page.visibility_state() == web_sys::VisibilityState::Visible),
         media: media.collect(),
         now_ms: js_sys::Date::now() as i64,
-        languages: navigator
-            .languages()
-            .iter()
-            .filter_map(|word| word.as_string())
-            .collect(),
+        languages,
         ..Facts::default()
     };
     window

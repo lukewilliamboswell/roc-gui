@@ -3964,6 +3964,7 @@ name = "roc-gui-wire"
 version = "0.0.1"
 dependencies = [
  "roc-gui-observe",
+ "roc-gui-wire",
 ]
 
 [[package]]

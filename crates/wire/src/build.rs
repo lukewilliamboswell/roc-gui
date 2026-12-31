@@ -199,7 +199,7 @@ impl Commands {
         self
     }
 
-    /// Opcode 12: replace a node's text (an element's children too).
+    /// Opcode 12: replace the text of a text node.
     pub fn set_text(&mut self, id: u32, text: &str) -> &mut Self {
         self.op(12, &[id]);
         put_str(&mut self.0, text);

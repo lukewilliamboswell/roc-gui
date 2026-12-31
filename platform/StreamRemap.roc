@@ -40,6 +40,9 @@ StreamRemap := [].{
 
 	## One remapped turn: updated state, host-ready Protocol 28 batch bytes,
 	## and any intercepted `SERVICE_CMD` payloads emitted toward the parent.
+	##
+	## The bytes are for joining with the parent's: a page transition, which ends
+	## the child's batch, comes first, straight after the flags.
 	RemapResult : {
 		state : State,
 		bytes : List(U8),
@@ -86,6 +89,7 @@ StreamRemap := [].{
 		var $bound_refs = bound_refs
 		var $guard_on = guard_on
 		var $emitted = []
+		var $transition = []
 
 		remap_child = |id| id + offsets.node_offset
 		remap_parent = |id| if (id == 0) offsets.parent_node_id else id + offsets.node_offset
@@ -325,7 +329,7 @@ StreamRemap := [].{
 					# TRANSITION count:u32 str*
 					count = read_u32(batch, $at)?
 					var $cur_at = $at + 4
-					var $cur_out = ServiceWire.put_u32($out.append(24), count)
+					var $cur_out = ServiceWire.put_u32([24], count)
 					var $i = 0.U32
 					while $i < count {
 						(a2, o2) = copy_str(batch, $cur_at, $cur_out)?
@@ -334,7 +338,7 @@ StreamRemap := [].{
 						$i = $i + 1
 					}
 					$at = $cur_at
-					$out = $cur_out
+					$transition = $cur_out
 				}
 				25 => {
 					# GUARD on:u8
@@ -448,7 +452,12 @@ StreamRemap := [].{
 			}
 		}
 
-		final_bytes = if ($out.len() == 1 and flags == 0) [] else $out
+		if $transition.is_empty() != (flags == 0) {
+			return Err(BadBatchFlags(flags))
+		}
+		final_bytes = if !$transition.is_empty() {
+			[flags].concat($transition).concat($out.drop_first(1))
+		} else if ($out.len() == 1 and flags == 0) [] else $out
 		Ok({
 			state: State.{ templates: $templates, bound_refs: $bound_refs, guard_on: $guard_on },
 			bytes: final_bytes,
@@ -1377,12 +1386,12 @@ expect {
 	$b = ServiceWire.put_u64($b.append(36), 4)
 	# NOTICE
 	$b = ServiceWire.put_str($b.append(37), "hello")
-	# TRANSITION 1 ["fade"]
-	$b = ServiceWire.put_str(ServiceWire.put_u32($b.append(24), 1), "fade")
 	# UNLISTEN on root (0 -> 99)
 	$b = ServiceWire.put_str(ServiceWire.put_u32($b.append(38), 0), "click")
 	# UNLISTEN on child (6 -> 206)
 	$b = ServiceWire.put_str(ServiceWire.put_u32($b.append(38), 6), "keydown")
+	# TRANSITION 1 ["fade"], last in the batch and first in what the parent joins
+	$b = ServiceWire.put_str(ServiceWire.put_u32($b.append(24), 1), "fade")
 
 	res = StreamRemap.remap(StreamRemap.init(), offsets, $b)?
 	(_, cmds) = decode_batch(Dict.empty(), res.bytes)?
@@ -1395,6 +1404,7 @@ expect {
 	}
 
 	cmds == [
+		Transition(["fade"]),
 		Attr({ node: 99, name: "data-x", val: Present("ok") }),
 		Listen({ node: 99, handler: 7, event: "custom" }),
 		Ref({ op: 6, id: 203 }),
@@ -1409,7 +1419,6 @@ expect {
 		ServiceSend({ ticket: 10002, id: 10003 }),
 		ServiceDrop(10004),
 		Notice("hello"),
-		Transition(["fade"]),
 		Unlisten({ node: 99, event: "click" }),
 		Unlisten({ node: 206, event: "keydown" }),
 	]
@@ -1417,4 +1426,5 @@ expect {
 		and root_route == Ok(0)
 		and outside_route == Err(OutsideIsland)
 		and bad_op_ok
+		and StreamRemap.remap(StreamRemap.init(), offsets, [1, 30]).map_ok(|_| {}) == Err(BadBatchFlags(1))
 }
