@@ -37,6 +37,20 @@ impl Outer {
         self.files.path().join(path)
     }
 
+    /// Write files with the same bytes. Each `#` in the path is the number of
+    /// one, from 1.
+    fn write(&self, path: &str, bytes: &[u8], times: u64) -> Result<(), String> {
+        for number in 1..=times {
+            let path = path.replace('#', &number.to_string());
+            let full = self.path(&path);
+            let parent = full.parent().expect("it is inside of a folder");
+            std::fs::create_dir_all(parent)
+                .and_then(|()| std::fs::write(&full, bytes))
+                .map_err(|error| format!("can't write {path:?}: {error}"))?;
+        }
+        Ok(())
+    }
+
     /// Carry out a step that needs neither the window nor the clock. The error
     /// is a sentence for the author of the steps.
     pub fn act(&self, world: &World) -> Result<(), String> {
@@ -49,12 +63,11 @@ impl Outer {
             }
         };
         match world {
-            World::WriteFile(path, text) => {
-                let full = self.path(path);
-                let parent = full.parent().expect("it is inside of a folder");
-                std::fs::create_dir_all(parent)
-                    .and_then(|()| std::fs::write(&full, text))
-                    .map_err(|error| format!("can't write {path:?}: {error}"))
+            World::WriteFile(path, text, times) => self.write(path, text.as_bytes(), *times),
+            World::CopyFile(from, path, times) => {
+                let bytes = std::fs::read(from)
+                    .map_err(|error| format!("can't read the file to copy: {error}"))?;
+                self.write(path, &bytes, *times)
             }
             World::RemoveFile(path) => {
                 let full = there(path)?;

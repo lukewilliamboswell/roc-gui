@@ -57,7 +57,10 @@ Spec := [].{
 	## folder of the run, and the URLs.
 	World : [
 		AdvanceTime(U64),
-		WriteFile(Str, Str),
+		WriteFile(Str, Str, Times),
+
+		## A file of the application's directory, and where it goes.
+		CopyFile(Str, Str, Times),
 		RemoveFile(Str),
 		Files(List(Str)),
 		Folder(Str),
@@ -127,7 +130,7 @@ Spec := [].{
 		for { pos: at, op, .. } in parsed.steps {
 			match op {
 				ExpectGrowth(_) if !sized => return Err({ pos: at, message: "(expect-growth …) compares three sizes, so the setup needs (sizes SMALL MEDIUM LARGE)" })
-				Click(_, EachSize) | Press(_, EachSize) if !sized => return Err({ pos: at, message: ":times size repeats a step as often as the run's size, so the setup needs (sizes SMALL MEDIUM LARGE)" })
+				Click(_, EachSize) | Press(_, EachSize) | World(WriteFile(_, _, EachSize)) | World(CopyFile(_, _, EachSize)) if !sized => return Err({ pos: at, message: ":times size repeats a step as often as the run's size, so the setup needs (sizes SMALL MEDIUM LARGE)" })
 				_ => {}
 			}
 		}
@@ -164,9 +167,9 @@ Spec := [].{
 	## The host's step lines. Each step is preceded by its place in the file,
 	## which a recording keeps in place of its text. `lines` says which line
 	## each step went to, because the host answers by line. `shots` is the
-	## directory for screenshots.
-	lower : Parsed, { file : Str, size : [Whole, Size(U64)], shots : Str } -> Lowered
-	lower = |parsed, { file, size, shots }| {
+	## directory for screenshots, and `home` the application's own.
+	lower : Parsed, { file : Str, size : [Whole, Size(U64)], shots : Str, home : Str } -> Lowered
+	lower = |parsed, { file, size, shots, home }| {
 		stored = match (parsed.sizes, size) {
 			(Each({ key: Key(key), .. }), Size(n)) => parsed.storage.append((key, n.to_str()))
 			_ => parsed.storage
@@ -177,7 +180,7 @@ Spec := [].{
 		}
 		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
 		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
-		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, shots))}")
+		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, { shots, home }))}")
 		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
 	}
 
@@ -283,7 +286,8 @@ step = |sexp| {
 		("appearance", [Sym("light", _)]) => Appearance(Light)
 		("screenshot", [Text(name, at)]) => if (is_file_stem(name)) Screenshot(name) else return Err({ pos: at, message: "a screenshot's name has letters, digits, - and _, and is not \"failure\"" })
 		("advance-time", [Int(ms, _)]) if ms > 0 => World(AdvanceTime(natural(ms)))
-		("write-file", [Text(path, _), Text(text, _)]) => World(WriteFile(path, text))
+		("write-file", [Text(path, _), Text(text, _), .. as rest]) => World(WriteFile(path, text, numbered(path, rest, pos)?))
+		("copy-file", [Text(from, _), Text(to, _), .. as rest]) => World(CopyFile(from, to, numbered(to, rest, pos)?))
 		("remove-file", [Text(path, _)]) => World(RemoveFile(path))
 		("files", [_, ..]) => World(
 			Files(
@@ -344,7 +348,8 @@ forms = [
 	"(appearance dark) or (appearance light)",
 	"(screenshot \"NAME\")",
 	"(advance-time MILLISECONDS)",
-	"(write-file \"PATH\" \"TEXT\")",
+	"(write-file \"PATH\" \"TEXT\") or (write-file \"PATH #\" \"TEXT\" :times N)",
+	"(copy-file \"FILE OF THE APPLICATION\" \"PATH\") or (copy-file \"FILE\" \"PATH #\" :times N)",
 	"(remove-file \"PATH\")",
 	"(files \"PATH\" …)",
 	"(folder \"PATH\")",
@@ -400,6 +405,14 @@ times = |rest, pos|
 		[Sym(":times", _), Int(n, _)] if n > 0 => Ok(Times(natural(n)))
 		_ => Err({ pos, message: "a step repeats with :times N, or with :times size for the size of the run" })
 	}
+
+## As `times`, for a step that makes files. More than one needs a name for each.
+numbered : Str, List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
+numbered = |path, rest, pos| match (times(rest, pos)?, path.contains("#")) {
+	(Times(1), Bool.False) => Ok(Times(1))
+	(_, Bool.False) => Err({ pos, message: "each of several files needs a name, so put a # in the path, which becomes its number" })
+	(often, Bool.True) => Ok(often)
+}
 
 ## The tree and its bytes in the file, so that `--update` can replace it.
 tree : Sexp, Sexp -> Spec.Tree
@@ -503,13 +516,10 @@ keys = [
 
 # ---------------------------------------------------------------- lowering
 
-lowered : Spec.Op, U64, Str -> List(Str)
-lowered = |op, size, shots| {
+lowered : Spec.Op, U64, { shots : Str, home : Str } -> List(Str)
+lowered = |op, size, { shots, home }| {
 	repeated = |often, words| {
-		n = match often {
-			Times(count) => count
-			EachSize => size
-		}
+		n = counted(often, size)
 		if (n == 1) words else ["repeat", n.to_str()].concat(words)
 	}
 	match op {
@@ -523,7 +533,7 @@ lowered = |op, size, shots| {
 		Appearance(Dark) => ["appearance", "dark"]
 		Appearance(Light) => ["appearance", "light"]
 		Screenshot(name) => ["capture", "${shots}/${name}.png"]
-		World(world) => lowered_world(world)
+		World(world) => lowered_world(world, size, home)
 		ExpectFile(path, _) => ["read-file", path]
 		ExpectClipboard(_) => ["clipboard"]
 		ExpectOpened(_) => ["opened"]
@@ -536,11 +546,18 @@ lowered = |op, size, shots| {
 	}
 }
 
-lowered_world : Spec.World -> List(Str)
-lowered_world = |world|
+counted : Spec.Times, U64 -> U64
+counted = |often, size| match often {
+	Times(count) => count
+	EachSize => size
+}
+
+lowered_world : Spec.World, U64, Str -> List(Str)
+lowered_world = |world, size, home|
 	match world {
 		AdvanceTime(ms) => ["advance-time", ms.to_str()]
-		WriteFile(path, text) => ["write-file", path, text]
+		WriteFile(path, text, often) => ["write-file", path, text, counted(often, size).to_str()]
+		CopyFile(from, to, often) => ["copy-file", "${home}/${from}", to, counted(often, size).to_str()]
 		RemoveFile(path) => ["remove-file", path]
 		Files(paths) => ["files"].concat(paths)
 		Folder(path) => ["folder", path]
@@ -581,7 +598,7 @@ fields = |words| Str.join_with(words.map(|word| word.replace_each("\\", "\\\\").
 lines_of : Str -> List(Str)
 lines_of = |source|
 	match Spec.parse(source) {
-		Ok(parsed) => Spec.lower(parsed, { file: "a", size: Spec.runs(parsed).first() ?? Whole, shots: "out" }).input.split_on("\n").drop_first(1).drop_last(1)
+		Ok(parsed) => Spec.lower(parsed, { file: "a", size: Spec.runs(parsed).first() ?? Whole, shots: "out", home: "/app" }).input.split_on("\n").drop_first(1).drop_last(1)
 		Err({ pos, message }) => ["${pos.line.to_str()}:${pos.column.to_str()}: ${message}"]
 	}
 
@@ -602,6 +619,10 @@ expect in_steps("(expect-work (turns = 1) (commands <= 4))") == "work"
 
 ## Steps move the world outside.
 expect in_steps("(files \"a\" \"b/c\")") == "files\ta\tb/c"
+expect in_steps("(write-file \"a\" \"b\")") == "write-file\ta\tb\t1"
+expect in_steps("(copy-file \"fixture/a.db\" \"b/#.db\" :times 3)") == "copy-file\t/app/fixture/a.db\tb/#.db\t3"
+expect in_steps("(write-file \"a\" \"b\" :times 3)").contains("put a # in the path")
+expect in_steps("(write-file \"#\" \"b\" :times size)").contains("needs (sizes SMALL MEDIUM LARGE)")
 expect in_steps("(cancel-files)") == "cancel-files"
 expect in_steps("(stub-http \"http://a.test/\" :status 200 :headers ((\"A\" \"b\")) :body \"c\")") == "stub-http\thttp://a.test/\t200\tc\tA\tb"
 expect in_steps("(stub-http \"http://a.test/\" :status 204)") == "stub-http\thttp://a.test/\t204\t"

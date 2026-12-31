@@ -96,6 +96,10 @@ Paths are inside a folder that is made for the run and removed after it.
 `(advance-time MILLISECONDS)`:: Move the page's clock on, through each timer that is
 due. The clock starts at 1 January 1970.
 `(write-file "PATH" "TEXT")`:: Write a file, and the folders that it needs.
+`(write-file "PATH/#.txt" "TEXT" :times N)`:: Write several, or `:times size` as many as
+the size of the run. The `#` becomes the number of each, from 1.
+`(copy-file "FILE" "PATH")`:: Copy a file of the application's directory there, such as
+a picture or a database. It takes `#` and `:times` too.
 `(remove-file "PATH")`:: Remove a file or a folder.
 `(files "PATH" ...)`:: Choose files in the dialog that is open.
 `(folder "PATH")`:: Choose a folder there.

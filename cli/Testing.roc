@@ -209,7 +209,7 @@ title = |{ plan, build, size }| {
 	}
 }
 
-lower = |run, shots| Spec.lower(run.plan.parsed, { file: stem(run.plan), size: run.size, shots })
+lower = |run, shots| Spec.lower(run.plan.parsed, { file: stem(run.plan), size: run.size, shots, home: run.plan.owner.folder })
 
 shots_of : Testing.Run -> Str
 shots_of = |{ plan, build, size }| "${Command.made}/shots/${build.found.key}/${stem(plan)}${suffix(size)}"
