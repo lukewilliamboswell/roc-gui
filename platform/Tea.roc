@@ -4,38 +4,36 @@ import Program as HostProgram
 import TeaRuntime
 import Wire
 
-## The Elm Architecture (TEA) for apps on the desktop and in a browser.
+## The Elm architecture, called Tea here, for apps on the desktop and in a browser.
 ##
-## A TEA program holds an immutable `model`, handles events in `update`, returns
+## A Tea program holds an immutable `model`, handles events in `update`, returns
 ## a declarative `View(msg)` tree built with `TeaUi`, and declares side effects
 ## as `Cmd(msg)` values and ongoing streams as `Sub(msg)` values. It compiles
-## to the same `Program.Program` and the same stream of commands as `Signals`,
-## so both have one host, one vocabulary and the same services.
+## to the same kind of program as `Signals`, so both have one vocabulary and the
+## same services.
 Tea := [].{
 
-	## A program driven by the TEA runtime.
+	## What an application gives as its `main`.
 	Program(model, msg) : HostProgram.Program(TeaRuntime.State(model, msg))
 
-	## A declarative virtual view tree producing messages of type `msg`.
+	## What the window shows, made anew after each message and compared with what
+	## was there. Its events are messages of type `msg`.
 	View(msg) : TeaRuntime.VNode(msg)
 
-	## A side-effect command returned by `init` or `update`.
+	## What the program does besides changing its model: `init` and `update` return
+	## one.
 	Cmd(msg) : TeaRuntime.Cmd(msg)
 
-	## An ongoing subscription or leave guard returned by `subscriptions`.
+	## What the program listens to while its model says so: `subscriptions` returns
+	## it.
 	Sub(msg) : TeaRuntime.Sub(msg)
 
 	## Non-final transfer progress delivered by `send_with_progress` / `latest_with_progress`.
 	ProgressInfo : TeaRuntime.ProgressInfo
 
-	## A typed Signals-inside-TEA island whose props and emitted messages use `Wire.Sendable`.
+	## A part of a view that is written with `Signals`. It is given `props`, and
+	## tells the program around it `emit`.
 	Island(props, emit) : TeaRuntime.Island(props, emit)
-
-	## Low-level raw-byte island mount function.
-	IslandMount : TeaRuntime.IslandMount
-
-	## A type-erased live Signals-inside-TEA island runner.
-	IslandRunner : TeaRuntime.IslandRunner
 
 	## Optional progress interval and callbacks for `send_with_progress` and `latest_with_progress`.
 	ProgressProps(a, e, msg) := {
@@ -44,7 +42,7 @@ Tea := [].{
 		on_result : Try(a, e) -> msg,
 	}
 
-	## Build a basic TEA program with no boot declarations and no subscriptions.
+	## Build a program of a model, messages and a view.
 	program : {
 		init : () -> (model, Cmd(msg)),
 		update : model, msg -> (model, Cmd(msg)),
@@ -58,7 +56,7 @@ Tea := [].{
 		subscriptions: |_| TeaRuntime.no_sub(),
 	})
 
-	## Build a TEA program with ongoing subscriptions.
+	## Build a program with subscriptions.
 	program_with : {
 		init : () -> (model, Cmd(msg)),
 		update : model, msg -> (model, Cmd(msg)),
@@ -73,8 +71,8 @@ Tea := [].{
 		subscriptions: spec.subscriptions,
 	})
 
-	## Build a TEA program with declared boot facts, environment snapshot validation,
-	## and ongoing subscriptions.
+	## Build a program that declares what it reads at its start, such as keys of the
+	## storage, and gets that in `init`.
 	program_boot : App.ProgramProps,
 	{
 		init : App.Boot -> (model, Cmd(msg)),
@@ -100,11 +98,11 @@ Tea := [].{
 	batch : List(Cmd(msg)) -> Cmd(msg)
 	batch = TeaRuntime.batch
 
-	## Send a typed platform request and deliver its answer to `to_msg`.
+	## Ask for something, and turn its answer into a message.
 	send : Effect.Ask(a, e), (Try(a, e) -> msg) -> Cmd(msg)
 	send = TeaRuntime.send
 
-	## Send a typed platform request with non-final transfer progress reporting.
+	## Ask for something that says how far it is, such as an HTTP request.
 	send_with_progress : Effect.Ask(a, e), ProgressProps(a, e, msg) -> Cmd(msg)
 	send_with_progress = |ask, ProgressProps.({ every_ms, on_progress, on_result })|
 		TeaRuntime.send_with_progress(ask, { every_ms, on_progress, on_result })
@@ -122,7 +120,7 @@ Tea := [].{
 	cancel : Str -> Cmd(msg)
 	cancel = TeaRuntime.cancel
 
-	## Execute a fire-and-forget platform or focus/scroll command.
+	## Run a command that has no answer.
 	exec : Effect.Command -> Cmd(msg)
 	exec = TeaRuntime.exec
 
@@ -133,11 +131,11 @@ Tea := [].{
 	focus : Str -> Cmd(msg)
 	focus = |name| TeaRuntime.exec(Focus(name))
 
-	## Remove keyboard focus from the element carrying `focus_name = Named(name)`.
+	## Remove keyboard focus from the element whose `ref` is `name`.
 	blur : Str -> Cmd(msg)
 	blur = |name| TeaRuntime.exec(Blur(name))
 
-	## Select all text in the element carrying `focus_name = Named(name)`.
+	## Select all text in the element whose `ref` is `name`.
 	select_text : Str -> Cmd(msg)
 	select_text = |name| TeaRuntime.exec(SelectText(name))
 
@@ -164,10 +162,6 @@ Tea := [].{
 	sub : Str, Effect.Ask(a, e), (Try(a, e) -> msg) -> Sub(msg)
 	sub = TeaRuntime.listen
 
-	## Alias for [subs].
-	sub_many : List(Sub(msg)) -> Sub(msg)
-	sub_many = TeaRuntime.subs
-
 	## Guard against leaving the app or closing the window while `True`.
 	guard_leave : Bool -> Sub(msg)
 	guard_leave = TeaRuntime.guard_leave
@@ -176,9 +170,9 @@ Tea := [].{
 	map_sub : Sub(a), (a -> b) -> Sub(b)
 	map_sub = TeaRuntime.map_sub
 
-	# --- Views & Signals-inside-TEA islands ---
+	# --- Views and islands ---
 
-	## Splice zero or more sibling views directly into their parent element without a wrapper view.
+	## Several views, or none, that go into the view around them as they are.
 	fragment : List(View(msg)) -> View(msg)
 	fragment = TeaRuntime.fragment
 
@@ -188,8 +182,7 @@ Tea := [].{
 	keyed : Str, View(msg) -> View(msg)
 	keyed = TeaRuntime.keyed
 
-	## Memoize a subtree under `key`. When the previous mounted node at the same
-	## slot is `lazy` with an equal key, the thunk is skipped and 0 bytes are emitted.
+	## A part of the view that is made again only when `key` is another than before.
 	## This key says when to make the view again. What it is among its siblings is
 	## said by `keyed`: `Tea.keyed(id, Tea.lazy(content, || row))`.
 	lazy : Str, (() -> View(msg)) -> View(msg)
@@ -203,24 +196,22 @@ Tea := [].{
 	## it, an island is as large as what it shows.
 	IslandProps(props, emit, msg) : TeaRuntime.IslandProps(props, emit, msg)
 
-	## Embed a live Signals-inside-TEA island mounted inside a container node.
-	## Props and emitted messages are encoded and decoded automatically via `Wire.Sendable`.
+	## Put an island in the view. It is an element of its own, which stays the same one
+	## while its `key` does.
 	island : IslandProps(props, emit, msg) -> View(msg)
 		where [props.Wire.Sendable, emit.Wire.Sendable]
 	island = TeaRuntime.island
 
-	## Build an ingress-enabled [Island] from a Signals `Store`, `Elem` view,
-	## and props handler without exposing `engine.EngineHost`.
+	## An island with a Signals store. `on_props` hears the props when the island
+	## starts and each time that they change.
 	island_store = TeaRuntime.island_store
 
-	## Wrap a standard `Program.Program` (such as `Signals.program_store`) as a zero-prop [Island].
+	## An island that is a whole program, such as one of `Signals.program_store`. It
+	## has no props.
 	island_from_program = TeaRuntime.island_from_program
 
-	## Service command kind intercepted by `StreamRemap` for Signals-to-TEA island messages.
-	island_emit_kind : U16
-	island_emit_kind = TeaRuntime.island_emit_kind
-
-	## Emit a typed `Wire.Sendable` message from inside a Signals island back to its parent TEA program's `on_emit` handler.
+	## Tell the program around the island something, which its `on_emit` hears. Run
+	## it inside the island as any command.
 	emit_to_tea : emit -> Effect.Command
 		where [emit.Wire.Sendable]
 	emit_to_tea = TeaRuntime.emit_to_tea

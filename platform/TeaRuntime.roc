@@ -258,7 +258,7 @@ TeaRuntime := [].{
 		driver = EngineHost.driver(prog)
 		|offsets, initial_props| {
 			(s0, raw0, _) = (driver.init)([])
-			r0 = unwrap_remap(StreamRemap.remap(StreamRemap.init(), offsets, raw0))
+			r0 = unwrap_remap(StreamRemap.remap(StreamRemap.empty(), offsets, raw0))
 			if initial_props.is_empty() {
 				{
 					next: wrap_engine_island(driver, s0, offsets, r0.state),
@@ -285,7 +285,7 @@ TeaRuntime := [].{
 		Island.(
 			|offsets, _initial_props| {
 				(s0, raw0, _) = (driver.init)([])
-				r0 = unwrap_remap(StreamRemap.remap(StreamRemap.init(), offsets, raw0))
+				r0 = unwrap_remap(StreamRemap.remap(StreamRemap.empty(), offsets, raw0))
 				{
 					next: wrap_host_island(driver, s0, offsets, r0.state),
 					bytes: r0.bytes,

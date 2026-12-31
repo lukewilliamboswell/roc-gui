@@ -15,7 +15,7 @@ Clipboard := [].{
 	## 1 MiB (1,048,576 bytes of UTF-8). `NotGranted`: the app's grants do not
 	## list `Grants.clipboard`. `Unavailable`: the app has no window that
 	## could copy. `Refused`:
-	## the page has too many requests in flight. A copy that `Engine.on_post`
+	## the page has too many requests in flight. A copy that `Signals.on_post`
 	## sends waits instead.
 	CopyError : [NotGranted, TooLarge, Replaced, Unavailable, Refused]
 

@@ -186,7 +186,7 @@ Files := [].{
 	##
 	## Disposal drops the answer: a dialog that is still open stays until the user
 	## closes it, and what they choose there is not delivered. So ask from a sender of the store
-	## (`Engine.on_post`), which stays, and not from a view that can go.
+	## (`Signals.on_post`), which stays, and not from a view that can go.
 	pick_files : PickFilesProps -> Effect.Ask(PickFilesResult, PickFilesError)
 	pick_files = GivenInternal.pick_files
 

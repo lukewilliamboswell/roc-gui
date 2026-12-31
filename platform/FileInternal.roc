@@ -181,8 +181,7 @@ FileInternal := [].{
 	Builder :: { handle : Box(U64), name : Str, mime : Str, effects : JobEffects }.{
 
 		## Append a copy of `bytes`. `TooLarge` when the bytes this job has
-		## appended to its builders would exceed the `maxOutputBytes` mount
-		## option (256 MiB by default): nothing is appended, and the job
+		## appended to its builders would exceed 256 MiB: nothing is appended, and the job
 		## decides what to do. Appending to a builder after `finish!` is a
 		## contract error.
 		append! : Builder, List(U8) => Try({}, [TooLarge])
@@ -193,7 +192,7 @@ FileInternal := [].{
 		}
 
 		## Append a file the job holds, or a range of one, by reference: the
-		## bytes are not copied and do not count against `maxOutputBytes`.
+		## bytes are not copied and do not count against that limit.
 		## Appending to a builder after `finish!` is a contract error.
 		append_file! : Builder, File => {}
 		append_file! = |b, f| {
