@@ -486,6 +486,9 @@ impl Editor {
                         self.insert(range, "", window, cx);
                     }
                 }
+                // A browser gives a page the clipboard only with its own event,
+                // which comes when nobody takes the key.
+                "v" if cfg!(target_family = "wasm") => return false,
                 "v" => {
                     let text = cx
                         .read_clipboard(ClipboardKind::Standard)
