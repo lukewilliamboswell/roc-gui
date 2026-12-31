@@ -27,7 +27,7 @@ pub mod given;
 pub mod http;
 pub mod media;
 pub mod order;
-//pub mod outside;
+pub mod outside;
 pub mod place;
 pub mod region;
 pub mod sqlite;

@@ -4249,14 +4249,15 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "async-channel",
- "getrandom 0.3.4",
  "gpui",
  "gpui_platform",
  "png",
  "roc-gui-observe",
+ "roc-gui-services",
  "roc-gui-view",
  "roc-gui-wire",
  "roc-gui-workers",
+ "tempfile",
 ]
 
 [[package]]
