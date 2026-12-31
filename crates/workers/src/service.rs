@@ -119,6 +119,7 @@ pub struct Services {
     /// Requests that the program holds back, by ticket.
     held: HashMap<u64, Call>,
     outbox: Arc<Outbox>,
+    asked: u64,
 }
 
 impl Services {
@@ -128,6 +129,7 @@ impl Services {
             open: HashMap::new(),
             held: HashMap::new(),
             outbox,
+            asked: 0,
         }
     }
 
@@ -175,6 +177,7 @@ impl Services {
     }
 
     fn request(&mut self, id: u64, call: Call) -> Result<(), String> {
+        self.asked += 1;
         let service = self.service(call.kind)?;
         if self.open.insert(id, service.clone()).is_some() {
             return Err(format!("two requests have the id {id}"));
@@ -211,6 +214,11 @@ impl Services {
         }
         // No request is open, so this keeps none of the answers.
         self.take();
+    }
+
+    /// Requests that the page has made.
+    pub fn asked(&self) -> u64 {
+        self.asked
     }
 
     /// Requests that still have an answer to come.

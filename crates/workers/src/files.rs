@@ -8,8 +8,10 @@ use crate::handles;
 use roc_gui_handles::slot::{Destroy, KindSpec, Sharing};
 use roc_gui_handles::table::KindTable;
 use roc_gui_handles::token::Kind;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
@@ -31,6 +33,12 @@ pub struct FileData {
     /// Empty when nobody knows it.
     pub mime: String,
     pub size: u64,
+    /// The application made or keeps it, so the person has no such file.
+    pub is_own: bool,
+    /// Where it was when the person gave it.
+    place: Option<PathBuf>,
+    /// The person takes back what they gave when this is set.
+    withdrawn: Option<Arc<AtomicBool>>,
     body: Body,
 }
 
@@ -54,6 +62,9 @@ impl FileData {
             name,
             mime,
             size: facts.len(),
+            is_own: false,
+            place: None,
+            withdrawn: None,
             body: Body::Disk {
                 changed: facts.modified()?,
                 file,
@@ -66,31 +77,60 @@ impl FileData {
             name,
             mime,
             size: bytes.len() as u64,
+            is_own: true,
+            place: None,
+            withdrawn: None,
             body: Body::Memory(bytes),
+        }
+    }
+
+    /// The file as one that the application itself keeps.
+    pub fn of_the_application(self) -> Self {
+        Self {
+            is_own: true,
+            ..self
+        }
+    }
+
+    /// The file as one that the person gave at `place`, readable until they take
+    /// it back.
+    pub fn given(self, place: PathBuf, withdrawn: Arc<AtomicBool>) -> Self {
+        Self {
+            place: Some(place),
+            withdrawn: Some(withdrawn),
+            ..self
         }
     }
 
     /// Where the file is now, if it is on the disk and has not changed. This
     /// may block.
-    #[cfg(target_os = "linux")]
-    pub fn path(&self) -> Option<std::path::PathBuf> {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::fs::MetadataExt;
+    pub fn path(&self) -> Option<PathBuf> {
+        if self.is_withdrawn() {
+            return None;
+        }
         let Body::Disk { file, changed } = &self.body else {
             return None;
         };
-        let path = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+        let path = whereabouts(file).or_else(|| self.place.clone())?;
+        let own = file.metadata().ok()?;
         // Another file may have that name since.
-        let (there, own) = (std::fs::metadata(&path).ok()?, file.metadata().ok()?);
-        let is_same = (there.dev(), there.ino()) == (own.dev(), own.ino());
+        let is_same = identity(&std::fs::metadata(&path).ok()?) == identity(&own);
         let is_unchanged = own.len() == self.size && own.modified().ok()? == *changed;
         (is_same && is_unchanged).then_some(path)
     }
 
-    /// This system does not say where an open file is.
-    #[cfg(not(target_os = "linux"))]
-    pub fn path(&self) -> Option<std::path::PathBuf> {
-        None
+    /// Whether the person took back what they gave.
+    pub fn is_withdrawn(&self) -> bool {
+        let withdrawn = self.withdrawn.as_ref();
+        withdrawn.is_some_and(|withdrawn| withdrawn.load(Ordering::Relaxed))
+    }
+
+    /// What tells this file from others on the disk.
+    pub fn identity(&self) -> Option<[u64; 3]> {
+        match &self.body {
+            Body::Disk { file, .. } => Some(identity(&file.metadata().ok()?)),
+            Body::Memory(_) => None,
+        }
     }
 
     /// Whether reading never waits for a disk.
@@ -100,6 +140,10 @@ impl FileData {
 
     /// Exactly the `len` bytes at `start`. This may block.
     pub fn read(&self, start: u64, len: u64) -> io::Result<Vec<u8>> {
+        let withdrawn = |flag: &Arc<AtomicBool>| flag.load(Ordering::Relaxed);
+        if self.withdrawn.as_ref().is_some_and(withdrawn) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let changed = || io::Error::other("the file has changed");
         let end = start.checked_add(len).filter(|&end| end <= self.size);
         let end = end.ok_or_else(changed)?;
@@ -121,6 +165,35 @@ impl FileData {
             }
         }
     }
+}
+
+/// Where an open file is, also after it was renamed, if the system says so.
+#[cfg(target_os = "linux")]
+fn whereabouts(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn whereabouts(_: &File) -> Option<PathBuf> {
+    None
+}
+
+/// What tells one file from another that has its name later.
+pub fn identity(facts: &Metadata) -> [u64; 3] {
+    // The number of a deleted file is used again, so its age counts too. Zero
+    // is for a disk that keeps none.
+    let created = facts.created().ok();
+    let since = created.and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
+    let created = since.map_or(0, |since| since.as_nanos() as u64);
+    #[cfg(unix)]
+    let numbers = {
+        use std::os::unix::fs::MetadataExt;
+        [facts.dev(), facts.ino(), created]
+    };
+    #[cfg(not(unix))]
+    let numbers = [0, 0, created];
+    numbers
 }
 
 #[cfg(unix)]

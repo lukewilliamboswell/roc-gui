@@ -63,6 +63,7 @@ impl Job {
             workers: true,
             tcp: vec![Endpoint::Any],
             programs: programs.map(String::from).to_vec(),
+            ..Grants::default()
         };
         let workers = Rc::new(Workers::new(
             Arc::new(Pool::start(1).unwrap()),

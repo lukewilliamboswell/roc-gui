@@ -25,6 +25,7 @@ use std::ffi::CString;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::os::fd::AsFd;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -447,7 +448,18 @@ impl Call<'_> {
         handles::drop_box(handles::boxed(token).addr() - size_of::<u64>());
     }
 
+    /// A connection is closed for a job whose grant the person took back.
     fn connection(&self, token: u64) -> Option<Shared> {
+        if self
+            .attempt
+            .central
+            .grants
+            .withdrawn
+            .tcp
+            .load(Ordering::Relaxed)
+        {
+            return None;
+        }
         CONNECTIONS
             .with(Token(token), &self.owned(), |handle| handle.0.clone())
             .ok()
