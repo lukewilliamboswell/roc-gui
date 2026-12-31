@@ -99,6 +99,9 @@ config = [
 	Task("test-rust", [Use("dev"), Run(["python3", "scripts/run_cargo.py", "test", "--locked", "--workspace", "--exclude", "roc-gui-web", "--exclude", "roc-gui-web-app"])]),
 	Task("observe", [Use("scripts"), Run(["roc", "cli/main.roc", "observe"])]),
 	Task("web", [Use("web"), Run(["roc-stable", "scripts/web.roc"])]),
+	# What a release's web pages are made of, sealed and checked like a native host.
+	Task("web-host", [Use("web"), Run(["python3", "scripts/prepare_host_build.py", "--web"])]),
+	Task("web-candidate", [Use("web"), Run(["python3", "scripts/prepare_gui_host_release.py", "--target", "wasm32"])]),
 	Task("docs", [Use("docs"), Run(["roc-docs", "build", "--workspace", ".", "--pdf-filename", "roc-gui.pdf", "--site-url", "https://lukewilliamboswell.github.io/roc-gui/", "--api-entrypoint", "platform/main.roc"])]),
 	Task("gallery", [Use("scripts"), Run(["roc-stable", "scripts/gallery.roc"])]),
 	Task("docs-path", [Use("docs"), Run(["sh", "-c", "realpath \"$(command -v roc-docs)\""])]),

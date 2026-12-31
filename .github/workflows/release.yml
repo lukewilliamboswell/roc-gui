@@ -15,6 +15,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/workflows/host-candidate.yml
+      - .github/workflows/web-host.yml
       - .github/actions/sbom-release/**
       - Blueprint.roc
       - Blueprint.lock
@@ -28,6 +29,8 @@ on:
       - scripts/release_version.roc
       - scripts/sbom_composition.roc
       - scripts/test_gui.py
+      - scripts/test_web.py
+      - scripts/web_archive.py
 
 permissions: {}
 
@@ -116,11 +119,20 @@ jobs:
       os: ${{ matrix.os }}
       target: ${{ matrix.target }}
 
+  web:
+    name: Web host
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/web-host.yml
+    with:
+      release: true
+
   # Bundle once from those hosts and the locked linker inputs, and build
   # everything else a release holds from that bundle.
   build:
     name: Build the release
-    needs: [validate, check, candidate]
+    needs: [validate, check, candidate, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -211,6 +223,14 @@ jobs:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.validate.outputs.version }}
         run: python3 scripts/test_gui.py dist "$VERSION" "$TARGET"
+      - name: Build a web page with the published tool and files, and drive it in Chromium
+        if: matrix.target == 'x64glibc'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/gui"
+          tar -xzf "dist/gui-$VERSION-x64glibc.tar.gz" -C "$RUNNER_TEMP/gui"
+          CHROME=$(command -v google-chrome) python3 scripts/test_web.py dist "$VERSION" "$RUNNER_TEMP/gui/gui"
       - name: Run every specification against the platform in the bundle
         run: |
           (cd "$RUNNER_TEMP" && roc unbundle "$GITHUB_WORKSPACE"/dist/*.tar.zst)

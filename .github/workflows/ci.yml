@@ -91,6 +91,10 @@ jobs:
       contents: read
     uses: ./.github/workflows/host.yml
     with: { os: windows-2025, target: x64mingw }
+  host-wasm32:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/web-host.yml
 
   # When the host was built rather than restored, the archive a release would
   # publish is composed from that same sealed build; nothing else waits on it.
@@ -222,6 +226,7 @@ jobs:
       - host-x64glibc
       - host-arm64mac
       - host-x64mingw
+      - host-wasm32
       - candidate-x64glibc
       - candidate-arm64mac
       - candidate-x64mingw

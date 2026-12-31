@@ -54,7 +54,7 @@ SOURCE_PATHS = (
     "scripts/run_cargo.py", "scripts/host_build_identity.py",
     "dependencies/gui-host-notices",
     ".github/actions/setup-toolchain/action.yml", ".github/workflows/host.yml",
-    ".github/workflows/host-candidate.yml",
+    ".github/workflows/host-candidate.yml", ".github/workflows/web-host.yml",
     "scripts/cargo_build_evidence.py", "scripts/git_cargo_sources.py", "scripts/gui_host_artifacts.py",
     "scripts/host_notice_payload.py", "scripts/prepare_gui_host_release.py",
     "scripts/prepare_host_build.py",

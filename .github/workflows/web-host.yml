@@ -1,0 +1,66 @@
+name: Web host
+
+# Builds what a web page is made of, seals it with its evidence, composes the
+# archive that a release publishes from that build, and checks a page from the
+# archive in Chromium. An archive whose sources match an earlier run's is
+# restored from that run's cache instead.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: Build fresh, even when a cached archive matches
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check the web host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: fingerprint
+        name: Fingerprint the host sources
+        run: echo "value=$(python3 scripts/ci_host.py fingerprint)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        if: ${{ !inputs.release }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/host
+          key: web-host-v1-${{ steps.fingerprint.outputs.value }}
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
+        if: steps.cache.outputs.cache-hit != 'true'
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          install-nix: 'true'
+          cache: 'true'
+          cache-workload: web
+      - name: Build the page's files with their evidence
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: blueprint run web-host -- --evidence "$RUNNER_TEMP/evidence" --output "$RUNNER_TEMP/web-host"
+      # The browser draws with software graphics, so it stands in for no real GPU.
+      - name: Compose notices, source companion, and checked host archive
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          CHROME=$(command -v google-chrome) blueprint run web-candidate -- \
+            --source "$RUNNER_TEMP/web-host" \
+            --cargo-evidence "$RUNNER_TEMP/evidence" \
+            --output "$RUNNER_TEMP/host"
+      - name: Cache the archive for runs with the same inputs
+        if: steps.cache.outputs.cache-hit != 'true' && !inputs.release
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/host
+          key: web-host-v1-${{ steps.fingerprint.outputs.value }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gui-host-wasm32
+          path: ${{ runner.temp }}/host/*.tar
+          if-no-files-found: error
+          retention-days: 30

@@ -73,7 +73,7 @@ def validate_publication_notices(tree, source_tree=None, root=ROOT):
     validate_sources(source_tree, manifest, data, host, (root / "Cargo.lock").read_bytes())
 
 
-def page_files(tree, root=ROOT):
+def page_files(tree):
     """What a release publishes for web pages, from the archive of their target."""
     files = {name: (tree / "targets/wasm32/page" / name).read_bytes() for name in PAGE_FILES}
     for name in ("LICENSE", "LICENSE-GPUI", *NOTICE_FILES):
@@ -115,7 +115,7 @@ def check_candidate(archive, target, roc, root=ROOT, source_companion=None):
         if target == "wasm32":
             if not os.environ.get("CHROME"):
                 raise ValueError("CHROME must name a Chromium to check a page in")
-            for name, data in page_files(extracted, root).items():
+            for name, data in page_files(extracted).items():
                 (stage / "site" / name).parent.mkdir(parents=True, exist_ok=True)
                 (stage / "site" / name).write_bytes(data)
             subprocess.run([*tool, "build", "examples/counter-tea", "--web", "site"], cwd=stage, check=True, timeout=600)

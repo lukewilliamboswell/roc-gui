@@ -209,6 +209,11 @@ When a host is built rather than restored, a candidate job composes its notices,
 source companion and archive from the same sealed build, so the archive that a
 release would bundle is the one the specifications exercised.
 
+What web pages are made of is one more target, `wasm32`: the archive that Roc links into an
+application, and the files of a page. `blueprint run web-host` builds them on Linux
+with the same evidence as a native host. `blueprint run web-candidate` composes their
+archive, builds a counter from it with the `gui` tool, and drives the page in Chromium.
+
 A scheduled workflow runs the examples of the published release on the latest
 numbered Roc release, and another one on the latest nightly, on Linux, macOS
 and Windows.
@@ -235,8 +240,12 @@ header, and `spec.json`: what each application prints when it is run.
 | The `gui` tool for one system, with the licences of what it contains. Roc links all
 three on Linux, because basic-cli has a finished host for each.
 
+| `roc-gui-web-<version>.zip`
+| The files of a web page, into which `gui build --web` puts an application, with
+the notices of everything in them.
+
 | `gui-host-sources-<target>.tar`
-| The sources that each host was built from.
+| The sources that each host was built from. `wasm32` is the target of web pages.
 
 | `release-manifest.json`
 | The compiler, and the identities of the bundle, hosts and linker inputs.
