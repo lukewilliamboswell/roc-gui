@@ -3,7 +3,7 @@ import CmdHost
 import FileInternal
 import ServiceWire
 
-## Run another program of the Mac from a worker job, such as `codesign` or a tool
+## Run another program from a worker job, such as `git` or a tool
 ## of your own. List `Grants.cmd` with its path, and `Grants.workers`.
 ##
 ## No shell reads the command, so an argument reaches the program as it is
@@ -11,7 +11,7 @@ import ServiceWire
 ## meanwhile. A program ends with its job, and when the app quits.
 Cmd := [].{
 
-	## What macOS reported for a failure that has no tag of its own. `NoFixture`:
+	## What the system reported for a failure that has no tag of its own. `NoFixture`:
 	## a spec starts no programs unless it has `(live-effects cmd)`.
 	Cause : [Posix(I32), NoFixture]
 
@@ -28,7 +28,7 @@ Cmd := [].{
 		## There is nothing at the path, or a script's interpreter is not there.
 		NotFound,
 
-		## It is a folder, may not be run, or is in no form that macOS runs.
+		## It is a folder, may not be run, or is in no form that the system runs.
 		NotExecutable,
 
 		## The argument at this place has a NUL byte. The first one has 0.
@@ -39,7 +39,7 @@ Cmd := [].{
 		FileArgument({ index : U64 }),
 
 		## `cwd` is no folder with an absolute path, or `env` has a name that is
-		## empty, has a `=` or starts with `DYLD_`, or a NUL byte.
+		## empty, has a `=` or starts with `DYLD_` or `LD_`, or a NUL byte.
 		InvalidSetting,
 
 		## The job, or the app, runs as many as it may.

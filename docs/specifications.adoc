@@ -16,6 +16,9 @@ Scheme programs. A `;` starts a comment.
 against. Directories are relative to the application's own.
 `(storage "KEY" "VALUE")`:: What local storage holds when the application starts.
 The application must declare the key.
+`(live-effects tcp cmd)`:: Let worker jobs make connections, start programs, or
+both. Without it `Tcp` and `Cmd` answer `Unavailable(NoFixture)`, so that a run
+needs nothing outside the application.
 `(sizes SMALL MEDIUM LARGE)`:: Run three times, to see how costs grow. See
 <<measuring-scaling>>.
 `(sizes "KEY" SMALL MEDIUM LARGE)`:: The same, with the size in local storage
@@ -67,6 +70,10 @@ modifiers before it, as in `"ctrl+shift+ArrowUp"`. They are `ctrl`, `alt`,
 `shift`, `cmd` and `primary`, which is `cmd` on a Mac and `ctrl` elsewhere.
 `(screenshot "NAME")`:: Write what is drawn to `NAME.png`.
 
+`(await LOCATOR)`:: Wait until the locator finds something, for up to a minute.
+Use it for what a worker job or another service answers. It is not an action, so
+the costs that follow it are those of the action before and of every answer since.
+
 `click` and `press` take `:times N` to repeat, or `:times size` to repeat as often
 as the size of the run. The repeats count as one action when costs are measured.
 
@@ -110,7 +117,8 @@ there was no action:
 (expect-work (turns = 1) (nodes-changed <= 2))
 ----
 
-A bound uses `\<=`, `=` or `>=`. These counts repeat exactly for one build:
+A bound uses `\<=`, `=` or `>=`. These counts repeat exactly for one build, except that answers which arrive
+together share one turn:
 
 [cols="1,3",options="header"]
 |===
@@ -130,6 +138,14 @@ A bound uses `\<=`, `=` or `>=`. These counts repeat exactly for one build:
 
 | `allocations`, `allocated-bytes`
 | What Roc allocated on the page's thread.
+
+| `jobs`, `jobs-faulted`
+| Worker jobs that the action asked for, and jobs that crashed or failed.
+
+| `jobs-open`, `job-threads`, `job-allocations-open`
+| Worker jobs that have not ended, the threads that serve all jobs, and
+allocations of jobs that nothing has freed. These say how much there is at the
+step, whatever the action did.
 |===
 
 `(expect-growth constant)` and `(expect-growth linear)` say how all of these may

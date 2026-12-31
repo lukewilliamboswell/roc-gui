@@ -17,9 +17,9 @@ Tcp := [].{
 		host : Str,
 		port : U16,
 
-		## Covers the name lookup and every address tried. When the app first
-		## reaches an address on the local network, macOS asks the person, who can
-		## take longer than this.
+		## Covers the name lookup and every address tried. On macOS the
+		## person is asked when the app first reaches an address on the local
+		## network, and can take longer than this.
 		connect_timeout : [Ms(Clock.Milliseconds)] ?? Ms(5_000),
 
 		## The longest that a read waits, and that a write waits for the server to
@@ -29,11 +29,11 @@ Tcp := [].{
 
 		## Only for `connect_tls!`: who may vouch for the server. `SystemAnd(pem)`
 		## adds the certificates of a company's own authority, for example, to the
-		## Mac's: at most 64 of them in 1 MiB of PEM text.
+		## system's: at most 64 of them in 1 MiB of PEM text.
 		roots : [System, SystemAnd(List(U8))] ?? System,
 	}
 
-	## What macOS reported for a failure that has no tag of its own. `NoFixture`:
+	## What the system reported for a failure that has no tag of its own. `NoFixture`:
 	## a spec makes no connections unless it has `(live-effects tcp)`.
 	Cause : [Posix(I32), Dns(I32), Tls(I32), NoFixture]
 
@@ -59,7 +59,7 @@ Tcp := [].{
 
 	## Why TLS did not start. Nothing that the app writes was sent.
 	TlsError : [
-		## Nobody whom the Mac or `roots` trusts vouches for the server, or it left
+		## Nobody whom the system or `roots` trusts vouches for the server, or it left
 		## out a certificate in between.
 		UnknownIssuer,
 
@@ -72,7 +72,7 @@ Tcp := [].{
 		## `roots` is not PEM text of certificates alone, or has too many.
 		InvalidRoots,
 
-		## Another failure, with macOS's number. The server may not speak TLS.
+		## Another failure, with the number of the TLS alert, or 0 without one. The server may not speak TLS.
 		HandshakeFailed(I32),
 	]
 
@@ -112,7 +112,7 @@ Tcp := [].{
 	## `connect_timeout` covers the handshake too.
 	##
 	## The connection is read and written like a plain one. `Closed` says that the
-	## server ended, also here, and macOS can't tell whether somebody on the way cut
+	## server ended, also here, and nothing here tells whether somebody on the way cut
 	## the end off. So a protocol has to say where an answer ends, by its length or
 	## by a mark.
 	connect_tls! : ConnectProps => Try(Connection, ConnectTlsError)
@@ -131,7 +131,7 @@ Tcp := [].{
 		read! : Connection, U64 => Try(List(U8), IoError)
 		read! = |connection, max| io_bytes(TcpHost.read!(connection.handle.token(), max))
 
-		## Send every byte. `Ok` says that macOS has them, not that the server has
+		## Send every byte. `Ok` says that the system has them, not that the server has
 		## read them. A write that fails or times out closes the connection, because
 		## nobody knows how much of it was sent.
 		write! : Connection, List(U8) => Try({}, IoError)

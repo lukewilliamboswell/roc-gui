@@ -7,6 +7,7 @@
 #[path = "../../../host/src/abi.rs"]
 mod abi;
 mod hosted;
+mod jobs;
 #[allow(clippy::all, dead_code, unused_imports, non_snake_case, unsafe_op_in_unsafe_fn)]
 #[rustfmt::skip]
 #[path = "../../../host/src/roc_platform_abi.rs"]

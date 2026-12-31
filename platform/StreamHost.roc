@@ -1,6 +1,6 @@
 ## The hosted function behind a streaming task's updates. Only
 ## `WorkerRuntime.stream!` calls it, so an app without a streaming task links
-## nothing for it. The worker runtime (`host/zig/src/stream.zig`) defines it.
+## nothing for it. The host (`crates/workers/src/updates.rs`) defines it.
 StreamHost := [].{
 
 	## Give the page one update, the bytes of a `Wire` payload. While the page has

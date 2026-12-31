@@ -2,17 +2,19 @@
 //!
 //! The web's application module compiles this file too. How a sentence reaches
 //! a person and how the program ends are the including crate's `report` and
-//! `stop`.
+//! `stop`. Its module `jobs` has the memory of worker jobs and the boxes of
+//! handles.
 
+use crate::jobs;
 use crate::roc_platform_abi::{self as glue, RocBox, RocList, RocListWith};
 use roc_gui_wire::session::{Allocations, Program};
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
 use std::cell::Cell;
 use std::ffi::c_void;
-use std::ptr::copy_nonoverlapping;
+use std::ptr::{NonNull, copy_nonoverlapping};
 
 pub type Bytes = RocListWith<u8, false>;
-type Handles = RocList<*mut u64>;
+pub type Handles = RocList<*mut u64>;
 type Step = glue::AnonStruct7c0e3d2acda9b15f;
 
 const WORD: usize = size_of::<usize>();
@@ -61,7 +63,10 @@ fn layout(size: usize, alignment: usize) -> (Layout, usize) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn roc_alloc(size: usize, alignment: usize) -> *mut c_void {
+pub extern "C" fn roc_alloc(size: usize, alignment: usize) -> *mut c_void {
+    if let Some(address) = jobs::alloc(size, alignment) {
+        return address.as_ptr().cast();
+    }
     allocated(size);
     let (layout, front) = layout(size, alignment);
     // SAFETY: the layout has a size above zero, and `front` leaves room for
@@ -82,7 +87,11 @@ extern "C" fn roc_alloc(size: usize, alignment: usize) -> *mut c_void {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
-    if ptr.is_null() {
+    let Some(address) = NonNull::new(ptr.cast::<u8>()) else {
+        return;
+    };
+    // SAFETY: Roc frees in a job what the job allocated.
+    if unsafe { jobs::free(address) } {
         return;
     }
     // SAFETY: Roc passes an address that `roc_alloc` or `roc_realloc` gave.
@@ -96,8 +105,12 @@ unsafe extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_realloc(ptr: *mut c_void, size: usize, alignment: usize) -> *mut c_void {
-    if ptr.is_null() {
+    let Some(address) = NonNull::new(ptr.cast::<u8>()) else {
         return roc_alloc(size, alignment);
+    };
+    // SAFETY: as for `roc_dealloc`.
+    if let Some(address) = unsafe { jobs::realloc(address, size, alignment) } {
+        return address.as_ptr().cast();
     }
     // SAFETY: as for `roc_dealloc`. An unchanged alignment keeps the header
     // at the same offset, so the bytes can move as one block.
@@ -127,31 +140,38 @@ unsafe extern "C" fn roc_realloc(ptr: *mut c_void, size: usize, alignment: usize
 }
 
 /// # Safety
-/// `ptr` and `len` name bytes that live for this call.
-unsafe fn message(ptr: *const u8, len: usize) -> String {
+/// `ptr` and `len` name bytes that live as long as the answer is used.
+unsafe fn message<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     if len == 0 || ptr.is_null() {
-        return String::new();
+        return &[];
     }
     // SAFETY: the caller's promise.
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned()
+    unsafe { std::slice::from_raw_parts(ptr, len) }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_dbg(ptr: *const u8, len: usize) {
     // SAFETY: Roc passes a buffer that lives for this call.
-    crate::report("dbg", &unsafe { message(ptr, len) });
+    let message = unsafe { message(ptr, len) };
+    crate::report("dbg", &String::from_utf8_lossy(message));
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_expect_failed(ptr: *const u8, len: usize) {
     // SAFETY: as for `roc_dbg`.
-    crate::report("expect failed", &unsafe { message(ptr, len) });
+    let message = unsafe { message(ptr, len) };
+    // A job that ends drops nothing, so nothing is made before this.
+    jobs::expect_failed(message);
+    crate::report("expect failed", &String::from_utf8_lossy(message));
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn roc_crashed(ptr: *const u8, len: usize) -> ! {
     // SAFETY: as for `roc_dbg`.
     let reason = unsafe { message(ptr, len) };
+    // A crash in a job ends that job alone.
+    jobs::crashed(reason);
+    let reason = String::from_utf8_lossy(reason);
     // Roc's frames can't be unwound, so the program ends here.
     crate::stop(&format!("Roc crashed: {reason}"))
 }
@@ -185,26 +205,19 @@ pub fn list(bytes: &[u8]) -> Bytes {
 }
 
 /// A list of `Box(U64)` tokens that the callee owns.
-fn tokens(handles: &[u64]) -> Handles {
+pub fn tokens(handles: &[u64]) -> Handles {
     if handles.is_empty() {
         return empty();
     }
     // SAFETY: a list of counted elements stores its length and reference
-    // count before them. A box is a reference count and then its value.
+    // count before them.
     unsafe {
         let base = roc_alloc((2 + handles.len()) * WORD, WORD).cast::<usize>();
         base.write(handles.len());
         base.add(1).write(1);
         let elements = base.add(2).cast::<*mut u64>();
         for (index, &token) in handles.iter().enumerate() {
-            let boxed = roc_alloc(2 * size_of::<u64>(), align_of::<u64>()).cast::<u64>();
-            boxed
-                .cast::<u8>()
-                .add(size_of::<u64>() - WORD)
-                .cast::<usize>()
-                .write(1);
-            boxed.add(1).write(token);
-            elements.add(index).write(boxed.add(1));
+            elements.add(index).write(jobs::boxed(token));
         }
         RocListWith {
             elements,
@@ -214,7 +227,7 @@ fn tokens(handles: &[u64]) -> Handles {
     }
 }
 
-fn bytes(list: &Bytes) -> &[u8] {
+pub fn bytes(list: &Bytes) -> &[u8] {
     if list.length == 0 {
         return &[];
     }
@@ -224,7 +237,7 @@ fn bytes(list: &Bytes) -> &[u8] {
 }
 
 /// Copy an owned list out and release it.
-fn take(list: Bytes) -> Vec<u8> {
+pub fn take(list: Bytes) -> Vec<u8> {
     let out = bytes(&list).to_vec();
     release(list);
     out

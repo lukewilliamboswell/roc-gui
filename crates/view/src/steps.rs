@@ -27,6 +27,8 @@ pub struct Script {
     pub spec: Option<Spec>,
     /// What the application finds in local storage when it starts.
     pub storage: Vec<(String, String)>,
+    /// What worker jobs may reach outside of the application: `tcp`, `cmd`.
+    pub live: Vec<String>,
     pub steps: Vec<Line>,
 }
 
@@ -56,6 +58,8 @@ pub enum Step {
     Hover(Locator),
     /// Press and release a key, as GPUI writes keystrokes: `ctrl-s`.
     Press(Keystroke),
+    /// Wait until a locator finds something, as answers come in.
+    Await(Locator),
     /// Take an action this many times.
     Repeat(u64, Box<Self>),
     /// Print what a locator finds.
@@ -76,6 +80,7 @@ impl Step {
             Self::Click(_) => "click",
             Self::Hover(_) => "hover",
             Self::Press(_) => "press",
+            Self::Await(_) => "await",
             Self::Repeat(_, step) => step.name(),
             Self::Find(_) => "find",
             Self::Tree(_) => "tree",
@@ -144,6 +149,7 @@ impl Script {
                     size,
                 });
             }
+            ["live-effects", effect @ ("tcp" | "cmd")] => self.live.push(effect.into()),
             ["storage", key, value] => self.storage.push((key.into(), value.into())),
             [first, ref rest @ ..] => {
                 let place = first
@@ -193,6 +199,7 @@ fn step(fields: &[&str]) -> Result<Step, String> {
     match *fields {
         ["click", ref at @ ..] if !at.is_empty() => locator(at).map(Step::Click),
         ["hover", ref at @ ..] if !at.is_empty() => locator(at).map(Step::Hover),
+        ["await", ref at @ ..] if !at.is_empty() => locator(at).map(Step::Await),
         ["press", keys] => Keystroke::parse_with_os(keys, OS)
             .ok()
             .filter(|keystroke| !keystroke.key.is_empty())

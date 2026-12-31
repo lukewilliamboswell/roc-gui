@@ -6,11 +6,14 @@ mod abi;
 mod capture;
 mod drive;
 mod hosted;
+mod jobs;
 mod observing;
 #[allow(clippy::all, dead_code, unused_imports, non_snake_case, unsafe_op_in_unsafe_fn)]
 #[rustfmt::skip]
 mod roc_platform_abi;
 mod run;
+
+use roc_gui_workers::job;
 
 /// A specification's expectation did not hold.
 pub const EXIT_FAILED: i32 = 1;
@@ -21,14 +24,18 @@ pub const EXIT_FAULT: i32 = 70;
 
 /// Tell a developer something that does not end the program.
 fn report(kind: &'static str, text: &str) {
-    observing::log(kind, text);
-    eprintln!("[{kind}] {text}");
+    // A job must not lose its thread while it has a lock.
+    job::whole(|| {
+        observing::log(kind, text);
+        eprintln!("[{kind}] {text}");
+    });
 }
 
 /// End the process on a crash in the application.
 fn stop(reason: &str) -> ! {
     observing::log("crash", reason);
     eprintln!("{reason}");
+    run::end_jobs();
     observing::stop("crashed")
 }
 

@@ -59,6 +59,8 @@ include::specifications.adoc[leveloffset=+1]
 
 include::benchmarks.adoc[leveloffset=+1]
 
+include::workers.adoc[leveloffset=+1]
+
 include::observatory.adoc[leveloffset=+1]
 
 include::troubleshooting.adoc[leveloffset=+1]

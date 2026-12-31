@@ -5,7 +5,7 @@
 //! says what each column means.
 
 /// `cli/Observe.roc` reads captures of this version only.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// One value of a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,6 +223,23 @@ tables! {
         bytes: Option<u64>,
     }
 
+    /// One worker job, from the request for it to its end.
+    Job "jobs" {
+        id: u64,
+        /// The request that it answered, as in `effects`.
+        request: u64,
+        kind: u64,
+        asked_ns: u64,
+        /// When it first had a thread, if it ever did.
+        started_ns: Option<u64>,
+        ended_ns: u64,
+        /// Times that it left its thread to wait.
+        waits: u64,
+        /// Times that it gave way to another job.
+        slices: u64,
+        outcome: &'static str,
+    }
+
     /// What the process used, sampled while recording.
     Sample "samples" {
         id: u64,
@@ -270,6 +287,7 @@ CREATE INDEX sync_work_by_sync ON sync_work (sync_id);
 CREATE INDEX frame_elements_by_frame ON frame_elements (frame_id);
 CREATE INDEX frame_syncs_by_frame ON frame_syncs (frame_id);
 CREATE INDEX effects_by_request ON effects (request);
+CREATE INDEX jobs_by_request ON jobs (request);
 CREATE INDEX spec_work_by_step ON spec_work (step_id);
 ";
 

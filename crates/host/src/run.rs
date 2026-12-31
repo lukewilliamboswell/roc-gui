@@ -3,20 +3,27 @@
 //! input events.
 
 use crate::abi::{self, Engine};
-use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, drive, observing};
+use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, drive, jobs, observing};
 use gpui::{
-    App, AppContext, Bounds, Task, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, px,
-    size,
+    App, AppContext, Bounds, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, px, size,
 };
 use roc_gui_view::steps::{self, Script};
 use roc_gui_view::{AppView, Host, WindowRequest};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations, Facts};
 use roc_gui_wire::session::Session;
+use roc_gui_workers::counters::COUNTERS;
+use roc_gui_workers::grants::Grants;
+use roc_gui_workers::handles;
+use roc_gui_workers::pool::Pool;
+use roc_gui_workers::requests::{self, Workers};
+use roc_gui_workers::service::{Answer, Outbox, Services};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "options:
   --headless    run without a display
@@ -61,26 +68,55 @@ fn options() -> Result<Options, String> {
     Ok(out)
 }
 
-struct Native;
+/// What the page asks for beside its own window.
+struct Native {
+    services: RefCell<Services>,
+}
 
 impl Host for Native {
     fn perform(&self, effect: Effect, cx: &mut App) {
-        match effect {
-            Effect::Notice(text) => {
+        let left = self.services.borrow_mut().perform(effect);
+        match left {
+            Ok(None) => {}
+            Ok(Some(Effect::Notice(text))) => {
                 observing::log("notice", &text);
                 eprintln!("roc-gui: {text}");
             }
             // There is no close button to guard before services land.
-            Effect::Guard(_) => {}
-            other => self.fault(&format!("this host has no service for {other:?}"), cx),
+            Ok(Some(Effect::Guard(_))) => {}
+            Ok(Some(other)) => {
+                self.fault(&format!("this host has no service for {other:?}"), cx);
+            }
+            Err(reason) => self.fault(&reason, cx),
         }
+    }
+
+    fn settled(&self) {
+        handles::publish_page();
     }
 
     fn fault(&self, reason: &str, _: &mut App) {
         observing::log("fault", reason);
         eprintln!("roc-gui: {reason}");
+        self.services.borrow_mut().close();
+        end_jobs();
         observing::stop("faulted");
     }
+}
+
+thread_local! {
+    /// The jobs, for whatever ends the application on the page's thread.
+    static WORKERS: RefCell<Option<Rc<Workers>>> = const { RefCell::new(None) };
+}
+
+/// Stop the jobs and wait for their end, so that no program of theirs goes on
+/// without the application. Answers whether there were any workers.
+pub fn end_jobs() -> bool {
+    let workers = WORKERS.take();
+    if let Some(workers) = &workers {
+        workers.close();
+    }
+    workers.is_some()
 }
 
 /// Why the application did not start.
@@ -126,7 +162,19 @@ fn facts(declared: &Declarations, script: Option<&Script>) -> Result<Facts, Refu
     Ok(facts)
 }
 
-fn session(script: Option<&Script>) -> Result<Session, Refused> {
+/// The application and the services that its grants allow.
+struct Mounted {
+    session: Session,
+    services: Services,
+    /// Gets a message when answers wait.
+    answered: async_channel::Receiver<()>,
+}
+
+/// Threads for jobs in a run with steps, so that its counts are the same on
+/// every machine.
+const STEPPED_THREADS: usize = 2;
+
+fn mount(script: Option<&Script>) -> Result<Mounted, Refused> {
     let version = abi::version();
     if version != roc_gui_wire::VERSION {
         return Err(format!(
@@ -135,15 +183,98 @@ fn session(script: Option<&Script>) -> Result<Session, Refused> {
         )
         .into());
     }
-    abi::grants()?;
+    let grants = Grants::decode(&abi::grants()?)?;
     let declared = Declarations::decode(&abi::declarations())?;
     abi::register_grants();
-    let boot = boot::encode(&declared, &facts(&declared, script)?)?;
-    Ok(Session::mount_recorded(
-        Box::<Engine>::default(),
-        &boot,
-        observing::recorder(),
-    )?)
+    let facts = facts(&declared, script)?;
+    let (wake, answered) = async_channel::bounded(1);
+    let outbox = Outbox::new(move || {
+        // A full channel wakes the page already.
+        let _ = wake.try_send(());
+    });
+    let mut services = Services::new(outbox.clone());
+    if grants.workers {
+        let (threads, facts) = if let Some(script) = script {
+            (STEPPED_THREADS, job_facts(&facts, script))
+        } else {
+            // One core is left for the page.
+            let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
+            (cores.saturating_sub(1), requests::Facts::System)
+        };
+        let pool = Pool::start(threads)
+            .map_err(|error| format!("can't start the threads for jobs: {error}"))?;
+        let entries = Box::new(jobs::Entry);
+        let workers = Rc::new(Workers::new(
+            Arc::new(pool),
+            entries,
+            grants,
+            facts,
+            outbox,
+            observing::recorder(),
+        ));
+        services.add(&requests::KINDS, workers.clone());
+        WORKERS.set(Some(workers));
+    }
+    let boot = boot::encode(&declared, &facts)?;
+    let session = Session::mount_recorded(Box::<Engine>::default(), &boot, observing::recorder())?;
+    Ok(Mounted {
+        session,
+        services,
+        answered,
+    })
+}
+
+fn job_facts(facts: &Facts, script: &Script) -> requests::Facts {
+    let is_live = |effect: &str| script.live.iter().any(|live| live == effect);
+    requests::Facts::Fixed {
+        now_ms: u64::try_from(facts.now_ms).unwrap_or(0),
+        seed: facts.seed,
+        tcp: is_live("tcp"),
+        programs: is_live("cmd"),
+    }
+}
+
+/// Give the page every answer that waits, in one turn.
+fn deliver(
+    native: &Native,
+    view: &mut AppView,
+    window: &mut Window,
+    cx: &mut gpui::Context<AppView>,
+) {
+    let answers: Vec<_> = native
+        .services
+        .borrow_mut()
+        .take()
+        .into_iter()
+        .map(Answer::into_record)
+        .collect();
+    if answers.is_empty() {
+        return;
+    }
+    let result = view.session().borrow_mut().answers(
+        answers
+            .iter()
+            .map(|(id, record, handles)| (*id, &record[..], &handles[..])),
+    );
+    view.settle(result, window, cx);
+}
+
+/// End the jobs, once the page is gone. The error says what they left behind.
+fn close() -> Result<(), String> {
+    if !end_jobs() {
+        return Ok(());
+    }
+    let open = handles::settle(Duration::from_secs(1));
+    if let Some((kind, count)) = open.first() {
+        return Err(format!("{count} handles of kind {kind} are still open"));
+    }
+    let (allocated, freed) = (COUNTERS.allocations.get(), COUNTERS.frees.get());
+    if allocated != freed {
+        return Err(format!(
+            "worker jobs made {allocated} allocations and freed {freed}"
+        ));
+    }
+    Ok(())
 }
 
 pub fn main() -> i32 {
@@ -168,18 +299,28 @@ pub fn main() -> i32 {
             return EXIT_USAGE;
         }
     }
-    let session = match session(options.script.as_ref()) {
-        Ok(session) => Rc::new(RefCell::new(session)),
+    let mounted = match mount(options.script.as_ref()) {
+        Ok(mounted) => mounted,
         Err(refused) => {
             let (message, state, status) = match refused {
                 Refused::Unusable(message) => (message, "unusable", EXIT_USAGE),
                 Refused::Defect(message) => (message, "faulted", EXIT_FAULT),
             };
             eprintln!("roc-gui: {message}");
+            end_jobs();
             observing::finish(state);
             return status;
         }
     };
+    let Mounted {
+        session,
+        services,
+        answered,
+    } = mounted;
+    let session = Rc::new(RefCell::new(session));
+    let native = Rc::new(Native {
+        services: RefCell::new(services),
+    });
     let status = Rc::new(Cell::new(0));
     let result = status.clone();
     let application = if options.headless {
@@ -194,7 +335,7 @@ pub fn main() -> i32 {
             }
         })
         .detach();
-        let opening = open(session, cx);
+        let opening = open(session, native.clone(), cx);
         cx.spawn(async move |cx| {
             let window = match opening.await {
                 Ok(window) => window,
@@ -204,6 +345,16 @@ pub fn main() -> i32 {
                     return cx.update(|cx| cx.quit());
                 }
             };
+            cx.spawn(async move |cx| {
+                while answered.recv().await.is_ok() {
+                    let delivered =
+                        window.update(cx, |view, window, cx| deliver(&native, view, window, cx));
+                    if delivered.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
             let Some(script) = options.script else {
                 return;
             };
@@ -212,6 +363,12 @@ pub fn main() -> i32 {
         })
         .detach();
     });
+    if let Err(left) = close() {
+        eprintln!("roc-gui: {left}");
+        if status.get() == 0 {
+            status.set(EXIT_FAULT);
+        }
+    }
     let ended = match status.get() {
         0 => "complete",
         EXIT_FAILED => "failed",
@@ -226,6 +383,7 @@ pub fn main() -> i32 {
 
 fn open(
     session: Rc<RefCell<Session>>,
+    native: Rc<Native>,
     cx: &mut App,
 ) -> Task<anyhow::Result<WindowHandle<AppView>>> {
     let request = WindowRequest::of(session.borrow().tree());
@@ -239,6 +397,6 @@ fn open(
         ..Default::default()
     };
     cx.open_window(options, |window, cx| {
-        cx.new(|cx| AppView::new(session, Rc::new(Native), window, cx))
+        cx.new(|cx| AppView::new(session, native, window, cx))
     })
 }

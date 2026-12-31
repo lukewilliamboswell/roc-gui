@@ -13,7 +13,13 @@ use roc_gui_observe::{SpecStep, SpecWork};
 use roc_gui_view::steps::{self, Found, Line, Locator, Step, escape, outline};
 use roc_gui_view::{AppView, semantics};
 use roc_gui_wire::tree::Key;
+use roc_gui_workers::counters::COUNTERS;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long a step waits for what services answer, and how often it looks.
+const PATIENCE: Duration = Duration::from_secs(60);
+const LOOK: Duration = Duration::from_millis(5);
 
 /// Why a step was not carried out.
 enum Trouble {
@@ -40,6 +46,9 @@ struct Driver<'a> {
 
 /// The deterministic counters by name. `None` was not measured.
 type Counts = Vec<(&'static str, Option<u64>)>;
+
+/// The counters that say how much there is, not what an action did.
+const LEVELS: [&str; 3] = ["jobs-open", "job-threads", "job-allocations-open"];
 
 /// The line of the step under way, from 1.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
@@ -158,6 +167,7 @@ impl Driver<'_> {
                 self.act(action).await?;
                 Ok(Vec::new())
             }
+            Step::Await(at) => self.wait(at).await,
             Step::Find(at) => self.look(|view, window| describe(view, window, at)),
             Step::Tree(at) => self.look(|view, _| {
                 let session = view.session().borrow();
@@ -183,6 +193,7 @@ impl Driver<'_> {
                     .into_iter()
                     .map(|(name, count)| {
                         let before = before(name).and_then(|(_, count)| *count).unwrap_or(0);
+                        let before = if LEVELS.contains(&name) { 0 } else { before };
                         (name, count.map(|count| count - before))
                     })
                     .collect();
@@ -201,6 +212,23 @@ impl Driver<'_> {
                 Ok(Vec::new())
             }
             _ => unreachable!("every action acts"),
+        }
+    }
+
+    /// Wait until a locator finds something, and until that is drawn.
+    async fn wait(&mut self, at: &Locator) -> Result<Vec<String>, Trouble> {
+        let started = Instant::now();
+        loop {
+            let found = self.look(|view, _| at.find(view.session().borrow().tree()))?;
+            if !found.keys.is_empty() {
+                self.drawn().await?;
+                return Ok(Vec::new());
+            }
+            if started.elapsed() > PATIENCE {
+                let reason = format!("{at} did not appear in {} s", PATIENCE.as_secs());
+                return Err(Trouble::Failed(reason, found));
+            }
+            self.cx.background_executor().timer(LOOK).await;
         }
     }
 
@@ -314,6 +342,11 @@ impl Driver<'_> {
                 ("allocations", allocated.map(|used| used.calls)),
                 ("allocated-bytes", allocated.map(|used| used.bytes)),
                 ("frame-elements", Some(view.made().most() as u64)),
+                ("jobs", Some(COUNTERS.asked.get())),
+                ("jobs-faulted", Some(COUNTERS.faulted.get())),
+                ("jobs-open", Some(COUNTERS.open())),
+                ("job-threads", Some(COUNTERS.threads.get())),
+                ("job-allocations-open", Some(COUNTERS.allocations_open())),
             ]
         })
     }

@@ -1,0 +1,18 @@
+[package]
+name = "roc-gui-handles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Host-owned handles that Roc's reference counting releases"
+
+[dev-dependencies]
+proptest.workspace = true
+
+# `RUSTFLAGS="--cfg loom" cargo test --release` explores the interleavings of
+# the lock-free protocols. No other build links loom.
+[target.'cfg(loom)'.dependencies]
+loom.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

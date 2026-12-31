@@ -1,0 +1,10 @@
+[package]
+name = "roc-gui-scheduler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Admission, waiting and slices of worker jobs"
+
+[dev-dependencies]
+proptest.workspace = true
