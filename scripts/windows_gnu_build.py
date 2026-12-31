@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -68,6 +69,15 @@ def cargo_messages(path):
     for line in path.read_bytes().splitlines():
         if line.startswith(b"{"):
             yield json.loads(line)
+
+
+def shader_outputs(path):
+    """What GPUI's Direct3D renderer compiled its shaders into. Cargo names the
+    folder of that build script in its messages."""
+    return [file for message in cargo_messages(path)
+            if message.get("reason") == "build-script-executed"
+            and re.search(r"[/#]gpui_renderer_d3d11[@#]", message["package_id"])
+            for file in sorted(Path(message["out_dir"]).iterdir()) if file.is_file()]
 
 
 def native_link(path):
@@ -288,11 +298,8 @@ def execute(output, *, jobs=2, cargo_target=None, debug=False, extra_env=None):
                    cwd=ROOT / "crates/host/windows", check=True)
     shaders = output / "shaders"
     shaders.mkdir()
-    # gpui_renderer_d3d11 owns the build script that compiles the HLSL shaders.
-    for directory in (cargo_target / TRIPLE / profile / "build").glob("gpui_renderer_d3d11-*/out"):
-        for path in directory.iterdir():
-            if path.is_file():
-                shutil.copyfile(path, shaders / (directory.parent.name + "-" + path.name))
+    for path in shader_outputs(output / "cargo.jsonl"):
+        shutil.copyfile(path, shaders / path.name)
     if not debug and not list(shaders.glob("*.cso")):
         raise ValueError("optimized GPUI shader evidence missing")
     receipt = {"schema_version": 1, "target": "x64mingw", "rust_target": TRIPLE, "profile": profile,
