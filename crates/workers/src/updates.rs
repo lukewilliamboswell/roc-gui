@@ -162,6 +162,7 @@ impl Updates {
         if let Some(answer) = self.next() {
             self.pace.outbox.send(answer);
         }
+        self.close();
     }
 
     /// Nobody reads any more. A job that waits for its reader goes on, and what

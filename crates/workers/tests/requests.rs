@@ -581,3 +581,27 @@ fn quitting_waits_for_the_jobs_that_must_finish_until_it_must_not() {
     page.services.close();
     page.close();
 }
+
+/// A job that waits for its reader hears from its updates, which it holds.
+#[test]
+fn a_stream_stopped_while_it_waits_for_its_reader_is_given_up() {
+    let _turn = turn();
+    for timeout_ms in [0, 50] {
+        let mut page = Page::open();
+        let parked = COUNTERS.parked.get();
+        let id = page.ask(Ask {
+            kind: STREAM,
+            task: "flood",
+            timeout_ms,
+            ..Ask::default()
+        });
+        until(|| COUNTERS.parked.get() == parked + 1);
+        if timeout_ms == 0 {
+            page.services.perform(Effect::Cancel { id }).unwrap();
+        } else {
+            until(|| !page.workers.busy());
+            page.services.close();
+        }
+        page.close();
+    }
+}
