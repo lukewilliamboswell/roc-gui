@@ -34,6 +34,7 @@ jobs:
         with:
           extra-conf: |
             sandbox = true
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
       - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - name: Produce, compare and admit every Linux component
         run: blueprint run link-inputs -- linux "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/rebuild"
@@ -153,6 +154,7 @@ jobs:
         with:
           extra-conf: |
             sandbox = true
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
       - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - name: Produce and compare Windows cross inputs
         run: >-
