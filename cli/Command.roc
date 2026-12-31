@@ -18,6 +18,9 @@ Command := [].{
 		Help(Str),
 		Test(Test),
 		Build({ path : Str, opt : Str, output : [Default, To(Str)] }),
+
+		## `site` holds the files of a page already.
+		BuildWeb({ path : Str, opt : Str, site : Str }),
 		Dev({ path : Str, opt : Str }),
 		Film(Film),
 		Record(Record),
@@ -39,12 +42,15 @@ Command := [].{
 			[topic, "--help"] | [topic, "-h"] => help(topic)
 			["test", .. as rest] => test(rest)
 			["build", .. as rest] => {
-				{ given, plain } = options(rest, [Takes("--opt"), Takes("--output")])?
-				output = match last(given, "--output") {
-					Ok(path) => To(path)
-					Err(_) => Default
+				{ given, plain } = options(rest, [Takes("--opt"), Takes("--output"), Takes("--web")])?
+				path = one_app(plain)?
+				match (last(given, "--web"), last(given, "--output")) {
+					(Ok(_), Ok(_)) => Err("--web says where the page is, so it goes without --output")
+					# People download a page, so it is small unless they say otherwise.
+					(Ok(site), _) => Ok(BuildWeb({ path, opt: opt([("--opt", "size")].concat(given))?, site }))
+					(_, Ok(file)) => Ok(Build({ path, opt: opt(given)?, output: To(file) }))
+					_ => Ok(Build({ path, opt: opt(given)?, output: Default }))
 				}
-				Ok(Build({ path: one_app(plain)?, opt: opt(given)?, output }))
 			}
 			["dev", .. as rest] => {
 				{ given, plain } = options(rest, [Takes("--opt")])?
@@ -89,7 +95,7 @@ usage =
 	\\
 	\\  gui test [APP …]       run the specifications beside each application
 	\\  gui dev [APP]          run an application, and again after each change
-	\\  gui build [APP]        build an application
+	\\  gui build [APP]        build an application, or a web page with --web
 	\\  gui film APP SPEC FILE show a specification as an animated picture
 	\\  gui observe …          record what a run costs, and read recordings
 	\\  gui help COMMAND       say more about a command
@@ -118,6 +124,12 @@ build_usage =
 	\\gui build [APP]
 	\\  --opt LEVEL    dev (the default), size or speed
 	\\  --output FILE  where to put it, in place of .gui/build
+	\\  --web SITE     build it for a browser, into the page in the folder SITE
+	\\
+	\\SITE holds the files of roc-gui-web-VERSION.zip, which each release has. The
+	\\build adds the application and the files that it ships, and takes the place of
+	\\the last one there. Its --opt is size unless you give one. Any web server can
+	\\offer SITE.
 	\\
 
 dev_usage : Str
@@ -272,6 +284,12 @@ expect Command.parse(["test", "--windw"]).map_err(|message| message.starts_with(
 expect Command.parse(["build", "a", "b"]) == Err("this command takes one application")
 
 expect Command.parse(["build", "a", "--opt", "fast"]) == Err("--opt takes dev, size or speed")
+
+expect Command.parse(["build", "a", "--web", "site"]) == Ok(BuildWeb({ path: "a", opt: "size", site: "site" }))
+
+expect Command.parse(["build", "--web", "site", "--opt", "dev"]) == Ok(BuildWeb({ path: ".", opt: "dev", site: "site" }))
+
+expect Command.parse(["build", "a", "--web", "site", "--output", "a"]).is_err()
 
 expect Command.parse(["film", "a", "tour", "a.png"]) == Ok(Film({ path: "a", spec: "tour", output: "a.png", opt: "dev" }))
 

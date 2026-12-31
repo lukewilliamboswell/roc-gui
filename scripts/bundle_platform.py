@@ -10,11 +10,11 @@ import tempfile
 
 from dependency_artifacts import fetch, sha256, unpack_verified, verify_archive
 from gui_host_artifacts import validate_host, validate_publication_notices
-from host_build_identity import HOST_FILES, source_fingerprint
+from host_build_identity import PLATFORM_FILES, source_fingerprint
 from link_input_artifacts import TARGETS as LINK_TARGETS, _entry as link_entry, install as install_link_inputs, require_current
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST_TARGETS = ("x64glibc", "arm64mac", "x64mingw")
+HOST_TARGETS = ("x64glibc", "arm64mac", "x64mingw", "wasm32")
 
 
 def host_archives(directory: Path) -> dict:
@@ -65,7 +65,7 @@ def assemble(output: Path, roc: str, link_lock: Path, host_directory: Path, cach
                     shutil.copytree(source, notices / target / category)
         for target in HOST_TARGETS:
             identity = f"gui-host-{target}"
-            for name in HOST_FILES[target]:
+            for name in PLATFORM_FILES[target]:
                 destination = targets / target / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(hosts / identity / "targets" / target / name, destination)

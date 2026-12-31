@@ -1,10 +1,12 @@
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 
 import host_notice_payload
 from cargo_build_evidence import reject_private_paths, sanitized_json, sanitized_messages
 from host_build_identity import HOST_FILES, validate_outputs
+import web_archive
 
 
 class HostReleasePolicyTests(unittest.TestCase):
@@ -66,6 +68,32 @@ class HostReleasePolicyTests(unittest.TestCase):
         receipt["archives"]["libhost.a"]["separation"]["input"] = intermediate
         with self.assertRaisesRegex(ValueError, "no separated archive identity"):
             host_notice_payload.validate_normalization(receipt, "x64mingw", original, host, outputs)
+
+    def test_a_page_is_bound_to_the_module_that_it_was_made_from(self):
+        def identity(data):
+            return {"sha256": host_notice_payload.digest(data), "size": len(data)}
+
+        outputs = {name: name.encode() for name in HOST_FILES["wasm32"]}
+        linked = outputs["libwebapp.a"]
+        cargo = dict(identity(linked), name="libwebapp.a", module=identity(b"module"))
+        receipt = {"schema_version": 1, "target": "wasm32", "operation": "bind-and-optimize-page-v1",
+                   "tools": {name: {"sha256": "a" * 64, "version": "test"} for name in ("wasm-bindgen", "wasm-opt")},
+                   "archive": identity(linked), "module": identity(b"module"),
+                   "page": {name: identity(data) for name, data in outputs.items() if name != "libwebapp.a"}}
+        host_notice_payload.validate_normalization(receipt, "wasm32", cargo, linked, outputs)
+        with self.assertRaisesRegex(ValueError, "packaged page differs"):
+            host_notice_payload.validate_normalization(receipt, "wasm32", cargo, linked, dict(outputs, **{"page/host.js": b"other"}))
+        with self.assertRaisesRegex(ValueError, "page receipt differs"):
+            host_notice_payload.validate_normalization(receipt, "wasm32", dict(cargo, module=identity(b"other")), linked, outputs)
+
+    def test_equal_pages_make_equal_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            first, second = Path(temporary) / "first.zip", Path(temporary) / "second.zip"
+            web_archive.write({"index.html": b"page", "fonts/a.ttf": b"font"}, first)
+            web_archive.write({"fonts/a.ttf": b"font", "index.html": b"page"}, second)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            with zipfile.ZipFile(first) as archive:
+                self.assertEqual(archive.read("index.html"), b"page")
 
     def test_notice_archive_rejects_missing_or_changed_index(self):
         packed = host_notice_payload.pack_notices({"LICENSE": b"terms"})

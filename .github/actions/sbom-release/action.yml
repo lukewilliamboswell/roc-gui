@@ -53,6 +53,24 @@ runs:
         author: 'Person: Luke Boswell'
         composition: .release-out/sbom/gui-host-sources-x64mingw.tar.composition.json
         url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
+    - id: sources_web
+      uses: lukewilliamboswell/roc-automation/actions/sbom-sidecars@5972e4b0211283afbe4dc159477dc81e0975ac76
+      with:
+        files: dist/gui-host-sources-wasm32.tar
+        version: ${{ inputs.version }}
+        target: source
+        author: 'Person: Luke Boswell'
+        composition: .release-out/sbom/gui-host-sources-wasm32.tar.composition.json
+        url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
+    - id: web
+      uses: lukewilliamboswell/roc-automation/actions/sbom-sidecars@5972e4b0211283afbe4dc159477dc81e0975ac76
+      with:
+        files: dist/roc-gui-web-${{ inputs.version }}.zip
+        version: ${{ inputs.version }}
+        target: source
+        author: 'Person: Luke Boswell'
+        composition: .release-out/sbom/roc-gui-web-${{ inputs.version }}.zip.composition.json
+        url-base: https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}
     - id: gui
       uses: lukewilliamboswell/roc-automation/actions/sbom-sidecars@5972e4b0211283afbe4dc159477dc81e0975ac76
       with:
@@ -109,6 +127,8 @@ runs:
           ${{ steps.sources_macos.outputs.assets }}
           ${{ steps.sources_windows.outputs.assets }}
           ${{ steps.gui.outputs.assets }}
+          ${{ steps.sources_web.outputs.assets }}
+          ${{ steps.web.outputs.assets }}
           ${{ steps.examples.outputs.assets }}
           ${{ steps.manual.outputs.assets }}
           ${{ steps.docs.outputs.assets }}

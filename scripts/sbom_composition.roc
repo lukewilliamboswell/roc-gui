@@ -19,7 +19,7 @@ Fragment : { components : List(Component), relationships : List(Edge), coverage 
 
 Policy : { profile : Str, components : List(Component), relationships : List(Edge), coverage : List(Coverage), inputs : List({ input : Str, component : Str, reason : Str }), imported_documents : List(Str), unavailable_sboms : List(Str) }
 
-Native : { bundle : Fragment, sources : List({ filename : Str, components : List(Component), relationships : List(Edge), coverage : List(Coverage) }) }
+Native : { bundle : Fragment, page : Fragment, sources : List({ filename : Str, components : List(Component), relationships : List(Edge), coverage : List(Coverage) }) }
 
 ## Prepare per-deliverable compositions. Shared Blueprint tooling generates and
 ## independently checks the standard documents against each final file's bytes.
@@ -64,6 +64,8 @@ main! = |raw_args| {
 		} else if filename.starts_with("gui-host-sources-") {
 			selected = $native.sources.find_first(|source| source.filename == filename) ?? return fail!("source companion has no native inventory")
 			$fragment = { components: selected.components, relationships: selected.relationships, coverage: selected.coverage }
+		} else if filename.starts_with("roc-gui-web-") {
+			$fragment = $native.page
 		} else if filename.ends_with(".pdf") {
 			font_source = "https://github.com/lukewilliamboswell/roc-font/releases/download/0.2.2/ANMZU7M32nj7s2pKZnbjHpzsJjJSMFNoYMdEFa6KYo8Z.tar.zst"
 			fonts = ["Inter", "Merriweather", "FiraCode"].map(|name| component("font-${name}", name, "roc-font-0.2.2", "${font_source}#fonts/${name}", "OFL-1.1"))
@@ -96,4 +98,4 @@ empty_fragment : Fragment
 empty_fragment = { components: [], relationships: [], coverage: [] }
 
 empty_native : Native
-empty_native = { bundle: empty_fragment, sources: [] }
+empty_native = { bundle: empty_fragment, page: empty_fragment, sources: [] }

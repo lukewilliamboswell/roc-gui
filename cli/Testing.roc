@@ -98,7 +98,7 @@ Testing := [].{
 		results = Pool.run!(
 			$distinct,
 			limit,
-			|{ found, program }| App.compile!(found, program, options.opt),
+			|{ found, program }| App.compile!(found, program, Here, options.opt),
 			|{ found, program }, ended|
 				match App.compiled!(program, ended) {
 					Ok(said) => {

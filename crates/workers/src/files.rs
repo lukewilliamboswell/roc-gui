@@ -405,8 +405,10 @@ mod tests {
         more.write_all(b"x").unwrap();
         assert!(data.read(2, 3).is_err());
         std::fs::remove_file(path).unwrap();
-        let folder = File::open(std::env::temp_dir()).unwrap();
-        assert!(FileData::on_disk("a".into(), String::new(), folder).is_err());
+        // Windows doesn't open a folder as a file at all.
+        if let Ok(folder) = File::open(std::env::temp_dir()) {
+            assert!(FileData::on_disk("a".into(), String::new(), folder).is_err());
+        }
     }
 
     #[test]

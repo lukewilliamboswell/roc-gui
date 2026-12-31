@@ -15,6 +15,7 @@ import App
 import Command
 import Reading
 import Testing
+import Web
 
 main! = |args| {
 	command = match Command.parse(args.map(OsStr.display)) {
@@ -53,9 +54,19 @@ perform! = |command|
 				Default => App.program!(found)?
 				To(file) => (Path.absolute!(Path.utf8(file)) ? |_| App.unusable("can't use ${file}")).display()
 			}
-			build!(found, program, opt)?
+			build!(found, program, Here, opt)?
 			App.install!(program)?
 			Stdout.line!("built ${program}")?
+			Ok(0)
+		}
+		BuildWeb({ path, opt, site: given }) => {
+			found = App.find!(path)?
+			{ site, shipped } = Web.ready!(found, given)?
+			program = Web.program(site)
+			build!(found, program, Browser, opt)?
+			App.install!(program)?
+			Web.ship!(site, shipped)?
+			Stdout.line!("built ${site}")?
 			Ok(0)
 		}
 		Dev({ path, opt }) => {
@@ -120,7 +131,7 @@ record! = |{ path, specs, window, opt, output }| {
 	only = match specs {
 		Person => {
 			program = App.program!(found)?
-			build!(found, program, opt)?
+			build!(found, program, Here, opt)?
 			App.install!(program)?
 			folder = "${output}/${found.key}"
 			Path.create_all!(Path.utf8(folder)) ? |_| App.unusable("can't make the directory ${folder}")
@@ -151,9 +162,9 @@ unused! = |start, n| {
 	if (Path.exists!(Path.utf8(file)) ?? Bool.False) unused!(start, n + 1) else file
 }
 
-build! : App.Found, Str, Str => Try({}, _)
-build! = |found, program, opt| {
-	match App.compiled!(program, App.compile!(found, program, opt)?.run!()) {
+build! : App.Found, Str, [Here, Browser], Str => Try({}, _)
+build! = |found, program, target, opt| {
+	match App.compiled!(program, App.compile!(found, program, target, opt)?.run!()) {
 		Ok(said) => if (said.is_empty()) Ok({}) else Stdout.line!(said)
 		Err(said) => {
 			Stdout.line!(said)?
@@ -213,7 +224,7 @@ dev! = |found, program, opt| {
 launch! : App.Found, Str, Str, List(Cmd.Child) => Try(List(Cmd.Child), _)
 launch! = |found, program, opt, running| {
 	began = Monotonic.now!()
-	match build!(found, program, opt) {
+	match build!(found, program, Here, opt) {
 		Ok({}) => {
 			for child in running {
 				_ = child.close!()

@@ -144,7 +144,7 @@ update = |model, msg| match msg {
 	StopClock => ({ ..model, clock: Stopped }, Tea.none())
 	Ticked(Ok(Updates(numbers))) => ({ ..model, clock: Running(numbers.last() ?? 0) }, Tea.none())
 	Ticked(_) => ({ ..model, clock: Ended }, Tea.none())
-	Report => ({ ..model, report: Working }, Tea.send(report.ask(6_000_000), |answer| Reported(answer)))
+	Report => ({ ..model, report: Working }, Tea.send(report.ask(100_000_000), |answer| Reported(answer)))
 	Reported(Ok(count)) => ({ ..model, report: Found(count) }, Tea.none())
 	Reported(Err(_)) => ({ ..model, report: Lost }, Tea.none())
 	# One check for each reminder, and each only after the answer to the last. So

@@ -146,6 +146,8 @@ impl Dial for Network {
         let closer = stream.try_clone().map_err(|error| io_failure(&error))?;
         cancel.on_cancel(move || {
             let _ = closer.shutdown(Shutdown::Both);
+            #[cfg(windows)]
+            end_reads(&closer);
         });
         if !origin.secure {
             return Ok(Box::new(Open { stream, limits }));
@@ -164,6 +166,16 @@ impl Dial for Network {
         }
         Ok(Box::new(secure))
     }
+}
+
+/// End the reads and writes that wait. On Windows a shutdown refuses the next
+/// one, and leaves the one that is under way.
+#[cfg(windows)]
+fn end_reads(stream: &TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::System::IO::CancelIoEx;
+    // SAFETY: the stream keeps its socket open, and no overlapped operation is named.
+    unsafe { CancelIoEx(stream.as_raw_socket() as _, std::ptr::null()) };
 }
 
 type Resolve = fn(&str, u16) -> Result<Vec<SocketAddr>, Failure>;

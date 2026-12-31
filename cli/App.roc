@@ -33,7 +33,7 @@ App := [].{
 		} else {
 			return Err(App.unusable("${given} is not an application: give a directory with a main.roc, or a .roc file"))
 		}
-		full = plain(Path.canonicalize!(source) ? |_| App.unusable("can't read ${given}"))
+		full = App.plain(Path.canonicalize!(source) ? |_| App.unusable("can't read ${given}"))
 		folder = Str.join_with(full.split_on("/").drop_last(1), "/")
 		here = App.here!()?
 		stem = full.drop_prefix("${here}/").drop_suffix(".roc")
@@ -45,8 +45,12 @@ App := [].{
 	here! : () => Try(Str, _)
 	here! = || {
 		cwd = Env.cwd!() ? |_| App.unusable("the current directory can't be read")
-		Ok(plain(Path.canonicalize!(cwd) ?? cwd))
+		Ok(App.plain(Path.canonicalize!(cwd) ?? cwd))
 	}
+
+	## Windows writes a full path as `\\?\C:\…`.
+	plain : Path -> Str
+	plain = |path| path.display().replace_each("\\", "/").drop_prefix("//?/")
 
 	## The host's option for the files that an application ships, which are
 	## beside its source.
@@ -63,14 +67,14 @@ App := [].{
 	next : Str -> Str
 	next = |program| if (program.ends_with(".exe")) "${program.drop_suffix(".exe")}.next.exe" else "${program}.next"
 
-	compile! : Found, Str, Str => Try(Cmd.Command, _)
-	compile! = |{ source, .. }, program, opt| {
+	compile! : Found, Str, [Here, Browser], Str => Try(Cmd.Command, _)
+	compile! = |{ source, .. }, program, target, opt| {
 		out = App.next(program)
 		folder = Str.join_with(out.split_on("/").drop_last(1), "/")
 		Path.create_all!(Path.utf8(folder)) ? |_| App.unusable("can't make the directory ${folder}")
 		_ = Path.delete!(Path.utf8(out))
 		roc = Env.var_str!(OsStr.from_str("ROC")) ?? "roc"
-		Ok(Cmd.new(OsStr.from_str(roc)).args(["build", source, "--opt=${opt}", "--output=${out}"].map(OsStr.from_str)).stdout(Capture).stderr(Capture))
+		Ok(Cmd.new(OsStr.from_str(roc)).args(["build", source, "--opt=${opt}", "--output=${out}"].concat(if (target == Browser) ["--target=wasm32"] else []).map(OsStr.from_str)).stdout(Capture).stderr(Capture))
 	}
 
 	## Whether the compiler made a program, and what it said. It exits with 2
@@ -102,7 +106,3 @@ exe! = ||
 		Windows(_) => ".exe"
 		_ => ""
 	}
-
-## Windows writes a full path as `\\?\C:\…`.
-plain : Path -> Str
-plain = |path| path.display().replace_each("\\", "/").drop_prefix("//?/")

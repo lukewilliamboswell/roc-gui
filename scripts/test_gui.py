@@ -39,16 +39,21 @@ def main():
     server.shutdown()
 
 
-def run(made, version, tool, url):
-    home, work = made / "home", made / "work"
+def install(home, tool):
+    """Install the tool in a home of its own, and answer the environment that has it."""
     home.mkdir()
-    work.mkdir()
     # Where Roc keeps what it installs, on each system.
     environment = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home), "LOCALAPPDATA": str(home)}
     for name in ("XDG_CACHE_HOME", "XDG_DATA_HOME", "ROC_CACHE_DIR"):
         environment.pop(name, None)
-    subprocess.run(["roc", "install", "gui", tool], cwd=work, env=environment, check=True, timeout=900)
+    subprocess.run(["roc", "install", "gui", tool], cwd=home, env=environment, check=True, timeout=900)
     assert any(home.rglob("*")), "the tool went somewhere else than to the test's own home"
+    return environment
+
+
+def run(made, version, tool, url):
+    environment, work = install(made / "home", tool), made / "work"
+    work.mkdir()
     # One specification runs both of them and compares what they show.
     for name in ("counter-tea", "counter-signals"):
         shutil.copytree(ROOT / "examples" / name, work / name, ignore=shutil.ignore_patterns(".gui"))

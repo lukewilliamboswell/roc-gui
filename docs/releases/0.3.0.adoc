@@ -29,6 +29,9 @@ roc install gui "<url>"
 roc run gui help
 ----
 
+`roc-gui-web-0.3.0.zip` holds the files of a web page. Unpack it, and put an
+application into it with `gui build APP --web FOLDER`.
+
 The bundle supports Linux x86-64 with glibc, Apple silicon macOS, and
 Windows x86-64. On Linux, install Fontconfig and libxkbcommon from your
 distribution, and a Vulkan driver for your graphics.

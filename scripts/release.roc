@@ -42,6 +42,7 @@ main! = |raw_args| {
 	}
 
 	run!("python3", ["scripts/build_gui.py", version, "dist"])?
+	run!("python3", ["scripts/web_archive.py", version, hosts, "dist"])?
 
 	run!("blueprint", ["run", "docs", "--", "--docs-version", version])?
 	run!("python3", ["scripts/check_docs.py"])?
