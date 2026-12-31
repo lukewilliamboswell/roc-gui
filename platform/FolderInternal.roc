@@ -167,8 +167,8 @@ FolderInternal := [].{
 changes_outcome : EngineHost.ServiceOutcome -> Try([Changed, Gone], [NotGranted, Unavailable, Refused])
 changes_outcome = |outcome| match outcome {
 	Refused => Err(Refused)
-	Update({ tag: 77, payload: [1], handles: [] }) => Ok(Changed)
-	Update({ tag: 77, payload: [0], handles: [] }) => Ok(Gone)
+	Answered({ tag: 77, payload: [1], handles: [] }) | Update({ tag: 77, payload: [1], handles: [] }) => Ok(Changed)
+	Answered({ tag: 77, payload: [0], handles: [] }) | Update({ tag: 77, payload: [0], handles: [] }) => Ok(Gone)
 	Answered({ tag: 13, payload: [3], handles: [] }) => Err(Unavailable)
 	Answered({ tag: 253, payload: [], handles: [] }) => Err(NotGranted)
 	_ => crash "contract: wrong outcome for the changes of a folder"

@@ -792,8 +792,8 @@ save_outcome = |outcome| match outcome {
 changes_outcome : EngineHost.ServiceOutcome -> Try(FileInternal.Change, FileInternal.ChangesError)
 changes_outcome = |outcome| match outcome {
 	Refused => Err(Refused)
-	Update({ tag: 77, payload: [0], handles: [] }) => Ok(Gone)
-	Update({ tag: 77, payload, handles: [handle] }) if payload.first() == Ok(1) => match decode_snapshot({ bytes: payload, offset: 1 }, handle) {
+	Answered({ tag: 77, payload: [0], handles: [] }) | Update({ tag: 77, payload: [0], handles: [] }) => Ok(Gone)
+	Answered({ tag: 77, payload, handles: [handle] }) | Update({ tag: 77, payload, handles: [handle] }) if payload.first() == Ok(1) => match decode_snapshot({ bytes: payload, offset: 1 }, handle) {
 		Ok({ file, rest }) if rest.offset == payload.len() => Ok(Changed(file))
 		_ => bad_answer("a changed file needs one whole record")
 	}
