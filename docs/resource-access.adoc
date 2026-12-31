@@ -113,7 +113,8 @@ later has its name.
 A request goes to an origin that is listed or it is not sent. That holds after each
 redirect too. The host follows a redirect to the same origin. One to another listed
 origin is given to the application as the answer, so that it decides what that server
-may see. One to any other origin answers `NotGranted`.
+may see. One to any other origin answers `NotGranted`. A browser tells a page nothing of a
+redirect, so <<web,it follows other rules>> there.
 
 The host writes the headers that belong to the connection, such as `Host` and
 `Content-Length`, and refuses an application's own, as well as any header with a
@@ -138,7 +139,8 @@ lists each grant with what it covers, and each file that the application remembe
 are under way end with `NotGranted`, and files and folders that the person had chosen
 can't be read any more. *Forget* makes the host forget a file for good.
 
-The application can't draw this window, close it or learn that it is open.
+The application can't draw this window, close it or learn that it is open. A web page has
+no such window.
 
 What an application has read already stays in its memory. Withdrawing stops what
 comes next.
@@ -146,8 +148,8 @@ comes next.
 == Where things are kept
 
 Storage, stored files, databases and remembered places are in one folder for each
-application, under the system's folder for application data. It has the name of the
-executable. Only the person can read it. `--data` names another folder.
+application, under the system's folder for application data. It has the identifier that
+the application declares. Only the person can read it. `--data` names another folder.
 
 A value or a file is written beside the old one and then takes its place, so a crash
 leaves the old or the new one, and whole. Ending the application waits until

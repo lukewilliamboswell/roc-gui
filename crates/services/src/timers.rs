@@ -182,6 +182,11 @@ impl Timers {
     }
 
     /// The page's time in milliseconds since 1970, if the system has one.
+    /// How long the application has run.
+    pub fn elapsed(&self) -> Duration {
+        self.shared.clock.now()
+    }
+
     pub fn wall_ms(&self) -> Option<i64> {
         self.shared.clock.wall_ms()
     }

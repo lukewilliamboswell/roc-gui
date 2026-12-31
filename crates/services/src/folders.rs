@@ -79,7 +79,7 @@ impl HeldFolder {
     /// folder there.
     pub(crate) fn whereabouts(&self) -> std::io::Result<(PathBuf, [u64; 3])> {
         let folder = self.folder.dir().try_clone()?.into_std_file();
-        Ok((self.place.clone(), identity(&folder.metadata()?)))
+        Ok((self.place.clone(), identity(&folder)?))
     }
 
     pub(crate) fn withdrawn(&self) -> &Arc<AtomicBool> {

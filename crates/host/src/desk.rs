@@ -5,7 +5,7 @@ use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, ClipboardItem, ClipboardKind, Image, ImageFormat,
     PathPromptOptions, PromptButton, PromptLevel,
 };
-use roc_gui_services::desk::{Choice, Desk, Task};
+use roc_gui_services::desk::{Choice, Desk, Task, Unsaved};
 use std::path::{Path, PathBuf};
 
 /// The side of the services. Tasks go to the thread of the windows.
@@ -81,13 +81,27 @@ fn perform(task: Task, window: AnyWindowHandle, cx: &mut App) {
         Task::OpenUrl(url) => cx.open_url(&url),
         Task::OpenFile(path) => cx.open_with_system(&path),
         Task::ShowInFolder(path) => cx.reveal_path(&path),
-        Task::AskToLeave { done } => {
+        Task::AskToLeave { why, done } => {
+            let (message, detail, leave, stay) = match why {
+                Unsaved::Guarded => (
+                    "Leave without saving?",
+                    "Your changes will be lost.",
+                    "Leave",
+                    "Stay",
+                ),
+                Unsaved::Saving => (
+                    "Your changes are being saved.",
+                    "The application closes when that is done.",
+                    "Quit without saving",
+                    "Wait",
+                ),
+            };
             let asked = cx.update_window(window, |_, window, cx| {
                 window.prompt(
                     PromptLevel::Warning,
-                    "Leave without saving?",
-                    Some("Your changes will be lost."),
-                    &[PromptButton::ok("Leave"), PromptButton::cancel("Stay")],
+                    message,
+                    Some(detail),
+                    &[PromptButton::ok(leave), PromptButton::cancel(stay)],
                     cx,
                 )
             });

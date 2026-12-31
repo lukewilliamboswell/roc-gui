@@ -7,9 +7,9 @@ use roc_gui_workers::net;
 use rustls::pki_types::ServerName;
 use rustls::{CertificateError, ClientConfig, ClientConnection, StreamOwned};
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Opens connections. This is the outer edge of the requests.
@@ -91,10 +91,19 @@ const LONGEST_CONNECT: Duration = Duration::from_secs(20);
 
 /// The system's network. Servers prove who they are with a certificate that
 /// the system trusts.
-#[derive(Default)]
 pub struct Network {
     /// Whom to trust in place of the system's list.
     trust: Option<Arc<ClientConfig>>,
+    names: Names,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self {
+            trust: None,
+            names: Names::new(resolve),
+        }
+    }
 }
 
 impl Network {
@@ -103,6 +112,16 @@ impl Network {
     pub(super) fn trusting(config: Arc<ClientConfig>) -> Self {
         Self {
             trust: Some(config),
+            ..Self::default()
+        }
+    }
+
+    /// Ask `resolve` for the addresses of a name.
+    #[cfg(test)]
+    pub(super) fn resolving(resolve: Resolve) -> Self {
+        Self {
+            trust: None,
+            names: Names::new(resolve),
         }
     }
 
@@ -121,7 +140,7 @@ impl Dial for Network {
     ) -> Result<Box<dyn Connection>, Failure> {
         // An IPv6 address has brackets in a URL.
         let host = origin.host.trim_matches(['[', ']']);
-        let addresses = resolve(host, origin.port)?;
+        let addresses = self.names.find(host, origin.port, limits, cancel)?;
         let stream = connect(&addresses, limits, cancel)?;
         let _ = stream.set_nodelay(true);
         let closer = stream.try_clone().map_err(|error| io_failure(&error))?;
@@ -144,6 +163,99 @@ impl Dial for Network {
             conn.complete_io(sock).map_err(|error| io_failure(&error))?;
         }
         Ok(Box::new(secure))
+    }
+}
+
+type Resolve = fn(&str, u16) -> Result<Vec<SocketAddr>, Failure>;
+
+/// Lookups of names at one time. One that the system does not end holds its
+/// thread, and no request.
+const MOST_LOOKUPS: usize = 16;
+
+/// Finds addresses on threads of its own, because the system's lookup heeds
+/// neither a time limit nor an end from elsewhere.
+struct Names {
+    resolve: Resolve,
+    shared: Arc<Lookups>,
+}
+
+#[derive(Default)]
+struct Lookups {
+    running: Mutex<usize>,
+    /// A lookup ended, or a request that waits for one did.
+    changed: Condvar,
+}
+
+impl Lookups {
+    fn wake(&self) {
+        // Whoever has looked and not waits yet has the lock.
+        drop(lock(&self.running));
+        self.changed.notify_all();
+    }
+}
+
+impl Names {
+    fn new(resolve: Resolve) -> Self {
+        Self {
+            resolve,
+            shared: Arc::default(),
+        }
+    }
+
+    fn find(
+        &self,
+        host: &str,
+        port: u16,
+        limits: Limits,
+        cancel: &Cancel,
+    ) -> Result<Vec<SocketAddr>, Failure> {
+        if let Ok(address) = host.parse::<IpAddr>() {
+            return Ok(vec![SocketAddr::new(address, port)]);
+        }
+        let shared = self.shared.clone();
+        cancel.on_cancel(move || shared.wake());
+        let end = Instant::now() + limits.left()?;
+        let found = Arc::new(OnceLock::new());
+        let mut is_asked = false;
+        let mut running = lock(&self.shared.running);
+        loop {
+            if cancel.is_cancelled() {
+                return Err(Failure::ConnectionLost);
+            }
+            if let Some(found) = found.get() {
+                return Result::clone(found);
+            }
+            if !is_asked && *running < MOST_LOOKUPS {
+                self.ask(host.to_owned(), port, found.clone())?;
+                *running += 1;
+                is_asked = true;
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Failure::Timeout);
+            }
+            let waited = self.shared.changed.wait_timeout(running, left);
+            running = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    fn ask(
+        &self,
+        host: String,
+        port: u16,
+        found: Arc<OnceLock<Result<Vec<SocketAddr>, Failure>>>,
+    ) -> Result<(), Failure> {
+        let (resolve, shared) = (self.resolve, self.shared.clone());
+        let thread = std::thread::Builder::new().name("names".into());
+        let started = thread.spawn(move || {
+            let _ = found.set(resolve(&host, port));
+            *lock(&shared.running) -= 1;
+            shared.changed.notify_all();
+        });
+        started.map(drop).map_err(|error| Failure::Other {
+            code: error.raw_os_error().unwrap_or(0).into(),
+            domain: "os",
+        })
     }
 }
 

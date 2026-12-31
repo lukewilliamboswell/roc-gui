@@ -24,7 +24,7 @@ let module;
 let assets;
 /** When the application started, on the clock that all its workers share. */
 let started;
-/** What the page has read, as two sums that only grow. */
+/** What the page has read, as two sums that wrap at 32 bits. */
 let read;
 /** Goes on with the job that waits for the page. */
 let resume;
@@ -38,8 +38,9 @@ function imports(job) {
   let size = 0;
   /** The file that the job asked for last. */
   let asset;
-  const isFull = () =>
-    updates - Atomics.load(read, 0) >= MOST_UPDATES || size - Atomics.load(read, 1) >= MOST_BYTES;
+  // All of these sums wrap at 32 bits, and so do their differences.
+  const ahead = (sent, at) => (sent - Atomics.load(read, at)) | 0;
+  const isFull = () => ahead(updates, 0) >= MOST_UPDATES || ahead(size, 1) >= MOST_BYTES;
 
   const suspend = {
     wait: (ms) =>
@@ -82,8 +83,8 @@ function imports(job) {
       job_random: (at, length) => void crypto.getRandomValues(bytes(at, length)),
       job_emit: waits((at, length) => {
         const update = bytes(at, length).slice();
-        updates += 1;
-        size += length;
+        updates = (updates + 1) | 0;
+        size = (size + length) | 0;
         postMessage({ update }, [update.buffer]);
         return how.room();
       }),

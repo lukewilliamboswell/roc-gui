@@ -153,6 +153,11 @@ impl Workers {
         }
     }
 
+    /// The threads of the jobs, for whatever must stop them from elsewhere.
+    pub fn pool(&self) -> &Arc<Pool> {
+        &self.central.pool
+    }
+
     /// How many jobs quitting still waits for (`on_quit: Finish`). The answer of
     /// each is in the outbox before it is no longer counted here.
     pub fn must_finish(&self) -> usize {

@@ -498,6 +498,68 @@ fn requests_beyond_the_limit_wait_their_turn() {
 }
 
 #[test]
+fn a_withdrawal_ends_a_body_without_a_length() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let browser = plain(port);
+    let url = format!("http://127.0.0.1:{port}/");
+    let call = Call {
+        progress_ms: 1,
+        ..get(&url).call()
+    };
+    browser.page.ask(1, call);
+    let mut stream = listener.accept().unwrap().0;
+    read_request(&mut stream);
+    stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nhalf").unwrap();
+    // It has begun to read the body.
+    let news = browser.page.wait();
+    assert!(!news[0].last);
+    browser.access.withdraw(Feature::Http);
+    browser.web.withdraw();
+    let end = loop {
+        let answers = browser.page.wait();
+        if let Some(end) = answers.into_iter().find(|answer| answer.last) {
+            break end;
+        }
+    };
+    assert_eq!((end.tag, end.body), (NOT_GRANTED, Vec::new()));
+}
+
+#[test]
+fn a_lookup_that_hangs_holds_no_request() {
+    fn hang(host: &str, _: u16) -> Result<Vec<std::net::SocketAddr>, Failure> {
+        if host == "slow.test" {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        Err(Failure::NameNotFound)
+    }
+    let dial = Arc::new(Network::resolving(hang));
+    let granted = [(false, "slow.test", 80), (false, "other.test", 80)];
+    let browser = browser(&granted, dial);
+    let started = Instant::now();
+    let slow = |timeout| {
+        let asked = Asked {
+            timeout,
+            ..get("http://slow.test/")
+        };
+        asked.call()
+    };
+    // One ends by its own limit, and the rest because nobody waits for them.
+    let ended = browser.send(slow(50));
+    assert_eq!(ended, Err((TIMED_OUT, Vec::new())));
+    for id in 2..16 {
+        browser.page.ask(id, slow(0));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    for id in 2..16 {
+        browser.page.cancel(id);
+    }
+    let other = browser.ask(&get("http://other.test/"));
+    assert_eq!(other, failed(4));
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
 fn progress_goes_up_to_the_end() {
     let (port, _server) = one(&format!(
         "HTTP/1.1 200 OK\r\nContent-Length: 200000\r\n\r\n{}",

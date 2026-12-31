@@ -284,7 +284,8 @@ fn random() -> io::Result<u64> {
 /// The file name for a key, or `None` for one that is too long. Bytes other
 /// than `a-z 0-9 . _ -` are written in hexadecimal, because a disk can ignore
 /// the case of letters and `/` ends a name. So is a dot at the start, which
-/// leaves those names for files that are still being written.
+/// leaves those names for files that are still being written. Windows drops a
+/// dot at the end, and takes names such as `nul` and `com1.txt` for devices.
 pub fn file_name(key: &str) -> Option<String> {
     if key.len() > LONGEST_KEY {
         return None;
@@ -292,15 +293,29 @@ pub fn file_name(key: &str) -> Option<String> {
     if key.is_empty() {
         return Some("%".into());
     }
+    let is_device = is_device(key);
     let mut name = String::new();
-    for byte in key.bytes() {
+    for (at, byte) in key.bytes().enumerate() {
+        let is_edge = at == 0 || at + 1 == key.len();
         match byte {
+            _ if at == 0 && is_device => name.push_str(&format!("%{byte:02x}")),
             b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' => name.push(byte.into()),
-            b'.' if !name.is_empty() => name.push('.'),
+            b'.' if !is_edge => name.push('.'),
             byte => name.push_str(&format!("%{byte:02x}")),
         }
     }
     Some(name)
+}
+
+/// Whether Windows takes a name in small letters for a device. What follows the
+/// first dot does not count.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    let port = stem
+        .strip_prefix("com")
+        .or_else(|| stem.strip_prefix("lpt"));
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || port.is_some_and(|number| matches!(number.as_bytes(), [b'0'..=b'9']))
 }
 
 /// Where the application keeps its data: a folder of its own among the user's,
@@ -320,7 +335,8 @@ impl Place {
     /// Where the application with this identifier has its data.
     pub fn of(id: &str) -> Result<Self, String> {
         let data = data_folder().ok_or("the system names no folder for the user's data")?;
-        Ok(Self::at(data.join("roc-gui").join(id)))
+        let name = file_name(id).ok_or("the application's identifier is too long")?;
+        Ok(Self::at(data.join("roc-gui").join(name)))
     }
 
     /// A folder that is removed when the run ends.
@@ -378,6 +394,12 @@ mod tests {
         assert_eq!(file_name("../a").unwrap(), "%2e.%2fa");
         assert_eq!(file_name("").unwrap(), "%");
         assert_eq!(file_name(".part-1").unwrap(), "%2epart-1");
+        assert_eq!(file_name("a.").unwrap(), "a%2e");
+        assert_eq!(file_name(".").unwrap(), "%2e");
+        assert_eq!(file_name("nul").unwrap(), "%6eul");
+        assert_eq!(file_name("com1.txt").unwrap(), "%63om1.txt");
+        assert_eq!(file_name("company").unwrap(), "company");
+        assert_eq!(file_name("com10").unwrap(), "com10");
         assert!(file_name(&"a".repeat(86)).is_none());
         assert_eq!(file_name(&"/".repeat(85)).unwrap().len(), 255);
     }

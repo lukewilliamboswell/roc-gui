@@ -44,11 +44,20 @@ pub enum Task {
     OpenUrl(String),
     OpenFile(PathBuf),
     ShowInFolder(PathBuf),
-    /// Ask whether to leave although something is not saved. The answer is true
-    /// for yes.
+    /// Ask whether to leave. The answer is true for yes.
     AskToLeave {
+        why: Unsaved,
         done: Done<bool>,
     },
+}
+
+/// What is lost when the application ends now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsaved {
+    /// What the application guards. To stay keeps it running.
+    Guarded,
+    /// What jobs still save. To stay waits for them.
+    Saving,
 }
 
 /// Something that carries out tasks, in the order in which they come. It is
@@ -167,7 +176,7 @@ impl Desk for Hands {
             }
             Task::OpenUrl(url) => state.opened.push(url),
             Task::OpenFile(path) | Task::ShowInFolder(path) => state.opened.push(name(path)),
-            Task::AskToLeave { done } => state.dialogs.push(Dialog::Leave(done)),
+            Task::AskToLeave { done, .. } => state.dialogs.push(Dialog::Leave(done)),
         }
     }
 }

@@ -120,9 +120,10 @@ impl Shared {
             );
             if lock(&self.queue).open.remove(&task.id).is_some() {
                 self.outbox.send(match result {
+                    // The grant went while the request was under way. A body
+                    // without a length then looks as if it had ended.
+                    _ if task.cancel.is_cancelled() => Failure::NotGranted.answer(task.id),
                     Ok(response) => response.answer(task.id),
-                    // The grant went while the request was under way.
-                    Err(_) if task.cancel.is_cancelled() => Failure::NotGranted.answer(task.id),
                     Err(failure) => failure.answer(task.id),
                 });
             }

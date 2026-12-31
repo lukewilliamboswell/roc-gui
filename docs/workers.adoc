@@ -35,6 +35,12 @@ Before that, a job gives up a file, a connection or a program when its code drop
 the last copy. A job at its limit of these waits a moment for one that it has
 already given up, and gets the limit as an error only when none comes free.
 
+When the application quits or its window closes, the host stops all jobs but those with
+`on_quit: Finish`. While these run, the window stays, and the page takes their answers and
+can ask for more. After two seconds the host tells the person that changes are being
+saved, and offers to quit without them. After a defect, and when the person logs off, there
+is no page left, and those jobs have thirty seconds.
+
 A connection that ends in the middle of a write is reset, so that the server does
 not take a part for the whole.
 
