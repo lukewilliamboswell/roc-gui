@@ -1,33 +1,18 @@
 # HTTP Workbench
 
-A single-document HTTP client. One request is on screen at a time: method, URL,
-query string, one header, and a body. Sending it produces a read-only readout of
-the status line, the response headers, and the response body.
+Writes one request at a time to a server on this computer, and shows the answer:
+its status, its headers and its body, with JSON laid out. What was sent is listed
+and can be used again.
 
-The example exercises HTTP authority scoped to one exact origin. That authority
-cannot be inspected, only exercised, so the bench names three honest states in
-its authority bar — not yet exercised, granted for an origin, refused for an
-origin — and a refusal names the exact grant that would answer it. Sends run as
-worker tasks with generation tracking, so a superseded reply cannot overwrite a
-newer one, and Dismiss retires a reply that is still in flight.
-
-## Running
+- **Frontend**: Tea. A request goes from written to waiting to answered, stopped or
+  failed, and each step changes the form, the answer and the history together.
+- **Grants**: `http` for one server, `http://localhost:8080`, and `workers`, which
+  read the body beside the page. To work on another server, change `origin` in
+  `main.roc`.
+- **Keys**: Ctrl+L goes to the path, Enter there or Ctrl+Enter anywhere sends, and
+  Escape stops waiting.
 
 ```sh
-python3 build.py
-roc build --output=http-workbench examples/http-workbench/main.roc
-./http-workbench -- --host-cap-http-origin http://127.0.0.1:38191
+gui run examples/http-workbench
+gui test examples/http-workbench
 ```
-
-The grant names the one origin the bench may reach; without it every send comes
-back refused. `fixture_server.py` in this directory serves that origin and is
-started automatically by the specifications.
-
-## Assets
-
-The three shield marks in `icons/` are vendored; their provenance and licences
-are in `icons/NOTICE.md` and `THIRD_PARTY_LICENSES.md`.
-
-## Specifications
-
-The [specifications](specs/) exercise request authority, response handling and stale-reply suppression.

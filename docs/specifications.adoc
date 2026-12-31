@@ -16,6 +16,9 @@ Scheme programs. A `;` starts a comment.
 against. Directories are relative to the application's own.
 `(storage "KEY" "VALUE")`:: What local storage holds when the application starts.
 The application must declare the key.
+`(storage "KEY" "VALUE #" :times size)`:: The same, with the value repeated as often as
+the size of the run, or N times with `:times N`. Each `#` becomes the number of its
+repeat, from 1.
 `(env "NAME" "VALUE")`:: An environment variable that the application declares. It
 sees no variable of the machine.
 `(live-effects tcp cmd http)`:: Let worker jobs make connections or start programs,
@@ -27,6 +30,12 @@ another application before the test, for an application that reads captures. The
 steps know the capture by its name. `:size N` picks the size of a specification that
 has sizes, and `:size size` takes the size of the run. `:stopped` leaves the end out,
 as if the run had been stopped by force.
+`(server "HOST:PORT" "FILE" ARGUMENT …)`:: Let a Python program of the application's
+directory answer in place of that server, also without `live-effects`. An argument is
+text, or `size` for the size of the run. The grant is
+checked for the address that the application asks for. The program listens on
+`127.0.0.1` at a port that the system chooses, prints the number as its first line, and
+runs until the specification ends. Its input ends then too.
 `(sizes SMALL MEDIUM LARGE)`:: Run three times, to see how costs grow. See
 <<measuring-scaling>>.
 `(sizes "KEY" SMALL MEDIUM LARGE)`:: The same, with the size in local storage
@@ -77,7 +86,8 @@ fails when the element is outside the window or scrolled out of sight.
 modifiers before it, as in `"ctrl+shift+ArrowUp"`. They are `ctrl`, `alt`,
 `shift`, `cmd` and `primary`, which is `cmd` on a Mac and `ctrl` elsewhere.
 `(type "TEXT")`:: Type into the text field that has the focus, a letter at a
-time. It fails when no text field has it.
+time. It fails when no text field has it. `(type "TEXT" size)` types the size of the
+run after the text.
 `(scroll LOCATOR ACROSS DOWN)`:: Turn the wheel over the element, by this many
 pixels. Negative numbers go left and up.
 `(drag LOCATOR ACROSS DOWN)`:: Press on the element, move this many pixels and
@@ -151,6 +161,10 @@ of each table, in order. `compare` takes two recordings and `growth` three.
 list that draws only what is in sight: N texts or more, without a gap, from anywhere in the answer.
 
 `(expect-file "PATH" "TEXT")`:: A file of the run has this text.
+`(expect-request "METHOD URL" :headers (("NAME" "VALUE") ...) :body "TEXT")`:: The
+last request that came to a server of the steps was this one. Headers and body are
+optional: only the headers named here are compared, and without `:body` the request
+had none. Wait for what the answer changes before this step.
 `(expect-clipboard "TEXT")`:: This text was copied last.
 `(expect-opened "TEXT")`:: This URL, or the file of this name, was given to another
 program last.

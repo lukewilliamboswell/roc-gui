@@ -42,13 +42,17 @@ TeaUi := [].{
 		title : Str,
 		width : U32 ?? 960,
 		height : U32 ?? 640,
+
+		## `System` draws in light or dark as the person's system does. The
+		## others are for an application that lets them choose.
+		appearance : [System, Light, Dark] ?? System,
 		style : Style.Style ?? {},
 	}
 
 	## The application's window. The root of a view is a window.
 	window : WindowProps, List(View(msg)) -> View(msg)
 	window = |props, kids|
-		make("gui-window", { key: NoKey, ref: "" }, styled(props.style, words(["title", "open-width", "open-height"], [Present(props.title), Words.number(props.width), Words.number(props.height)])), [], kids)
+		make("gui-window", { key: NoKey, ref: "" }, styled(props.style, words(["title", "open-width", "open-height", "appearance"], [Present(props.title), Words.number(props.width), Words.number(props.height), Words.appearance(props.appearance)])), [], kids)
 
 	BoxProps(msg) := {
 		## What assistive technology and specifications call this region.

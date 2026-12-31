@@ -33,6 +33,9 @@ Spec := [].{
 		Hover(Loc),
 		Press(Str, Times),
 		Type(Str),
+
+		## The text, and the size of the run after it.
+		TypeSize(Str),
 		Scroll(Loc, I64, I64),
 		Drag(Loc, I64, I64),
 		Appearance([Dark, Light]),
@@ -40,6 +43,7 @@ Spec := [].{
 		World(World),
 		ExpectFile(Str, Str),
 		ExpectClipboard(Str),
+		ExpectRequest(Str, { headers : List((Str, Str)), body : Str }),
 		ExpectOpened(Str),
 		ExpectEnded,
 		Await(Loc),
@@ -98,13 +102,16 @@ Spec := [].{
 
 		## Other applications, by directory, that must behave alike.
 		peers : List(Str),
-		storage : List((Str, Str)),
+		storage : List({ key : Str, value : Str, often : [Once, Repeated(Times)] }),
 
 		## The environment variables that the application is given.
 		env : List((Str, Str)),
 
 		## What the run may reach outside of itself.
 		live : List(Str),
+
+		## Programs of the application's directory that stand in for servers.
+		servers : List({ address : Str, file : Str, args : List([Word(Str), Size]) }),
 		sizes : Sizes,
 		recordings : List(Recording),
 		steps : List(Step),
@@ -123,7 +130,7 @@ Spec := [].{
 			Form([Sym("test", _), Text(title, _), .. as rest], span) => (title, rest, span.pos)
 			other => return Err({ pos: Sexp.pos_of(other), message: usage })
 		}
-		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], sizes: Once, recordings: [], steps: [] }
+		none = { name, digest: digest_of(root), peers: [], storage: [], env: [], live: [], servers: [], sizes: Once, recordings: [], steps: [] }
 		parsed = match sections {
 			[Form([Sym("setup", _), .. as facts], _), Form([Sym("steps", _), .. as steps], _)] => {
 				setup = facts.fold_try(none, fact)?
@@ -151,9 +158,16 @@ Spec := [].{
 				Err(_) => {}
 			}
 		}
+		if !sized and parsed.storage.any(|{ often, .. }| often == Repeated(EachSize)) {
+			return Err({ pos, message: "(storage … :times size) needs (sizes SMALL MEDIUM LARGE)" })
+		}
+		if !sized and parsed.servers.any(|{ args, .. }| args.contains(Size)) {
+			return Err({ pos, message: "(server … size) needs (sizes SMALL MEDIUM LARGE)" })
+		}
 		for { pos: at, op, .. } in parsed.steps {
 			match op {
 				ExpectGrowth(_) if !sized => return Err({ pos: at, message: "(expect-growth …) compares three sizes, so the setup needs (sizes SMALL MEDIUM LARGE)" })
+				TypeSize(_) if !sized => return Err({ pos: at, message: "(type … size) needs (sizes SMALL MEDIUM LARGE)" })
 				Click(_, EachSize) | Press(_, EachSize) | World(WriteFile(_, _, EachSize)) | World(CopyFile(_, _, EachSize)) if !sized => return Err({ pos: at, message: ":times size repeats a step as often as the run's size, so the setup needs (sizes SMALL MEDIUM LARGE)" })
 				_ => {}
 			}
@@ -196,14 +210,27 @@ Spec := [].{
 	lower : Parsed, { file : Str, size : [Whole, Size(U64)], shots : Str, home : Str, kept : List((Str, Str)) } -> Lowered
 	lower = |parsed, { file, size, shots, home, kept }| {
 		stored = match (parsed.sizes, size) {
-			(Each({ key: Key(key), .. }), Size(n)) => parsed.storage.append((key, n.to_str()))
-			_ => parsed.storage
+			(Each({ key: Key(key), .. }), Size(n)) => [(key, n.to_str())]
+			_ => []
 		}
 		(suffix, times) = match size {
 			Size(n) => (n.to_str(), n)
 			Whole => ("-", 1)
 		}
-		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
+		head = [fields(["spec", file, parsed.digest, suffix])].concat(parsed.storage.map(|value| (value.key, stored_value(value, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect]))).concat(
+			parsed.servers.map(
+				|server| fields(
+					["server", server.address, "${home}/${server.file}"].concat(
+						server.args.map(
+							|arg| match arg {
+								Word(word) => word
+								Size => times.to_str()
+							},
+						),
+					),
+				),
+			),
+		)
 		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
 		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, { shots, home, kept }))}")
 		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
@@ -260,7 +287,10 @@ fact = |parsed, sexp|
 			} else {
 				Err({ pos, message: "(peers DIRECTORY …) comes once and names at least one application" })
 			}
-		Form([Sym("storage", _), Text(key, _), Text(value, _)], _) => Ok({ ..parsed, storage: parsed.storage.append((key, value)) })
+		Form([Sym("storage", pos), Text(key, _), Text(value, _), .. as rest], _) => {
+			often = if (rest.is_empty()) Once else Repeated(times(rest, pos)?)
+			Ok({ ..parsed, storage: parsed.storage.append({ key, value, often }) })
+		}
 		Form([Sym("env", _), Text(name, _), Text(value, _)], _) => Ok({ ..parsed, env: parsed.env.append((name, value)) })
 		Form([Sym("live-effects", pos), .. as items], _) => {
 			effects = items.map_try(
@@ -273,6 +303,16 @@ fact = |parsed, sexp|
 			)?
 			if (parsed.live.is_empty() and !effects.is_empty()) Ok({ ..parsed, live: effects }) else Err({ pos, message: "(live-effects EFFECT …) comes once and names tcp, cmd, http or several of them" })
 		}
+		Form([Sym("server", _), Text(address, _), Text(file, _), .. as rest], _) => {
+			args = rest.map_try(
+				|item| match item {
+					Text(arg, _) => Ok(Word(arg))
+					Sym("size", _) => Ok(Size)
+					other => Err({ pos: Sexp.pos_of(other), message: "what a server is started with is text, such as \"slow\", or size" })
+				},
+			)?
+			Ok({ ..parsed, servers: parsed.servers.append({ address, file, args }) })
+		}
 		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
 		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
 		Form([Sym("recording", _), Text(name, _), Text(from, _), Text(spec, _), .. as options], _) => {
@@ -282,7 +322,7 @@ fact = |parsed, sexp|
 			}
 			Ok({ ..parsed, recordings: parsed.recordings.append(made) })
 		}
-		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE), (env NAME VALUE), (live-effects EFFECT …), (recording NAME APPLICATION SPECIFICATION) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) or (storage KEY VALUE :times N), (env NAME VALUE), (live-effects EFFECT …), (server \"HOST:PORT\" \"FILE\" ARGUMENT …), (recording NAME APPLICATION SPECIFICATION) and (sizes [KEY] SMALL MEDIUM LARGE)" })
 	}
 
 recording = |sexp, { name, from, spec, options }| {
@@ -328,6 +368,7 @@ step = |sexp| {
 		("hover", [at]) => Hover(locator(at)?)
 		("press", [Text(chord, at), .. as rest]) => Press(keystroke(chord).map_err(|message| { pos: at, message })?, times(rest, pos)?)
 		("type", [Text(text, _)]) if !text.is_empty() => Type(text)
+		("type", [Text(text, _), Sym("size", _)]) => TypeSize(text)
 		("scroll", [at, Int(across, _), Int(down, _)]) => Scroll(locator(at)?, across, down)
 		("drag", [at, Int(across, _), Int(down, _)]) => Drag(locator(at)?, across, down)
 		("appearance", [Sym("dark", _)]) => Appearance(Dark)
@@ -359,6 +400,10 @@ step = |sexp| {
 		("stub-http", [Text(url, _), Sym(":status", _), Int(status, _), .. as rest]) if status >= 200 and status <= 999 => World(StubHttp(url, stub(rest, { status: natural(status), headers: [], body: "" }, pos)?))
 		("fail-http", [Text(url, _), Sym(":kind", _), Text(kind, _)]) => World(FailHttp(url, kind))
 		("expect-file", [Text(path, _), Text(text, _)]) => ExpectFile(path, text)
+		("expect-request", [Text(line, _), .. as rest]) => {
+			{ headers, body, .. } = stub(rest, { status: 0, headers: [], body: "" }, pos)?
+			ExpectRequest(line, { headers, body })
+		}
 		("expect-clipboard", [Text(text, _)]) => ExpectClipboard(text)
 		("expect-opened", [Text(text, _)]) => ExpectOpened(text)
 		("expect-ended", []) => ExpectEnded
@@ -392,7 +437,7 @@ forms = [
 	"(click LOCATOR) or (click LOCATOR :times N)",
 	"(hover LOCATOR)",
 	"(press \"KEYS\") or (press \"KEYS\" :times N)",
-	"(type \"TEXT\")",
+	"(type \"TEXT\") or (type \"TEXT\" size)",
 	"(scroll LOCATOR ACROSS DOWN)",
 	"(drag LOCATOR ACROSS DOWN)",
 	"(appearance dark) or (appearance light)",
@@ -414,6 +459,7 @@ forms = [
 	"(fail-http \"URL\" :kind \"KIND\")",
 	"(await LOCATOR)",
 	"(expect-file \"PATH\" \"TEXT\")",
+	"(expect-request \"METHOD URL\" :headers ((\"NAME\" \"VALUE\") …) :body \"TEXT\")",
 	"(expect-clipboard \"TEXT\")",
 	"(expect-opened \"URL OR FILE NAME\")",
 	"(expect-ended)",
@@ -442,7 +488,7 @@ asked = |rest, query, pos|
 		_ => Err({ pos, message: "after the recordings come :id \"SQL\" for a query about one row, and :part N when only N texts or more of the answer have to be in sight" })
 	}
 
-## The rest of an answer: its headers and its body, both optional.
+## The end of an answer or a request: its headers and its body, both optional.
 stub = |rest, answer, pos|
 	match rest {
 		[] => Ok(answer)
@@ -456,7 +502,7 @@ stub = |rest, answer, pos|
 			stub(more, { ..answer, headers }, pos)
 		}
 		[Sym(":body", _), Text(body, _)] => Ok({ ..answer, body })
-		_ => Err({ pos, message: "an answer has :status N, then :headers ((\"NAME\" \"VALUE\") …), then :body \"TEXT\"" })
+		_ => Err({ pos, message: "write :headers ((\"NAME\" \"VALUE\") …), then :body \"TEXT\"" })
 	}
 
 times : List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
@@ -467,6 +513,18 @@ times = |rest, pos|
 		[Sym(":times", _), Int(n, _)] if n > 0 => Ok(Times(natural(n)))
 		_ => Err({ pos, message: "a step repeats with :times N, or with :times size for the size of the run" })
 	}
+
+## A stored value. One that repeats has the number of each time for its `#`.
+stored_value = |{ value, often, .. }, size| match often {
+	Once => value
+	Repeated(repeats) => {
+		var $all = []
+		while $all.len() < counted(repeats, size) {
+			$all = $all.append(value.replace_each("#", ($all.len() + 1).to_str()))
+		}
+		Str.join_with($all, "")
+	}
+}
 
 ## As `times`, for a step that makes files. More than one needs a name for each.
 numbered : Str, List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
@@ -590,6 +648,7 @@ lowered = |op, size, { shots, home, kept }| {
 		Press(chord, often) => repeated(often, ["press", chord])
 		Await(at) => ["await"].concat(parts(at))
 		Type(text) => ["type", text]
+		TypeSize(text) => ["type", "${text}${size.to_str()}"]
 		Scroll(at, across, down) => ["scroll", across.to_str(), down.to_str()].concat(parts(at))
 		Drag(at, across, down) => ["drag", across.to_str(), down.to_str()].concat(parts(at))
 		Appearance(Dark) => ["appearance", "dark"]
@@ -597,6 +656,7 @@ lowered = |op, size, { shots, home, kept }| {
 		Screenshot(name) => ["capture", "${shots}/${name}.png"]
 		World(world) => lowered_world(world, size, { home, kept })
 		ExpectFile(path, _) => ["read-file", path]
+		ExpectRequest(_, { headers, .. }) => ["request"].concat(headers.map(|(name, _)| name))
 		ExpectClipboard(_) => ["clipboard"]
 		ExpectOpened(_) => ["opened"]
 		ExpectEnded => ["ended"]
@@ -673,6 +733,7 @@ expect in_steps("(click (within (group \"A\\tB\") (button 2)) :times 3)") == "re
 expect in_steps("(expect-text (text \"1\" 2) \"1\")") == "find\ttext#2\t1"
 expect in_steps("(press \"ctrl+shift+ArrowUp\")") == "press\tctrl-shift-up"
 expect in_steps("(press \"primary++\")") == "press\tsecondary-+"
+expect in_steps("(type \"a\" size)").contains("needs (sizes SMALL MEDIUM LARGE)")
 expect in_steps("(type \"a\\tb\")") == "type\ta\\tb"
 expect in_steps("(scroll (list) 0 -40) (drag (slider \"Size\") 30 0)") == "scroll\t0\t-40\tlist*\t|1:40\tdrag\t30\t0\tslider\tSize"
 expect in_steps("(appearance blue)").contains("write this step as (appearance dark) or (appearance light)")
@@ -689,10 +750,13 @@ expect in_steps("(write-file \"#\" \"b\" :times size)").contains("needs (sizes S
 expect in_steps("(cancel-files)") == "cancel-files"
 expect in_steps("(stub-http \"http://a.test/\" :status 200 :headers ((\"A\" \"b\")) :body \"c\")") == "stub-http\thttp://a.test/\t200\tc\tA\tb"
 expect in_steps("(stub-http \"http://a.test/\" :status 204)") == "stub-http\thttp://a.test/\t204\t"
-expect in_steps("(stub-http \"http://a.test/\" :status 200 :body 1)").contains("an answer has :status N")
+expect in_steps("(stub-http \"http://a.test/\" :status 200 :body 1)").contains("then :body")
+expect in_steps("(expect-request \"POST http://a.test/\" :headers ((\"A\" \"b\")) :body \"c\")") == "request\tA"
 expect in_steps("(expect-file \"a\" \"b\")") == "read-file\ta"
 expect in_steps("(leave 1)").contains("write this step as (leave)")
 expect lines_of("(test \"t\" (setup (env \"NAME\" \"x\") (live-effects http)) (steps (stay)))") == ["env\tNAME\tx", "live-effects\thttp", "1:63\tstay"]
+expect lines_of("(test \"t\" (setup (server \"a.test:80\" \"fixture/s.py\" \"slow\")) (steps (stay)))") == ["server\ta.test:80\t/app/fixture/s.py\tslow", "1:69\tstay"]
+expect lines_of("(test \"t\" (setup (server \"a.test:80\" \"s.py\" size)) (steps (stay)))").first().map_ok(|line| line.contains("needs (sizes")) == Ok(Bool.True)
 
 ## A mistake is named where it is, with what to write.
 expect in_steps("(clik (button \"a\"))").contains("there is no step \"clik\"; the steps are click, hover")
@@ -703,6 +767,9 @@ expect in_steps("(expect-work (turn = 1))").contains("there is no counter \"turn
 expect in_steps("(click (button \"a\") :times size)").contains("needs (sizes SMALL MEDIUM LARGE)")
 expect in_steps("(expect-growth constant)").contains("compares three sizes")
 expect in_steps("(screenshot \"a\") (screenshot \"A\")").contains("two screenshots have one name")
+
+expect lines_of("(test \"t\" (setup (storage \"a\" \"n#;\" :times 3) (storage \"b\" \"#\")) (steps (stay)))").take_first(2) == ["storage\ta\tn1;n2;n3;", "storage\tb\t#"]
+expect lines_of("(test \"t\" (setup (storage \"a\" \"n#;\" :times size)) (steps (stay)))").first().map_ok(|line| line.contains("needs (sizes")) == Ok(Bool.True)
 
 ## A sized test runs at each size, with the size in storage.
 expect {

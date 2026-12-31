@@ -125,6 +125,19 @@ impl Outer {
             }
             Seen::Clipboard => self.hands.clipboard(),
             Seen::Opened => self.hands.opened().last().cloned(),
+            Seen::Request(names) => self.servers.last().map(|sent| {
+                let mut text = sent.line;
+                for name in names {
+                    for (_, value) in sent
+                        .headers
+                        .iter()
+                        .filter(|(own, _)| own.eq_ignore_ascii_case(name))
+                    {
+                        text.push_str(&format!("\n{name}: {value}"));
+                    }
+                }
+                format!("{text}\n\n{}", String::from_utf8_lossy(&sent.body))
+            }),
             Seen::Ended => None,
         }
         .map(|text| format!("text {}", escape(&text)))

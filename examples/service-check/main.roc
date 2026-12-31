@@ -35,7 +35,7 @@ Msg : [
 	Said(Str),
 	Fetched(Try(Http.Response, Http.HttpFailure)),
 	GotFiles(List(Files.File), Str),
-	GotFolder(Files.Folder),
+	GotFolder(Files.Folder, Str),
 	Ticked,
 	Dark(Bool),
 	Fact(Fact),
@@ -53,7 +53,7 @@ Desk : [Copy, OpenSite, WriteMail, OpenBadly, OpenFile, ShowFile, Unsaved, Quit,
 
 Disk : [Choose, ChooseFolder, Save, Read, Digest, Watch, Store, Stored, Remove, Remember, Remembered, ForgetFile, Asset]
 
-Job : [Count, Service, System, List, Escape, Database, OpenDatabase, StoreInJob]
+Job : [Count, Service, System, List, Inside, Escape, Database, OpenDatabase, StoreInJob]
 
 ## The port of the discard service, which few machines run.
 service_port : U16
@@ -90,6 +90,7 @@ main = Tea.program_boot(
 	ask.registration(),
 	read.registration(),
 	list.registration(),
+	inside.registration(),
 	escape.registration(),
 	database.registration(),
 	open_database.registration(),
@@ -151,6 +152,18 @@ list = Worker.task({
 			}
 		}
 		Ok("${folder.name()} has ${$names.len().to_str()}: ${Str.join_with($names.sort_with(in_order), ", ")}")
+	},
+})
+
+## Folders and files go back to the page together.
+inside : Worker.Task(Files.Folder, { folder : Files.Folder, file : Files.File }, Str)
+inside = Worker.task({
+	name: "roc-gui/service-check/inside",
+	run!: |folder| {
+		words = |problem| Str.inspect(problem)
+		inner = folder.open_folder!("inside") ? words
+		file = inner.open_file!("deep.txt") ? words
+		Ok({ folder: inner, file })
 	},
 })
 
@@ -320,7 +333,7 @@ update = |model, msg|
 		Fetched(Ok({ status, body, .. })) => (model, job(read.ask({ before: "${status.to_str()} ", file: body })))
 		Fetched(Err(problem)) => ({ ..model, said: "No answer: ${Str.inspect(problem)}" }, Tea.none())
 		GotFiles(files, said) => ({ ..model, files, said }, Tea.none())
-		GotFolder(folder) => ({ ..model, folder: Folder(folder), said: "Chose ${folder.name()}" }, Tea.none())
+		GotFolder(folder, said) => ({ ..model, folder: Folder(folder), said }, Tea.none())
 		Ticked => match model.ticks {
 			Ticking(n) => ({ ..model, ticks: Ticking(n + 1), said: "${(n + 1).to_str()} ticks" }, Tea.none())
 			Still => (model, Tea.none())
@@ -421,7 +434,7 @@ disk = |model, act| {
 		ChooseFolder => Tea.send(
 			Files.pick_folder(),
 			|answer| match answer {
-				Ok(PickedFolder(folder)) => GotFolder(folder)
+				Ok(PickedFolder(folder)) => GotFolder(folder, "Chose ${folder.name()}")
 				Ok(Canceled) => Said("Chose no folder")
 				Err(problem) => Said("No panel: ${Str.inspect(problem)}")
 			},
@@ -477,6 +490,16 @@ work = |model, act| {
 		Service => job(check.ask({}))
 		System => job(ask.ask({}))
 		List => with_folder(|folder| job(list.ask(folder)))
+		Inside => with_folder(
+			|folder| Tea.latest(
+				"job",
+				inside.ask(folder),
+				|answer| match answer {
+					Ok({ folder: inner, file }) => GotFolder(inner, "Have ${inner.name()} and ${file.name()}")
+					Err(problem) => Said("Nothing inside: ${Str.inspect(problem)}")
+				},
+			),
+		)
 		Escape => with_folder(|folder| job(escape.ask(folder)))
 		Database => job(database.ask({}))
 		OpenDatabase => with_file(model, |file| job(open_database.ask(file)))
@@ -498,7 +521,7 @@ view = |model|
 			group("Leaving", [("Unsaved", Desk(Unsaved)), ("Quit", Desk(Quit)), ("Quit now", Desk(QuitNow))]),
 			group("Files", [("Choose files", Disk(Choose)), ("Choose a folder", Disk(ChooseFolder)), ("Save a copy", Disk(Save)), ("Read", Disk(Read)), ("Digest", Disk(Digest)), ("Watch", Disk(Watch))]),
 			group("Kept files", [("Store", Disk(Store)), ("Stored", Disk(Stored)), ("Remove", Disk(Remove)), ("Remember", Disk(Remember)), ("Remembered", Disk(Remembered)), ("Forget the file", Disk(ForgetFile)), ("Asset", Disk(Asset))]),
-			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("List", Job(List)), ("Escape", Job(Escape)), ("Database", Job(Database)), ("Open as database", Job(OpenDatabase)), ("Store in a job", Job(StoreInJob))]),
+			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("List", Job(List)), ("Step inside", Job(Inside)), ("Escape", Job(Escape)), ("Database", Job(Database)), ("Open as database", Job(OpenDatabase)), ("Store in a job", Job(StoreInJob))]),
 		],
 	)
 

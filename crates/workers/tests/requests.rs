@@ -150,6 +150,7 @@ impl Page {
             now_ms: 0,
             seed: [7; 16],
             tcp: true,
+            servers: Vec::new(),
             programs: true,
         };
         let workers = Rc::new(Workers::new(

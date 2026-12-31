@@ -1,39 +1,21 @@
 # Redis Explorer
 
-A read-only Redis browser. It connects to the one TCP endpoint the host granted,
-scans the keyspace with SCAN against a glob pattern, and shows the type, TTL,
-and value of the key you select. Strings, lists, sets, hashes, and sorted sets
-are read; anything else is reported as unsupported.
+Looks into the Redis on this machine: its keys, by part of a name or by pattern,
+and the value of one of them. It sends only commands that read.
 
-The example exercises a long-lived capability-owned stream and package
-interoperability: RESP is encoded and decoded by the
-[`lukewilliamboswell/roc-redis` fork](https://github.com/lukewilliamboswell/roc-redis)
-of `jaredramirez/roc-redis`, and
-the bytes travel over `Gui.Tcp` on the ordinary `Gui.Action.task` route. Because RESP
-is a single ordered conversation, the stream is held inside the in-flight
-request rather than beside it, so the render function has no handle with which
-to start a second one. The endpoint bar reports what the explorer holds — no
-stream, opening, idle, busy with a named request, or closing — and distinguishes
-a refused grant from a granted endpoint that nothing is listening on.
+- **Frontend**: Tea. A search, the keys that came and the value of the chosen one
+  change together, and a newer question takes the place of an older one.
+- **Grants**: `tcp` for one address, `127.0.0.1:6379`; `workers`, where each question
+  is a job with a connection of its own; and `clipboard`, to copy a key's name. To look
+  into another server, change `host` and `port` in `Redis.roc`.
+- **Keys**: Ctrl+F goes to the name, Enter or Ctrl+R looks for keys, the arrows move
+  through them and Escape stops waiting.
 
-## Running
+It has no password to give, and shows the first 1,000 items or 64 KB of a value.
 
 ```sh
-python3 build.py
-roc build --output=redis-explorer examples/redis-explorer/main.roc
-./redis-explorer -- --host-cap-tcp 127.0.0.1:6379
+gui run examples/redis-explorer
+gui test examples/redis-explorer
 ```
 
-The grant fixes one numeric address and port. Roc is never told which, and
-cannot derive another, so it can only connect where the host already pointed it.
-This is development provisioning, not a consent flow: there is no Connect dialog
-and no name resolution.
-
-## Assets
-
-The three marks in `icons/` are vendored; their provenance and licences are in
-`icons/NOTICE.md` and `THIRD_PARTY_LICENSES.md`.
-
-## Specifications
-
-The [specifications](specs/) exercise endpoint authority, commands and response handling.
+The specifications start `fixture/server.py` in place of a Redis.

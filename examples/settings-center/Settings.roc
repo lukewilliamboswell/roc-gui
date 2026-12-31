@@ -1,172 +1,127 @@
-## Settings Center state and pure preference operations.
-import pf.Gui
+import pf.Input
 
+## The settings, what their saved words mean, and which of them a search finds.
 Settings := [].{
 
-	## A catalogue row is a name, the category that owns it, and one line saying
-	## what the setting actually does. The category used to be glued onto the
-	## front of every name — "Appearance — Color theme" — which repeated the same
-	## word down a whole column and left nothing to distinguish one row from the
-	## next but its tail. Holding it as its own field lets the category filter be
-	## a filter and lets the row carry a summary instead of a prefix.
-	Setting : { id : U64, category : Str, name : Str, summary : Str }
+	Section : [Appearance, Reading, Dates, Closing, Profile]
 
-	State : {
-		access : Gui.Access,
-		category : Str,
-		disabled_value : Str,
-		dialog_open : Bool,
-		draft_name : Str,
-		draft_notes : Str,
-		modal_draft : Str,
-		modal_value : Str,
-		saved_name : Str,
-		saved_notes : Str,
-		search : Str,
-		next_request : U64,
-		status : [Applied, Failed(Str), Idle, Loaded, Loading(U64), Saving(U64)],
+	## One row of the window. `name` is what a person reads and searches.
+	Setting : { key : Str, section : Section, name : Str, summary : Str }
+
+	sections : List(Section)
+	sections = [Appearance, Reading, Dates, Closing, Profile]
+
+	section_name : Section -> Str
+	section_name = |section| match section {
+		Appearance => "Appearance"
+		Reading => "Reading"
+		Dates => "Dates and times"
+		Closing => "Closing"
+		Profile => "Profile"
 	}
 
-	## Authority arrives here and nowhere else, so it is held in state: the tasks
-	## that acquire run later and need it where they run.
-	initial : Gui.Access -> State
-	initial = |access| {
-		access,
-		category: "",
-		dialog_open: False,
-		disabled_value: "locked",
-		draft_name: "Default profile",
-		draft_notes: "",
-		modal_draft: "My workspace",
-		modal_value: "My workspace",
-		saved_name: "Default profile",
-		saved_notes: "",
-		search: "",
-		next_request: 1,
-		status: Idle,
-	}
+	theme : Setting
+	theme = { key: "theme", section: Appearance, name: "Theme", summary: "Light, dark, or as the system is" }
 
-	settings : List(Setting)
-	settings = [
-		{ id: 0, category: "Appearance", name: "Color theme", summary: "Light, dark, or follow the system" },
-		{ id: 1, category: "Appearance", name: "Interface scale", summary: "Size of every control and label" },
-		{ id: 2, category: "Appearance", name: "Reduced motion", summary: "Replace animated transitions with cuts" },
-		{ id: 3, category: "Editor", name: "Font size", summary: "Point size of editor text" },
-		{ id: 4, category: "Editor", name: "Line wrapping", summary: "Wrap long lines at the viewport edge" },
-		{ id: 5, category: "Editor", name: "Autosave", summary: "Write changes without an explicit save" },
-		{ id: 6, category: "Privacy", name: "Usage diagnostics", summary: "Share anonymous interaction counts" },
-		{ id: 7, category: "Privacy", name: "Crash reports", summary: "Send a stack trace after an unexpected exit" },
-		{ id: 8, category: "Privacy", name: "Recent files", summary: "Remember the last documents you opened" },
-		{ id: 9, category: "Notifications", name: "Task completion", summary: "Notify when a long task finishes" },
-		{ id: 10, category: "Notifications", name: "Update available", summary: "Notify when a new version is ready" },
-		{ id: 11, category: "Notifications", name: "Do not disturb", summary: "Hold every notification until you return" },
+	text_size : Setting
+	text_size = { key: "text-size", section: Appearance, name: "Text size", summary: "The size of the text in this window" }
+
+	compact : Setting
+	compact = { key: "compact", section: Appearance, name: "Compact rows", summary: "Less space between one setting and the next" }
+
+	mono : Setting
+	mono = { key: "mono", section: Reading, name: "Monospaced text", summary: "Every letter of a note is equally wide" }
+
+	wrap : Setting
+	wrap = { key: "wrap", section: Reading, name: "Wrap long lines", summary: "A line that is wider than the note goes on below" }
+
+	day : Setting
+	day = { key: "day", section: Dates, name: "Day format", summary: "The order of day, month and year" }
+
+	clock : Setting
+	clock = { key: "clock", section: Dates, name: "24-hour clock", summary: "14:30 and not 2:30 PM" }
+
+	ask : Setting
+	ask = { key: "ask", section: Closing, name: "Ask about unsaved changes", summary: "Before the window closes, when the profile is not saved" }
+
+	name : Setting
+	name = { key: "name", section: Profile, name: "Name", summary: "Shown at the top of the window" }
+
+	about : Setting
+	about = { key: "about", section: Profile, name: "About you", summary: "A few lines, kept on this computer" }
+
+	all : List(Setting)
+	all = [theme, text_size, compact, mono, wrap, day, clock, ask, name, about]
+
+	keys : List(Str)
+	keys = all.map(|setting| setting.key)
+
+	themes : List(Input.Choice)
+	themes = [
+		{ value: "system", label: "As the system" },
+		{ value: "light", label: "Light" },
+		{ value: "dark", label: "Dark" },
 	]
 
-	categories : List(Str)
-	categories = ["Appearance", "Editor", "Privacy", "Notifications"]
+	days : List(Input.Choice)
+	days = [
+		{ value: "day", label: "3 May 2028" },
+		{ value: "month", label: "May 3, 2028" },
+		{ value: "year", label: "2028-05-03" },
+	]
 
-	## The catalogue is narrowed by two independent controls that compose: a
-	## category chip and a search string. Selecting a category used to *be* a
-	## search for the category's own name, which only worked because the name
-	## was prefixed onto every row, and which meant a category and a query could
-	## never be held at once.
-	matches : Setting, Str, Str -> Bool
-	matches = |setting, category, search| {
-		in_category = category == "" or setting.category == category
-		in_search =
-			search == ""
-				or setting.name.contains(search)
-					or setting.summary.contains(search)
-						or setting.category.contains(search)
-		in_category and in_search
+	usual_size : F64
+	usual_size = 14
+
+	appearance : Str -> [System, Light, Dark]
+	appearance = |word| match word {
+		"light" => Light
+		"dark" => Dark
+		_ => System
 	}
 
-	visible : Str, Str -> List(Setting)
-	visible = |category, search| settings.keep_if(|setting| matches(setting, category, search))
-
-	preference_error_message = |error| match error {
-		OpenAppDataErr(AccessDenied) => "Preferences storage was not granted"
-		OpenAppDataErr(_) => "Preferences storage could not be opened"
-		ReadFileErr(_) => "Saved preferences could not be read"
-		WriteFileErr(ResourceLimit) => "The preferences are too large to save"
-		WriteFileErr(_) => "Preferences could not be saved"
-		_ => "Preferences storage failed"
+	example : Str, Bool -> Str
+	example = |order, is_long_day| {
+		date = days.keep_if(|one| one.value == order).first().map_ok(|one| one.label) ?? ""
+		"${date}, ${if (is_long_day) "14:30" else "2:30 PM"}"
 	}
 
-	cancel_pending = |state| match state.status {
-		Loading(_) => { ..state, next_request: state.next_request + 1, status: Idle }
-		Saving(_) => { ..state, next_request: state.next_request + 1, status: Idle }
-		Failed(_) => { ..state, status: Idle }
-		_ => state
+	## Read a saved word. `Wrong` is one that no version of this window wrote.
+	flag : Str -> Try(Bool, [Wrong])
+	flag = |word| match word {
+		"on" => Ok(Bool.True)
+		"off" => Ok(Bool.False)
+		_ => Err(Wrong)
 	}
 
-	edit_name = |state, value| { ..cancel_pending(state), draft_name: value }
-	edit_notes = |state, value| { ..cancel_pending(state), draft_notes: value }
+	flag_word : Bool -> Str
+	flag_word = |on| if (on) "on" else "off"
 
-	revert_name = |state| {
-		current = cancel_pending(state)
-		{ ..current, draft_name: current.saved_name, draft_notes: current.saved_notes }
+	choice : List(Input.Choice), Str -> Try(Str, [Wrong])
+	choice = |choices, word| if (choices.any(|one| one.value == word)) Ok(word) else Err(Wrong)
+
+	size : Str -> Try(F64, [Wrong])
+	size = |word| match F64.from_str(word) {
+		Ok(value) if value >= 11 and value <= 20 => Ok(value)
+		_ => Err(Wrong)
 	}
 
-	load = |state| {
-		id = state.next_request
-		Gui.Action.task({
-			pending: { ..state, next_request: id + 1, status: Loading(id) },
-			run: || match state.access.app_data!() {
-				Err(error) => LoadFailed(preference_error_message(error))
-				Ok(store) => match store.read_utf8!("profile-name") {
-					Err(error) => LoadFailed(preference_error_message(error))
-					Ok(name_result) => match store.read_utf8!("profile-notes") {
-						Err(error) => LoadFailed(preference_error_message(error))
-						Ok(notes_result) => {
-							name = match name_result {
-								Missing => "Default profile"
-								Value(value) => value
-							}
-							notes = match notes_result {
-								Missing => ""
-								Value(value) => value
-							}
-							LoadSucceeded({ name, notes })
-						}
-					}
-				}
-			},
-			resolve: |latest, result| match latest.status {
-				Loading(active) if active == id => match result {
-					LoadFailed(message) => Gui.Action.update({ ..latest, status: Failed(message) })
-					LoadSucceeded(profile) => Gui.Action.update({ ..latest, draft_name: profile.name, saved_name: profile.name, draft_notes: profile.notes, saved_notes: profile.notes, status: Loaded })
-				}
-				_ => Gui.Action.none()
-			},
-		})
+	## Whether a search finds a setting. Capitals make no difference.
+	finds : Str, Setting -> Bool
+	finds = |query, setting| {
+		wanted = query.trim().with_ascii_lowercased()
+		[setting.name, setting.summary, section_name(setting.section)].any(|text| text.with_ascii_lowercased().contains(wanted))
 	}
 
-	apply_name = |state| if state.draft_name.is_empty() or (state.draft_name == state.saved_name and state.draft_notes == state.saved_notes) {
-		Gui.Action.none()
-	} else {
-		id = state.next_request
-		name_to_save = state.draft_name
-		notes_to_save = state.draft_notes
-		Gui.Action.task({
-			pending: { ..state, next_request: id + 1, status: Saving(id) },
-			run: || match state.access.app_data!() {
-				Err(error) => SaveFailed(preference_error_message(error))
-				Ok(store) => match store.write_utf8_atomic!("profile-name", name_to_save) {
-					Err(error) => SaveFailed(preference_error_message(error))
-					Ok({}) => match store.write_utf8_atomic!("profile-notes", notes_to_save) {
-						Err(error) => SaveFailed(preference_error_message(error))
-						Ok({}) => SaveSucceeded
-					}
-				}
-			},
-			resolve: |latest, result| match latest.status {
-				Saving(active) if active == id => match result {
-					SaveFailed(message) => Gui.Action.update({ ..latest, status: Failed(message) })
-					SaveSucceeded => Gui.Action.update({ ..latest, saved_name: latest.draft_name, saved_notes: latest.draft_notes, status: Applied })
-				}
-				_ => Gui.Action.none()
-			},
-		})
-	}
+	## What the window shows: one section, or whatever the search finds.
+	shows : { section : Section, query : Str }, Setting -> Bool
+	shows = |{ section, query }, setting| if (query.trim().is_empty()) setting.section == section else finds(query, setting)
 }
+
+expect Settings.size("14") == Ok(14)
+expect Settings.size("400") == Err(Wrong)
+expect Settings.flag("yes") == Err(Wrong)
+expect Settings.choice(Settings.days, "month") == Ok("month")
+expect Settings.all.keep_if(|one| Settings.finds("TEXT", one)).map(|one| one.key) == ["text-size", "mono"]
+expect Settings.all.keep_if(|one| Settings.shows({ section: Dates, query: " " }, one)).len() == 2
+expect Settings.example("year", Bool.False) == "2028-05-03, 2:30 PM"

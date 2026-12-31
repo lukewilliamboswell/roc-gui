@@ -110,6 +110,43 @@ fn the_host_says_which_key_is_primary() {
     }
 }
 
+#[test]
+fn the_application_chooses_to_be_light_or_dark() {
+    let mut mount = page("pa-----1:x");
+    mount
+        .attr(1, "bg", Some("#00ff00/#0000ff"))
+        .attr(1, "appearance", Some("dark"));
+    let mut bench = Bench::new(&mount, |_, handler, _| {
+        let mut out = Commands::new();
+        out.attr(1, "appearance", (handler == 10).then_some("light"));
+        out
+    });
+    let corner = |bench: &mut Bench| {
+        let image = bench.cx.capture_screenshot(bench.window.into()).unwrap();
+        let pixel = image.pixels().last().unwrap();
+        (pixel[0], pixel[1], pixel[2])
+    };
+    let (blue, green) = ((255, 0, 0), (0, 255, 0));
+    assert_eq!(corner(&mut bench), blue);
+    bench.press("tab");
+    bench.press("enter");
+    assert_eq!(corner(&mut bench), green);
+    let dark = |bench: &mut Bench, dark| {
+        let window = bench.window;
+        bench
+            .cx
+            .update(|cx| window.update(cx, |view, window, _| view.set_dark(Some(dark), window)))
+            .unwrap();
+    };
+    // The system turns dark, which changes nothing until the application
+    // leaves the choice to it.
+    dark(&mut bench, true);
+    assert_eq!(corner(&mut bench), green);
+    bench.press("tab");
+    bench.press("enter");
+    assert_eq!(corner(&mut bench), blue);
+}
+
 /// A wide blue picture that covers the window, though it only says to grow.
 #[test]
 fn a_picture_that_grows_fills_its_room() {

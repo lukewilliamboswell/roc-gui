@@ -9,7 +9,7 @@ license = "UPL-1.0"
 publish = false
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false, features = ["image"] }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false }
 loom = "0.7"
 proptest = { version = "1.12", default-features = false, features = ["std"] }

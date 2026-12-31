@@ -182,6 +182,10 @@ met = |op, lines| {
 		}
 	match op {
 		ExpectFile(path, want) => outside("the text of ${Sexp.quote(path)}", want)
+		ExpectRequest(line, { headers, body }) => {
+			head = headers.map(|(name, text)| "\n${name}: ${text}")
+			outside("the last request", "${line}${Str.join_with(head, "")}\n\n${body}")
+		}
 		ExpectClipboard(want) => outside("the clipboard", want)
 		ExpectOpened(want) => outside("what was opened last", want)
 		ExpectVisible(at) => property(at, "shown", "true", "to be visible, but it is out of sight")
@@ -333,6 +337,7 @@ expect told("(expect-absent (button \"Save\"))", found) == ["expected no (button
 expect told("(expect-visible (button \"Svae\"))", ["count 0", "wanted Svae", "candidate Open", "candidate Save"]) == ["expected one (button \"Svae\"), saw none; the nearest are \"Save\", \"Open\""]
 expect told("(expect-work (turns = 1) (commands <= 4) (allocations <= 9))", ["turns 1", "commands 5"]) == ["expected commands <= 4, saw 5, expected allocations <= 9, saw no measurement (the step before did turns 1, commands 5)"]
 expect told("(expect-clipboard \"a\")", ["text a"]) == []
+expect told("(expect-request \"PUT http://a.test/\" :headers ((\"A\" \"b\")) :body \"c\")", ["text PUT http://a.test/\\nA: b\\n\\nc"]) == []
 expect told("(expect-file \"n\" \"a\")", ["text b"]) == ["expected the text of \"n\" to be \"a\", saw \"b\""]
 expect told("(expect-opened \"a\")", ["nothing"]) == ["expected what was opened last to be \"a\", but there is none"]
 expect told("(expect-dump (window (text \"1\")))", ["(window", "  (text \"2\"))"]).first().map_ok(|message| message.starts_with("at window/text#1: expected \"1\", saw \"2\"")) == Ok(Bool.True)

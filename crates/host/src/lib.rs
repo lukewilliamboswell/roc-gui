@@ -14,6 +14,7 @@ mod observing;
 #[rustfmt::skip]
 mod roc_platform_abi;
 mod run;
+mod servers;
 mod world;
 
 use roc_gui_workers::job;

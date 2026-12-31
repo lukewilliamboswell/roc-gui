@@ -47,6 +47,13 @@ Words := [].{
 		OnHover => Present("hover")
 	}
 
+	appearance : [System, Light, Dark] -> Word
+	appearance = |value| match value {
+		System => Absent
+		Light => Present("light")
+		Dark => Present("dark")
+	}
+
 	placement : [Below, Above, Before, After] -> Word
 	placement = |value| match value {
 		Below => Absent

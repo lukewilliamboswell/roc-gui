@@ -1,34 +1,20 @@
 # Settings Center
 
-A two-column preferences window. The left column is a searchable catalogue of
-twelve settings in four categories, narrowed by a query and a category chip that
-compose; the right column holds a profile form — a name and a notes field —
-along with one setting shown as locked by an organisation.
+A preferences window whose settings take effect at once: its theme, the size of
+its text, how close its rows are, how a note is set, and how dates are written. A
+search goes through all of them. A profile is different: it is saved when you say
+so, and closing the window asks about one that is not.
 
-It exercises controlled text inputs and a textarea, a virtualised list, a modal
-dialog, and durable storage: the profile is loaded and atomically saved through
-an application-data capability on worker tasks. Each request carries an
-identity, so a completion belonging to an older request cannot overwrite a newer
-draft.
+It needs no grant. Settings are declared storage keys, so they are there at the
+next launch, and one that can't be read is named and put back to what it was at
+first.
 
-## Running
+It is written with `Signals`. Settings do not depend on each other, so each is a
+cell, and a change wakes only what shows it.
 
 ```sh
-python3 build.py
-roc build --output=settings-center examples/settings-center/main.roc
-./settings-center -- --host-cap-app-data ./settings-store
+gui dev examples/settings-center
+gui test examples/settings-center
 ```
 
-The grant provisions the private directory the profile is read from and written
-to. Without it, loading reports that preferences storage was not granted, and
-the rest of the window still works.
-
-## Assets
-
-`icons/` holds three SVGs imported into the executable at compile time. Their
-sources and licences are recorded in `icons/NOTICE.md` and in
-`THIRD_PARTY_LICENSES.md`.
-
-## Specifications
-
-The [specifications](specs/) exercise form editing, focus and validation.
+`Ctrl+F` searches and `Ctrl+S` saves the profile.

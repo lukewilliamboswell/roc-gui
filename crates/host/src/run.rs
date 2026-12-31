@@ -5,7 +5,7 @@
 use crate::abi::{self, Engine};
 use crate::desk::{self, Desktop};
 use crate::world::Outer;
-use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, access_panel, drive, jobs, observing};
+use crate::{EXIT_FAILED, EXIT_FAULT, EXIT_USAGE, access_panel, drive, jobs, observing, servers};
 use gpui::{
     App, AppContext, Bounds, Context, Task, TitlebarOptions, Window, WindowAppearance,
     WindowBounds, WindowHandle, WindowOptions, px, size,
@@ -32,7 +32,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "options:
   --headless    run without a display
@@ -229,6 +229,7 @@ pub fn end_jobs() -> bool {
     if let Some(workers) = &workers {
         workers.close();
     }
+    servers::stop_all();
     remove_run_folders();
     workers.is_some()
 }
@@ -260,6 +261,9 @@ struct Mounted {
 /// Threads for jobs in a run with steps, so that its counts are the same on
 /// every machine.
 const STEPPED_THREADS: usize = 2;
+
+/// A turn for answers that takes longer is followed by as long a rest.
+const SHORT_TURN: Duration = Duration::from_millis(2);
 
 /// When a run with steps takes place.
 const STEPPED_TIME: i64 = 0;
@@ -425,6 +429,12 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
                 now_ms: STEPPED_TIME as u64,
                 seed: facts.seed,
                 tcp: is_live("tcp"),
+                servers: script
+                    .servers
+                    .iter()
+                    .map(servers::start)
+                    .collect::<Result<_, _>>()
+                    .map_err(Refused::Unusable)?,
                 programs: is_live("cmd"),
             };
             (STEPPED_THREADS, facts)
@@ -644,11 +654,18 @@ fn start(
         let answering = native.clone();
         cx.spawn(async move |cx| {
             while answered.recv().await.is_ok() {
+                let started = Instant::now();
                 let delivered = window.update(cx, |view, window, cx| {
                     deliver(&answering, view, window, cx);
                 });
                 if delivered.is_err() {
                     break;
+                }
+                // Answers that come faster than the page can take them leave
+                // it time to draw and to hear the person.
+                let spent = started.elapsed();
+                if spent > SHORT_TURN {
+                    cx.background_executor().timer(spent).await;
                 }
             }
         })

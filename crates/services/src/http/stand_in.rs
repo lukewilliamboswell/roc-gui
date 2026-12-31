@@ -61,8 +61,16 @@ struct Shared {
 #[derive(Default)]
 struct Replies {
     by_url: HashMap<Url, Reply>,
-    /// What came, a request each, as `METHOD URL` and its body.
-    seen: Vec<(String, Vec<u8>)>,
+    seen: Vec<Sent>,
+}
+
+/// A request that came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sent {
+    /// `METHOD URL`.
+    pub line: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
 impl StandIn {
@@ -75,7 +83,7 @@ impl StandIn {
     }
 
     /// The last request that came whole.
-    pub fn last(&self) -> Option<(String, Vec<u8>)> {
+    pub fn last(&self) -> Option<Sent> {
         lock(&self.0.replies).seen.last().cloned()
     }
 }
@@ -122,7 +130,7 @@ const LOOK: Duration = Duration::from_millis(20);
 
 impl Conversation {
     /// The request that came, once it is whole.
-    fn request(&self) -> Result<(String, Url, Vec<u8>), Failure> {
+    fn request(&self) -> Result<(Url, Sent), Failure> {
         let mut headers = [httparse::EMPTY_HEADER; 128];
         let mut request = httparse::Request::new(&mut headers);
         let Ok(httparse::Status::Complete(head)) = request.parse(&self.received) else {
@@ -131,14 +139,23 @@ impl Conversation {
         let path = request.path.unwrap_or_default();
         let url = Url::parse(&format!("{}{path}", self.origin));
         let url = url.map_err(|_| Failure::ConnectionLost)?;
-        let method = request.method.unwrap_or_default().to_owned();
-        Ok((method, url, self.received[head..].to_vec()))
+        let method = request.method.unwrap_or_default();
+        let headers = request.headers.iter().map(|header| {
+            let value = String::from_utf8_lossy(header.value).into_owned();
+            (header.name.to_owned(), value)
+        });
+        let sent = Sent {
+            line: format!("{method} {url}"),
+            headers: headers.collect(),
+            body: self.received[head..].to_vec(),
+        };
+        Ok((url, sent))
     }
 
     fn answer(&self) -> Result<Vec<u8>, Failure> {
-        let (method, url, body) = self.request()?;
+        let (url, sent) = self.request()?;
         let mut replies = lock(&self.shared.replies);
-        replies.seen.push((format!("{method} {url}"), body));
+        replies.seen.push(sent);
         loop {
             match replies.by_url.get(&url) {
                 Some(Reply::Bytes(bytes)) => return Ok(bytes.clone()),

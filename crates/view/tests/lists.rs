@@ -176,6 +176,68 @@ fn a_program_brings_a_row_into_view() {
     assert!(rows.iter().any(|&(index, _)| index == 5000));
 }
 
+/// The program holds files and folders, which close when it goes.
+#[test]
+fn the_program_goes_with_its_window() {
+    let mut bench = Bench::new(&page(0, 40), rows());
+    seen(&mut bench);
+    let Bench {
+        cx, window, heard, ..
+    } = bench;
+    assert_eq!(std::rc::Rc::strong_count(&heard), 2);
+    cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(std::rc::Rc::strong_count(&heard), 1);
+}
+
+#[test]
+fn a_shortcut_has_a_key_before_the_list_scrolls() {
+    let mut mount = page(0, 40);
+    mount
+        .element(90, 1, 0, "gui-shortcut")
+        .prop(90, 4, "pa-----9:ArrowDown")
+        .listen_with(90, 40, "keydown", roc_gui_wire::event::kind::KEY, 16);
+    let mut bench = Bench::new(&mount, rows());
+    let heard = |bench: &Bench| {
+        let heard = bench.heard.borrow();
+        heard.iter().filter(|(_, id, _)| *id == 40).count()
+    };
+    for row_or_list in [2, 101] {
+        bench.press("tab");
+        assert_eq!(bench.focused(), Some(row_or_list));
+        let before = heard(&bench);
+        bench.press("down");
+        assert_eq!(heard(&bench), before + 1);
+        assert_eq!(seen(&mut bench)[0], (0, 0.));
+    }
+    bench.press("up");
+    bench.press("pagedown");
+    assert!(seen(&mut bench)[0].0 > 5);
+}
+
+/// Tall rows are few in sight, and the program is asked for few.
+#[test]
+fn a_list_of_tall_rows_asks_for_a_few() {
+    let mut mount = Commands::new();
+    mount
+        .element(1, 0, 0, "gui-window")
+        .element(2, 1, 0, "gui-list")
+        .attr(2, "grow", Some("true"))
+        .attr(2, "row-height", Some("200"))
+        .attr(2, "start", Some("0"))
+        .attr(2, "count", Some("1000"))
+        .listen_with(2, 7, "window", TEXT, 0);
+    let mut bench = Bench::new(&mount, |_, _, _| Commands::new());
+    bench.draw();
+    let asked = bench.heard.borrow().last().unwrap().2.clone();
+    let asked = String::from_utf8(asked).unwrap();
+    let (start, count) = asked.split_once(' ').unwrap();
+    let count: u32 = count.parse().unwrap();
+    assert_eq!(start, "0");
+    assert!((8..=20).contains(&count), "asked for {count}");
+}
+
 /// A search and its end: the rows that are left and those that return say
 /// nothing about where the list was.
 #[test]
@@ -208,46 +270,6 @@ fn a_list_at_its_start_stays_there_when_it_gets_longer() {
     assert_eq!(seen(&mut bench), [(5, 0.)]);
     bench.tell(2, 12, &[]);
     assert_eq!(seen(&mut bench), before);
-}
-
-#[test]
-fn a_shortcut_has_a_key_before_the_list_scrolls() {
-    let mut mount = page(0, 40);
-    mount
-        .element(90, 1, 0, "gui-shortcut")
-        .prop(90, 4, "pa-----9:ArrowDown")
-        .listen_with(90, 40, "keydown", roc_gui_wire::event::kind::KEY, 16);
-    let mut bench = Bench::new(&mount, rows());
-    let heard = |bench: &Bench| {
-        let heard = bench.heard.borrow();
-        heard.iter().filter(|(_, id, _)| *id == 40).count()
-    };
-    for row_or_list in [2, 101] {
-        bench.press("tab");
-        assert_eq!(bench.focused(), Some(row_or_list));
-        let before = heard(&bench);
-        bench.press("down");
-        assert_eq!(heard(&bench), before + 1);
-        assert_eq!(seen(&mut bench)[0], (0, 0.));
-    }
-    bench.press("up");
-    bench.press("pagedown");
-    assert!(seen(&mut bench)[0].0 > 5);
-}
-
-/// The program holds files and folders, which close when it goes.
-#[test]
-fn the_program_goes_with_its_window() {
-    let mut bench = Bench::new(&page(0, 40), rows());
-    seen(&mut bench);
-    let Bench {
-        cx, window, heard, ..
-    } = bench;
-    assert_eq!(std::rc::Rc::strong_count(&heard), 2);
-    cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
-        .unwrap();
-    cx.run_until_parked();
-    assert_eq!(std::rc::Rc::strong_count(&heard), 1);
 }
 
 /// A wide list in a scroll across: a wheel that turns down moves the list and

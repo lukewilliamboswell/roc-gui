@@ -65,8 +65,16 @@ pub trait Entries: Send + Sync {
     ) -> (*mut c_void, Vec<u8>);
 }
 
+/// A server at `at` on this machine that answers for `host` and `port`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandIn {
+    pub host: String,
+    pub port: u16,
+    pub at: u16,
+}
+
 /// Where a job's time and chance come from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Facts {
     System,
     /// A run that can be repeated: it starts at this time, and its random
@@ -76,6 +84,8 @@ pub enum Facts {
         seed: [u8; 16],
         /// Jobs may connect to others.
         tcp: bool,
+        /// The ports of this machine whose servers stand in for others.
+        servers: Vec<StandIn>,
         /// Jobs may start programs.
         programs: bool,
     },
@@ -697,7 +707,6 @@ impl Attempt {
         let count = reader.u32().map_err(broken)?;
         let mut answer = Answer::last(self.id, RESULT, Vec::new());
         let mut snapshots = Vec::new();
-        let mut files = 0_u32;
         for _ in 0..count {
             let token = Token(reader.u64().map_err(broken)?);
             if token.kind() == files::KIND {
@@ -711,7 +720,6 @@ impl Attempt {
                     ));
                     return Err(Failure::Contract);
                 };
-                files += 1;
                 snapshots.extend_from_slice(&file.data.size.to_le_bytes());
                 put_str(&mut snapshots, &file.data.name);
                 put_str(&mut snapshots, &file.data.mime);
@@ -721,7 +729,8 @@ impl Attempt {
                 .pass(token, self.instance.owner)
                 .map_err(|_| Failure::HandleUnavailable)?;
         }
-        answer.body.extend_from_slice(&files.to_le_bytes());
+        // Every handle counts, and a file has its snapshot too.
+        answer.body.extend_from_slice(&count.to_le_bytes());
         answer.body.extend_from_slice(&snapshots);
         answer.body.extend_from_slice(reader.rest());
         Ok(answer)

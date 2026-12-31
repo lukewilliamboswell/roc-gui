@@ -57,6 +57,8 @@ pub struct Shared {
     pub still: Option<Held>,
     /// Whether to be dark, when not as the system says.
     pub dark: Cell<Option<bool>>,
+    /// Whether the application wants to be dark or light, whatever the rest.
+    pub chosen: Cell<Option<bool>>,
     pub made: Made,
     pub places: RefCell<HashMap<Key, Place>>,
     /// The dividers of splits.
@@ -124,7 +126,7 @@ impl Shared {
     }
 
     pub fn is_dark(&self, window: &Window) -> bool {
-        self.dark.get().unwrap_or(matches!(
+        self.chosen.get().or(self.dark.get()).unwrap_or(matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
         ))

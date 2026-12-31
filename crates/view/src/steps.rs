@@ -31,7 +31,17 @@ pub struct Script {
     pub env: Vec<(String, String)>,
     /// What the run may reach outside of itself: `tcp`, `cmd`, `http`.
     pub live: Vec<String>,
+    pub servers: Vec<Server>,
     pub steps: Vec<Line>,
+}
+
+/// A program that answers in place of the server at `host` and `port`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub file: String,
+    pub args: Vec<String>,
 }
 
 /// The specification that the steps came from, for a recording.
@@ -141,6 +151,9 @@ pub enum Seen {
     Clipboard,
     /// What was given to another program last: a URL, or a file by its name.
     Opened,
+    /// The last request that a server of the steps got, with the headers of
+    /// these names.
+    Request(Vec<String>),
     /// Whether the application has ended.
     Ended,
 }
@@ -185,6 +198,7 @@ impl Step {
                 Seen::File(_) => "read-file",
                 Seen::Clipboard => "clipboard",
                 Seen::Opened => "opened",
+                Seen::Request(_) => "request",
                 Seen::Ended => "ended",
             },
         }
@@ -256,6 +270,19 @@ impl Script {
                 });
             }
             ["live-effects", effect @ ("tcp" | "cmd" | "http")] => self.live.push(effect.into()),
+            ["server", address, file, ref args @ ..] => {
+                let (host, port) = address
+                    .rsplit_once(':')
+                    .and_then(|(host, port)| Some((host, port.parse().ok()?)))
+                    .filter(|(host, port)| !host.is_empty() && *port != 0)
+                    .ok_or("a server's address is HOST:PORT")?;
+                self.servers.push(Server {
+                    host: host.into(),
+                    port,
+                    file: file.into(),
+                    args: args.iter().map(|&arg| arg.into()).collect(),
+                });
+            }
             ["storage", key, value] => self.storage.push((key.into(), value.into())),
             ["env", name, value] => self.env.push((name.into(), value.into())),
             [first, ref rest @ ..] => {
@@ -342,6 +369,9 @@ fn step(fields: &[&str]) -> Result<Step, String> {
         ["read-file", path] => Ok(Step::Seen(Seen::File(inside(path)?))),
         ["clipboard"] => Ok(Step::Seen(Seen::Clipboard)),
         ["opened"] => Ok(Step::Seen(Seen::Opened)),
+        ["request", ref names @ ..] => Ok(Step::Seen(Seen::Request(
+            names.iter().map(|&name| name.into()).collect(),
+        ))),
         ["ended"] => Ok(Step::Seen(Seen::Ended)),
         _ => match world(fields)? {
             Some(world) => Ok(Step::World(world)),
@@ -703,6 +733,17 @@ mod tests {
         let script = parse("env\tNAME\tx\nlive-effects\thttp\nfiles\ta/b\tc\nclipboard").unwrap();
         assert_eq!(script.env, [("NAME".into(), "x".into())]);
         assert_eq!(script.live, ["http"]);
+        let served = parse("server\ta.test:80\t/x/s.py\tslow\nclipboard").unwrap();
+        let server = Server {
+            host: "a.test".into(),
+            port: 80,
+            file: "/x/s.py".into(),
+            args: vec!["slow".into()],
+        };
+        assert_eq!(served.servers, [server]);
+        for bad in ["a.test", ":80", "a.test:0", "a.test:x"] {
+            assert!(parse(&format!("server\t{bad}\ts.py")).is_err(), "{bad}");
+        }
         assert!(script.steps[0].step.acts() && !script.steps[1].step.acts());
         let step = |line: &str| parse(line).map(|script| script.steps[0].step.clone());
         let reply = Reply::Whole {
