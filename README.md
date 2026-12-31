@@ -1,27 +1,44 @@
 # roc-gui
 
-> [!IMPORTANT]
-> **Work in progress / Parked.** The GPUI build and packaging infrastructure is in place, and we are yet to develop the Roc API out properly. Contributions and feedback are welcome. roc-gui is still an early-stage platform. Do not use it in production. I've mostly switched focus toward the roc-native-windows, roc-native-macos platforms for now; I might come back to this concept later.
+Build applications with a graphical user interface in
+[Roc](https://www.roc-lang.org), drawn by [GPUI](https://www.gpui.rs). One
+application runs on Linux, macOS and Windows, and in a browser.
 
-Build native, state-driven GUI applications in [Roc](https://www.roc-lang.org),
-hosted by [GPUI](https://www.gpui.rs). 
+```roc
+update = |count, msg| match msg {
+	Increase => (count + 1, Tea.none())
+}
 
-Read the [manual](https://lukewilliamboswell.github.io/roc-gui/) to get started.
+view = |count| Ui.window(
+	{ title: "Counter" },
+	[
+		Ui.text(count.to_str(), {}),
+		Ui.button("Increase", { on_press: Increase }),
+	],
+)
+```
 
-- Cross-platform native UI (macOS, Linux Wayland, Windows)
-- Builtin behavioural and performance testing harness using a S-expression format
-- Builtin performance observatory streaming to a SQLite db 
+- **Two ways to write**: `Tea`, with a model, messages and an update, or `Signals`, with
+  cells that the view follows. Both have the same elements.
+- **What applications need**: text editors, lists of any length, dialogs, menus and a
+  canvas; files, web requests, databases, connections and programs; jobs beside the page.
+- **Asks first**: an application declares what it may reach, and the person can take it
+  back.
+- **Tested as it is used**: specifications click, type and read as a person does,
+  with or without a display.
+- **Measured**: a recording holds what an application costs, from an event to its frame.
 
-| | | |
-|:---:|:---:|:---:|
-| [![HTTP Workbench](https://lukewilliamboswell.github.io/roc-gui/gallery/http-workbench.gif)](examples/http-workbench/) <br> [HTTP Workbench](examples/http-workbench/) | [![Database Browser](https://lukewilliamboswell.github.io/roc-gui/gallery/database-browser.gif)](examples/database-browser/) <br> [Database Browser](examples/database-browser/) | [![File Explorer](https://lukewilliamboswell.github.io/roc-gui/gallery/file-explorer.gif)](examples/file-explorer/) <br> [File Explorer](examples/file-explorer/) |
-| [![Terminal Workspace](https://lukewilliamboswell.github.io/roc-gui/gallery/terminal-workspace.gif)](examples/terminal-workspace/) <br> [Terminal Workspace](examples/terminal-workspace/) | [![Image Library](https://lukewilliamboswell.github.io/roc-gui/gallery/image-library.gif)](examples/image-library/) <br> [Image Library](examples/image-library/) | [![Music Player](https://lukewilliamboswell.github.io/roc-gui/gallery/music-player.gif)](examples/music-player/) <br> [Music Player](examples/music-player/) |
-| [![Clipboard History](https://lukewilliamboswell.github.io/roc-gui/gallery/clipboard-history.gif)](examples/clipboard-history/) <br> [Clipboard History](examples/clipboard-history/) | [![System Monitor](https://lukewilliamboswell.github.io/roc-gui/gallery/system-monitor.gif)](examples/system-monitor/) <br> [System Monitor](examples/system-monitor/) | [![Settings Center](https://lukewilliamboswell.github.io/roc-gui/gallery/settings-center.gif)](examples/settings-center/) <br> [Settings Center](examples/settings-center/) |
-| [![Device Configurator](https://lukewilliamboswell.github.io/roc-gui/gallery/device-configurator.gif)](examples/device-configurator/) <br> [Device Configurator](examples/device-configurator/) | [![Animation Studio](https://lukewilliamboswell.github.io/roc-gui/gallery/animation-studio.gif)](examples/animation-studio/) <br> [Animation Studio](examples/animation-studio/) | [![Redis Explorer](https://lukewilliamboswell.github.io/roc-gui/gallery/redis-explorer.gif)](examples/redis-explorer/) <br> [Redis Explorer](examples/redis-explorer/) |
+## Start
 
-Build from a checkout with `blueprint run build`; see the
-[development setup](docs/getting-started.adoc).
+[Getting started](docs/getting-started.adoc) goes from nothing to a counter that runs and is
+tested. The [manual](https://lukewilliamboswell.github.io/roc-gui/) has the rest, with the
+API reference. The [examples](examples/) are whole applications to read and try.
 
-Contributors should read [AGENTS.md](AGENTS.md). Licensed under
-[LICENSE](LICENSE); third-party notices are in
+The platform is young and changes between releases. Contributions and reports are welcome.
+
+## Contribute
+
+Read [AGENTS.md](AGENTS.md) for the principles and the
+[contributor guide](docs/development.adoc) for the tasks. The license is in
+[LICENSE](LICENSE), and notices of others' work are in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

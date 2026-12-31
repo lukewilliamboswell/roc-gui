@@ -24,7 +24,7 @@ services and workers, and the host can't tell them apart.
 
 [cols="1,3,3",options="header"]
 |===
-| | `Tea` | `Signals`
+| Question | `Tea` | `Signals`
 
 | State
 | One value, the model.
@@ -573,11 +573,11 @@ A service is what the application asks of the world outside. A request is an
 
 | `Clock`
 | Waits once or again and again, and tells the time.
-|
+| none
 
 | `Storage`
 | Keeps short texts under declared keys, until the next launch or for this run.
-|
+| none
 
 | `Files`
 | Lets the person choose files, folders and places to save. Keeps files between
@@ -598,7 +598,7 @@ launches, and hears of changes.
 
 | `App`
 | Hears changes of the surroundings, and quits.
-|
+| none
 
 | `Worker`
 | Runs jobs beside the page. Only jobs use `Sqlite`, `Tcp`, `Cmd` and `System`.

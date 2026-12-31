@@ -6,7 +6,7 @@ principle, the principle wins and the procedure gets fixed.
 
 ## Test what we fly
 
-There is one mounted graph, one GPUI path, and one event route. Verification
+There is one node tree, one GPUI view, and one event route. Verification
 and measurement drive that implementation; they never reimplement it. If a test
 needs behaviour the production path does not expose, add it to the production
 path.
@@ -22,7 +22,7 @@ and do not add a column that is not yet populated by production code.
 ## Realistic before pathological
 
 Benchmarks are real applications made difficult by their dimensions. Do not add
-benchmark-only primitives, alternate renderers, or synthetic graphs. If a
+benchmark-only primitives, alternate renderers, or synthetic trees. If a
 pathology cannot be reached through the application, the application is
 missing a feature, and that feature is the work.
 
