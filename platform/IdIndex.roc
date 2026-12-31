@@ -61,6 +61,13 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 		}
 	}
 
+	## The ids in ascending order: O(n).
+	keys : IdIndex(a) -> List(U64)
+	keys = |index| match index.tree {
+		Empty => []
+		Filled(node) => add_keys(List.with_capacity(index.count), node)
+	}
+
 	## Validate branch ordering, key separation and the exact live count. This
 	## diagnostic walk costs O(Q); only expects use it.
 	is_valid : IdIndex(a) -> Bool
@@ -101,6 +108,15 @@ find = |node, key| match node {
 	Fork(boxed) => {
 		fork = Box.unbox(boxed)
 		find(if (has_bit(key, fork.bit)) fork.right else fork.left, key)
+	}
+}
+
+add_keys : List(U64), Node(a) -> List(U64)
+add_keys = |out, node| match node {
+	Leaf(entry) => out.append(entry.key)
+	Fork(boxed) => {
+		fork = Box.unbox(boxed)
+		add_keys(add_keys(out, fork.left), fork.right)
 	}
 }
 
@@ -249,7 +265,8 @@ expect {
 			$index = $index.insert({ key, value: turn })
 			$model = $model.insert(key, turn)
 		}
-		if !$index.is_valid() or $index.len() != $model.len() {
+		in_order = $model.keys().sort_with(|a, b| if (a < b) Before else After)
+		if !$index.is_valid() or $index.len() != $model.len() or $index.keys() != in_order {
 			crash "internal: IdIndex.expect: index structure or live count differs from finite map"
 		}
 		for probe in keys.concat([42, 0x8000000000000042]) {

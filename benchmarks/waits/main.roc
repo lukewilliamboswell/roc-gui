@@ -2,6 +2,8 @@ app [grants, main] { pf: platform "../../platform/main.roc" }
 
 import pf.App
 import pf.Grants
+import pf.Signals
+import pf.SignalsUi
 import pf.System
 import pf.Tea
 import pf.TeaUi as Ui
@@ -10,7 +12,7 @@ import pf.Worker
 ## Reminders that wait for their time while a clock runs and a report is
 ## computed. Each reminder is a worker job of its own. The jobs that wait hold
 ## no thread, so 10,000 of them leave the clock and the report alone.
-Model : { many : U64, wait_ms : U64, due : U64, rung : U64, lost : U64, clock : [Stopped, Running(U64), Ended], report : [Unasked, Working, Found(U64), Lost], check : [Unchecked, Checking, Checked] }
+Model : { many : U64, wait_ms : U64, due : U64, rung : U64, lost : U64, clock : [Stopped, Running(U64), Ended], report : [Unasked, Working, Found(U64), Lost], check : [Unchecked, Checking, Checked], ticker : Bool }
 
 Msg : [
 	Remind,
@@ -18,6 +20,7 @@ Msg : [
 	Rang(Try(U64, Worker.Error([WrongContext]))),
 	StartClock,
 	StopClock,
+	ShowTicker(Bool),
 	Ticked(Try(Worker.Frame(U64), Worker.StreamError([WrongContext]))),
 	Report,
 	Reported(Try(U64, Worker.Error(Worker.Never))),
@@ -56,6 +59,36 @@ ticks = Worker.stream({
 	run!: |{}| Ok(Stream.custom(0.U64, Err(Unknown), |n| Ok((System.sleep!(20).map_ok(|_| n + 1), n + 1)))),
 })
 
+## A part of the page written with `Signals`, which has a clock of its own.
+TickerStore := [TickerStore]
+
+ticker_store = Signals.store(TickerStore.TickerStore, Signals.cell(0.U64))
+
+ticks_seen : Signals.Cell(_, U64)
+ticks_seen = ticker_store.cells()
+
+ticker : Tea.Island({}, {})
+ticker = Tea.island_store({
+	start: || ticker_store,
+	view: || SignalsUi.column(
+		{},
+		[
+			SignalsUi.text(ticks_seen.signal().map(|n| if (n < 5) "The ticker starts" else "The ticker runs"), {}),
+			Signals.watch_latest(
+				Signals.const({}),
+				|_| [ticks.ask({})],
+				Signals.react(
+					|_, answer| match answer {
+						Ok(Updates(numbers)) => [ticks_seen.set(numbers.last() ?? 0)]
+						_ => []
+					},
+				),
+			),
+		],
+	),
+	on_props: Signals.handle(|_| []),
+})
+
 ## Count the primes below a limit, one division at a time.
 report : Worker.Task(U64, U64, Worker.Never)
 report = Worker.task({
@@ -88,7 +121,7 @@ broken = Worker.task({
 })
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
-init = |boot| ({ many: stored_number(boot, many_key) ?? 10_000, wait_ms: stored_number(boot, wait_key) ?? 5_000, due: 0, rung: 0, lost: 0, clock: Stopped, report: Unasked, check: Unchecked }, Tea.none())
+init = |boot| ({ many: stored_number(boot, many_key) ?? 10_000, wait_ms: stored_number(boot, wait_key) ?? 5_000, due: 0, rung: 0, lost: 0, clock: Stopped, report: Unasked, check: Unchecked, ticker: Bool.False }, Tea.none())
 
 stored_number : App.Boot, Str -> Try(U64, [Missing, BadNumStr])
 stored_number = |boot, key| U64.from_str(App.boot_storage(boot, key)?)
@@ -107,6 +140,7 @@ update = |model, msg| match msg {
 	Rang(Ok(_)) => ({ ..model, rung: model.rung + 1 }, Tea.none())
 	Rang(Err(_)) => ({ ..model, lost: model.lost + 1 }, Tea.none())
 	StartClock => ({ ..model, clock: Running(0) }, Tea.none())
+	ShowTicker(shown) => ({ ..model, ticker: shown }, Tea.none())
 	StopClock => ({ ..model, clock: Stopped }, Tea.none())
 	Ticked(Ok(Updates(numbers))) => ({ ..model, clock: Running(numbers.last() ?? 0) }, Tea.none())
 	Ticked(_) => ({ ..model, clock: Ended }, Tea.none())
@@ -166,7 +200,7 @@ view = |model| {
 		"All reminders rang"
 	}
 	Ui.window(
-		{ title: "Reminders", width: 760, height: 320, style: { bg: 0xf2efe6, fg: 0x1f1c17, padding: 32, gap: 20 } },
+		{ title: "Reminders", width: 760, height: 420, style: { bg: 0xf2efe6, fg: 0x1f1c17, padding: 32, gap: 20 } },
 		[
 			Ui.text(reminders, { style: { font_size: 24, font_weight: 600 } }),
 			Ui.text(clock, {}),
@@ -184,6 +218,11 @@ view = |model| {
 					Ui.button("Broken report", { on_press: Crash }),
 				],
 			),
-		],
+			if model.ticker {
+				Ui.button("Hide the ticker", { on_press: ShowTicker(Bool.False) })
+			} else {
+				Ui.button("Show the ticker", { on_press: ShowTicker(Bool.True) })
+			},
+		].concat(if (model.ticker) [Tea.island({ key: "ticker", props: {}, mount: ticker, on_emit: |{}| StopClock })] else []),
 	)
 }

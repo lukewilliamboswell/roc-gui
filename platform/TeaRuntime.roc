@@ -2,6 +2,7 @@ import engine.Engine
 import engine.EngineHost
 import engine.EngineMarkup
 import Boot
+import Clock
 import Effect
 import Environment
 import FileInternal
@@ -74,6 +75,8 @@ TeaRuntime := [].{
 		event : U32, U32, List(U8) -> IslandStep,
 		handles : U32, U32, List(U8), List(Box(U64)) -> IslandStep,
 		answer : U64, List(U8), List(Box(U64)) -> IslandStep,
+		close : () -> List(U8),
+		guards : Bool,
 	}
 
 	## Mount function for an embedded Signals-inside-TEA island.
@@ -484,8 +487,11 @@ LiveIsland(msg) : {
 	on_emit : List(U8) -> msg,
 }
 
-## A subscription that the program declares. One that was refused or answered
-## without the host is kept too, so it says so once and not in every turn.
+## A subscription that the program declares. It is asked for once, when the
+## program starts to declare it, and again only when it declares another kind or
+## input under the key, or stops and declares it anew. One that has ended, that
+## the host refused or that failed is `Settled`: it stays quiet for as long as it
+## is declared, as a `watch_latest` of an equal value does in `Signals`.
 ActiveSub(msg) : {
 	key : Str,
 	request : [Open(U64), Settled],
@@ -559,6 +565,9 @@ MsgCtx(msg) : {
 	handlers : Dict(U64, TeaRuntime.Handler(msg)),
 	islands : Dict(U32, LiveIsland(msg)),
 	emitted_msgs : List(msg),
+
+	## An island that guarded the window was removed.
+	guard_lost : Bool,
 }
 
 # TODO(generic-record-write)
@@ -743,8 +752,9 @@ wrap_engine_island = |driver, state, offsets, remap_state| TeaRuntime.IslandRunn
 		{ next: wrap_engine_island(driver, s1, offsets, r.state), bytes: r.bytes, emitted: r.emitted }
 	},
 	event: |node_id, handler_id, payload| {
+		known = if (node_id == StreamRemap.private_node) StreamRemap.ran_deferred(remap_state) else remap_state
 		(s1, raw, _) = (driver.event)(state, [], [], node_id, handler_id, payload)
-		r = unwrap_remap(StreamRemap.remap(remap_state, offsets, raw))
+		r = unwrap_remap(StreamRemap.remap(known, offsets, raw))
 		{ next: wrap_engine_island(driver, s1, offsets, r.state), bytes: r.bytes, emitted: r.emitted }
 	},
 	handles: |node_id, handler_id, record, blobs| {
@@ -754,17 +764,20 @@ wrap_engine_island = |driver, state, offsets, remap_state| TeaRuntime.IslandRunn
 	},
 	answer: |req_id, record, handles| {
 		(s1, raw, _) = (driver.answer)(state, [], [], req_id, record, handles)
-		r = unwrap_remap(StreamRemap.remap(remap_state, offsets, raw))
+		r = unwrap_remap(StreamRemap.remap(StreamRemap.answered(remap_state, req_id, record), offsets, raw))
 		{ next: wrap_engine_island(driver, s1, offsets, r.state), bytes: r.bytes, emitted: r.emitted }
 	},
+	close: || StreamRemap.closing(remap_state, offsets),
+	guards: StreamRemap.is_guarded(remap_state),
 }
 
 wrap_host_island : Program.Driver(st), st, StreamRemap.Offsets, StreamRemap.State -> TeaRuntime.IslandRunner
 wrap_host_island = |driver, state, offsets, remap_state| TeaRuntime.IslandRunner.{
 	push_props: |_| { next: wrap_host_island(driver, state, offsets, remap_state), bytes: [], emitted: [] },
 	event: |node_id, handler_id, payload| {
+		known = if (node_id == StreamRemap.private_node) StreamRemap.ran_deferred(remap_state) else remap_state
 		(s1, raw, _) = (driver.event)(state, [], [], node_id, handler_id, payload)
-		r = unwrap_remap(StreamRemap.remap(remap_state, offsets, raw))
+		r = unwrap_remap(StreamRemap.remap(known, offsets, raw))
 		{ next: wrap_host_island(driver, s1, offsets, r.state), bytes: r.bytes, emitted: r.emitted }
 	},
 	handles: |node_id, handler_id, record, blobs| {
@@ -775,9 +788,11 @@ wrap_host_island = |driver, state, offsets, remap_state| TeaRuntime.IslandRunner
 	answer: |req_id, record, handles| {
 		collected = (driver.collect)(state, req_id, record, handles)
 		(s1, raw, _) = (driver.settle)(collected, [], [])
-		r = unwrap_remap(StreamRemap.remap(remap_state, offsets, raw))
+		r = unwrap_remap(StreamRemap.remap(StreamRemap.answered(remap_state, req_id, record), offsets, raw))
 		{ next: wrap_host_island(driver, s1, offsets, r.state), bytes: r.bytes, emitted: r.emitted }
 	},
+	close: || StreamRemap.closing(remap_state, offsets),
+	guards: StreamRemap.is_guarded(remap_state),
 }
 
 # --- Core lifecycle ---
@@ -885,6 +900,7 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 		handlers: Dict.empty(),
 		islands: Dict.empty(),
 		emitted_msgs: [],
+		guard_lost: Bool.False,
 	}
 	(mounted0, bytes1, tx1, mctx1) = mount_node(start_bytes, start_tx, start_mctx, 0, 0, vnode0)
 	(final_model, final_mounted, final_bytes, final_tx, final_mctx, asks) =
@@ -1048,6 +1064,7 @@ apply_turn = |spec, checked, worker_names, state, st_counters, buf, wbuf, initia
 		handlers: st_handlers,
 		islands: st_islands,
 		emitted_msgs: [],
+		guard_lost: Bool.False,
 	}
 	(mounted1, bytes1, tx1, mctx1) = diff_node(diff_bytes, diff_tx, diff_mctx, 0, 0, st_mounted, vnode)
 	(model2, mounted2, bytes2, tx2, mctx2, asks) =
@@ -1219,6 +1236,7 @@ run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 		handlers: st_handlers,
 		islands: st_islands,
 		emitted_msgs: [],
+		guard_lost: Bool.False,
 	}
 	(mounted1, bytes1, tx1, mctx1) = diff_node(diff_bytes, diff_tx, diff_mctx, 0, 0, st_mounted, vnode)
 	(model2, mounted2, bytes2, tx2, mctx2, asks) =
@@ -1262,9 +1280,9 @@ Asks(msg) : {
 complete_turn : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Mounted, List(U8), DiffTx, MsgCtx(msg), Asks(msg), List(TeaRuntime.Cmd(msg)) -> (model, Mounted, List(U8), DiffTx, MsgCtx(msg), Asks(msg))
 complete_turn = |spec, checked, worker_names, model, mounted, bytes, tx, mctx, asks, cmds| {
 	if tx.has_emitted {
-		{ handlers, islands, emitted_msgs } = mctx
+		{ handlers, islands, emitted_msgs, guard_lost } = mctx
 		(next_model, more) = apply_msgs(spec, model, emitted_msgs)
-		(mounted1, bytes1, tx1, mctx1) = diff_again(bytes, { ..tx, has_emitted: Bool.False }, { handlers, islands, emitted_msgs: [] }, mounted, (spec.view)(next_model))
+		(mounted1, bytes1, tx1, mctx1) = diff_again(bytes, { ..tx, has_emitted: Bool.False }, { handlers, islands, emitted_msgs: [], guard_lost }, mounted, (spec.view)(next_model))
 		return complete_turn(spec, checked, worker_names, next_model, mounted1, bytes1, tx1, mctx1, asks, cmds.concat(more))
 	}
 	{ next_req_id, pending, subs, guard_on } = asks
@@ -1282,7 +1300,13 @@ complete_turn = |spec, checked, worker_names, model, mounted, bytes, tx, mctx, a
 	tx1 = { ..tx, counters: enc.counters }
 	asks1 = { next_req_id: req1, pending, subs: subs1, guard_on: guard1 }
 	if msgs.is_empty() {
-		return (model, mounted, enc.bytes, tx1, mctx, asks1)
+		if !mctx.guard_lost {
+			return (model, mounted, enc.bytes, tx1, mctx, asks1)
+		}
+		# The window has one guard. The program or another island may still want it.
+		wanted = guard1 or mctx.islands.values().any(|isl| isl.runner.guards)
+		guarded = emit_guard(enc, wanted)
+		return (model, mounted, guarded.bytes, { ..tx1, counters: guarded.counters }, mctx, asks1)
 	}
 	(next_model, more) = apply_msgs(spec, model, msgs)
 	(mounted2, bytes2, tx2, mctx2) = diff_again(enc.bytes, tx1, mctx, mounted, (spec.view)(next_model))
@@ -1433,7 +1457,7 @@ listener_shapes = |listeners| listeners.map(|l| { event: l.event, kind: l.kind, 
 
 insert_mounted_handlers : MsgCtx(msg), U32, List(MountedListener), List(TeaRuntime.Listener(msg)) -> MsgCtx(msg)
 insert_mounted_handlers = |mctx, id, mounted_listeners, listeners| {
-	{ handlers, islands, emitted_msgs } = mctx
+	{ handlers, islands, emitted_msgs, guard_lost } = mctx
 	var $h = handlers
 	var $i = 0.U64
 	while $i < mounted_listeners.len() {
@@ -1442,7 +1466,7 @@ insert_mounted_handlers = |mctx, id, mounted_listeners, listeners| {
 		$h = $h.insert(pack_handler_key(id, ml.handler_id), l.handler)
 		$i = $i + 1
 	}
-	{ handlers: $h, islands, emitted_msgs }
+	{ handlers: $h, islands, emitted_msgs, guard_lost }
 }
 
 # TODO(dict-remove-retains-values)
@@ -1457,7 +1481,7 @@ drop_focus_key = |focus_map, name| focus_map.update(name, |_| Err(Missing))
 
 remove_mounted_handlers : MsgCtx(msg), U32, List(MountedListener) -> MsgCtx(msg)
 remove_mounted_handlers = |mctx, id, listeners| {
-	{ handlers, islands, emitted_msgs } = mctx
+	{ handlers, islands, emitted_msgs, guard_lost } = mctx
 	var $h = handlers
 	var $i = 0.U64
 	while $i < listeners.len() {
@@ -1465,12 +1489,12 @@ remove_mounted_handlers = |mctx, id, listeners| {
 		$h = drop_handler_key($h, pack_handler_key(id, l.handler_id))
 		$i = $i + 1
 	}
-	{ handlers: $h, islands, emitted_msgs }
+	{ handlers: $h, islands, emitted_msgs, guard_lost }
 }
 
 replace_mounted_handlers : MsgCtx(msg), U32, List(MountedListener), List(MountedListener), List(TeaRuntime.Listener(msg)) -> MsgCtx(msg)
 replace_mounted_handlers = |mctx, id, old_listeners, new_mounted, new_listeners| {
-	{ handlers, islands, emitted_msgs } = mctx
+	{ handlers, islands, emitted_msgs, guard_lost } = mctx
 	var $h = handlers
 	var $oi = 0.U64
 	while $oi < old_listeners.len() {
@@ -1485,7 +1509,7 @@ replace_mounted_handlers = |mctx, id, old_listeners, new_mounted, new_listeners|
 		$h = $h.insert(pack_handler_key(id, ml.handler_id), nl.handler)
 		$i = $i + 1
 	}
-	{ handlers: $h, islands, emitted_msgs }
+	{ handlers: $h, islands, emitted_msgs, guard_lost }
 }
 
 ## Monomorphic `DiffTx` operations (zero open type parameters) with direct
@@ -1719,11 +1743,12 @@ mount_island = |bytes, tx, mctx, parent_id, before_id, { key, props, mount, on_e
 	live : LiveIsland(msg)
 	live = { slot, offsets, runner: step.next, on_emit }
 	new_msgs = step.emitted.map(on_emit)
-	{ handlers, islands, emitted_msgs } = mctx
+	{ handlers, islands, emitted_msgs, guard_lost } = mctx
 	next_mctx = {
 		handlers,
 		islands: islands.insert(slot, live),
 		emitted_msgs: if (new_msgs.is_empty()) emitted_msgs else emitted_msgs.concat(new_msgs),
+		guard_lost,
 	}
 	(
 		MIsland({ id, slot, key, props }),
@@ -1735,32 +1760,43 @@ mount_island = |bytes, tx, mctx, parent_id, before_id, { key, props, mount, on_e
 
 remove_mounted : List(U8), DiffTx, MsgCtx(msg), Mounted -> (List(U8), DiffTx, MsgCtx(msg))
 remove_mounted = |bytes, tx, mctx, node| {
-	(tx1, mctx1) = drop_mounted_state(tx, mctx, node)
-	(b1, tx2) = tx_emit_remove(bytes, tx1, mounted_id(node))
-	(b1, tx2, mctx1)
+	(b1, tx1, mctx1) = drop_mounted_state(bytes, tx, mctx, node)
+	(b2, tx2) = tx_emit_remove(b1, tx1, mounted_id(node))
+	(b2, tx2, mctx1)
 }
 
-drop_mounted_state : DiffTx, MsgCtx(msg), Mounted -> (DiffTx, MsgCtx(msg))
-drop_mounted_state = |tx, mctx, node| match node {
-	MText(_) | MEmpty(_) => (tx, mctx)
-	MLazy({ inner, .. }) => drop_mounted_state(tx, mctx, inner)
+## Forget what a node and those inside it had. An island ends what the host does
+## for it, before its nodes go. What it said until then is still delivered.
+drop_mounted_state : List(U8), DiffTx, MsgCtx(msg), Mounted -> (List(U8), DiffTx, MsgCtx(msg))
+drop_mounted_state = |bytes, tx, mctx, node| match node {
+	MText(_) | MEmpty(_) => (bytes, tx, mctx)
+	MLazy({ inner, .. }) => drop_mounted_state(bytes, tx, mctx, inner)
 	MIsland({ slot, .. }) => {
-		{ handlers, islands, emitted_msgs } = mctx
-		(tx, { handlers, islands: drop_island_slot(islands, slot), emitted_msgs })
+		{ handlers, islands, emitted_msgs, guard_lost } = mctx
+		match islands.get(slot) {
+			Err(KeyNotFound) => (bytes, tx, { handlers, islands, emitted_msgs, guard_lost })
+			Ok(isl) => (
+				bytes.concat((isl.runner.close)()),
+				tx,
+				{ handlers, islands: drop_island_slot(islands, slot), emitted_msgs, guard_lost: guard_lost or isl.runner.guards },
+			)
+		}
 	}
 	MElem({ id, listeners, focus_name, children, .. }) => {
 		mctx1 = if (listeners.is_empty()) mctx else remove_mounted_handlers(mctx, id, listeners)
+		var $cur_bytes = bytes
 		var $cur_tx = tx_drop_focus(tx, id, focus_name)
 		var $cur_mctx = mctx1
 		var $ci = 0.U64
 		while $ci < children.len() {
 			child = children.get($ci) ?? crash "internal: drop_mounted_state child"
-			(ntx, nmc) = drop_mounted_state($cur_tx, $cur_mctx, child)
-			$cur_tx = ntx
-			$cur_mctx = nmc
+			(next_b, next_tx, next_mc) = drop_mounted_state($cur_bytes, $cur_tx, $cur_mctx, child)
+			$cur_bytes = next_b
+			$cur_tx = next_tx
+			$cur_mctx = next_mc
 			$ci = $ci + 1
 		}
-		($cur_tx, $cur_mctx)
+		($cur_bytes, $cur_tx, $cur_mctx)
 	}
 }
 
@@ -1803,15 +1839,15 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 			(MLazy({ key: new_key, inner: next_inner }), b1, tx1, mctx1)
 		}
 	(MIsland(old), TeaRuntime.VNode.Island(new)) if old.key == new.key => {
-		{ handlers, islands, emitted_msgs } = mctx
+		{ handlers, islands, emitted_msgs, guard_lost } = mctx
 		match islands.get(old.slot) {
 			Err(KeyNotFound) => {
-				(b1, tx1, mctx1) = remove_mounted(bytes, tx, { handlers, islands, emitted_msgs }, old_node)
+				(b1, tx1, mctx1) = remove_mounted(bytes, tx, { handlers, islands, emitted_msgs, guard_lost }, old_node)
 				mount_node(b1, tx1, mctx1, parent_id, next_sibling_id, new_node)
 			}
 			Ok(isl) => {
 				if old.props == new.props {
-					(old_node, bytes, tx, { handlers, islands: islands.insert(old.slot, { ..isl, on_emit: new.on_emit }), emitted_msgs })
+					(old_node, bytes, tx, { handlers, islands: islands.insert(old.slot, { ..isl, on_emit: new.on_emit }), emitted_msgs, guard_lost })
 				} else {
 					step = (isl.runner.push_props)(new.props)
 					new_msgs = step.emitted.map(new.on_emit)
@@ -1823,6 +1859,7 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 							handlers,
 							islands: islands.insert(old.slot, { ..isl, runner: step.next, on_emit: new.on_emit }),
 							emitted_msgs: if (new_msgs.is_empty()) emitted_msgs else emitted_msgs.concat(new_msgs),
+							guard_lost,
 						},
 					)
 				}
@@ -2813,25 +2850,13 @@ find_active_sub_by_key = |subs, key| {
 	Err(NotFound)
 }
 
+## The subscription of a request. The last answer settles it.
 take_active_sub : List(ActiveSub(msg)), U64, Bool -> [Found(ActiveSub(msg), List(ActiveSub(msg))), Missing]
-take_active_sub = |subs, req_id, is_last| {
-	var $i = 0.U64
-	while $i < subs.len() {
-		match subs.get($i) {
-			Ok(entry) if entry.request == Open(req_id) => {
-				rest = if is_last {
-					subs.take_first($i).concat(subs.drop_first($i + 1))
-				} else {
-					subs
-				}
-				return Found(entry, rest)
-			}
-			_ => {}
-		}
-		$i = $i + 1
+take_active_sub = |subs, req_id, is_last|
+	match subs.find_first(|entry| entry.request == Open(req_id)) {
+		Err(_) => Missing
+		Ok(entry) => Found(entry, if (is_last) subs.map(|one| if (one.request == Open(req_id)) { ..one, request: Settled } else one) else subs)
 	}
-	Missing
-}
 
 # --- Inbound payload decoders (mirroring roc-signals Core.roc byte-for-byte) ---
 
@@ -4113,8 +4138,134 @@ expect {
 	(s1, b1, w1) = (d.event)(s0, b0, w0, StreamRemap.private_node, 0, task(2))
 	second = Str.from_utf8_lossy(b1).contains("ready") and has_opcode_bytes(b1, ServiceWire.put_u32([], 2 * island_node_stride + 1))
 	(s2, b2, w2) = (d.event)(s1, b1, w1, 1, 1, [])
+	# The host still has the first island's task, and has run the second's.
+	taken_back = |slot| has_opcode_bytes(b2, ServiceWire.put_u64([31, 0], slot * island_req_stride + 1))
+	first_only = taken_back(1) and !taken_back(2)
 	(_, b3, _) = (d.event)(s2, b2, w2, StreamRemap.private_node, 0, task(1))
-	both and second and b3.is_empty()
+	both and second and first_only and b3.is_empty()
+}
+
+## Removing an island ends its requests, before its nodes go: removed itself,
+## with what it is in, or for another that takes its place. An answer that comes
+## afterwards is let go.
+expect {
+	raw_island = EngineHost.program_raw(
+		{},
+		|_| Engine.element("gui-column", [], [47, 48].map(|ms| Engine.watch_latest(Engine.const({}), |_| [Clock.interval(ms)], Engine.ignore({})))),
+	)
+	mount = TeaRuntime.island_from_engine(raw_island)
+	ticking = |key| TeaRuntime.island_raw({ key, props: [], mount, on_emit: |_| Bare })
+	prog = |first, second| TeaRuntime.program({
+		props: {},
+		init: |_| (first, TeaRuntime.none()),
+		update: |_, _| (second, TeaRuntime.none()),
+		view: |shape| t_elem(
+			"gui-column",
+			NoKey,
+			[],
+			[],
+			[{ event: "next", kind: 0, policies: 0, handler: Tap(Bare) }],
+			Unnamed,
+			match shape {
+				Bare => []
+				Keyed(key) => [ticking(key)]
+				Nested => [t_elem("gui-row", NoKey, [], [], [], Unnamed, [ticking("a")])]
+			},
+		),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	cancel = |id| ServiceWire.put_u64([14], island_req_stride + id)
+	# One of the two has ended before.
+	ends = |first, second| {
+		d = Program.driver(prog(first, second))
+		(s0, b0, w0) = (d.init)([])
+		(s1, b1, w1) = (d.settle)((d.collect)(s0, island_req_stride + 1, [32, 1, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0], []), b0, w0)
+		(s2, b2, w2) = (d.event)(s1, b1, w1, 1, 1, [])
+		tick = [32, 0, 5, 0, 0, 0, 0, 0, 8, 0, 0, 0].concat(List.repeat(1, 8))
+		(_, b3, _) = (d.settle)((d.collect)(s2, island_req_stride + 2, tick, []), b2, w2)
+		{ batch: b2, quiet: b3.is_empty() }
+	}
+	removal = |id| cancel(2).concat(ServiceWire.put_u32([5], id))
+	runs = [ends(Keyed("a"), Bare), ends(Nested, Bare), ends(Keyed("a"), Keyed("b"))]
+	runs.all(|run| run.quiet and has_opcode_bytes(run.batch, removal(2)) and !has_opcode_bytes(run.batch, cancel(1)))
+		and has_opcode_bytes(runs.get(2)?.batch, ServiceWire.put_u64([32], 2 * island_req_stride + 1))
+}
+
+## What an island said in the turn that removes it is delivered, all of it and
+## in order, also when the first of it is what removes the island.
+expect {
+	emits = |payload| Effect.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
+	raw_island = EngineHost.program_raw_store(
+		{},
+		|_| {
+			start: island_test_store.sending([
+				island_test_cells.emit.sent_by(Engine.on_post(|said| [Engine.command(emits(said.to_utf8()))], Engine.ignore({}))),
+			]),
+			view: Engine.element("gui-button", [Engine.on_click(Engine.handle(|_| [island_test_cells.emit.post("close"), island_test_cells.emit.post("bye")]))], []),
+		},
+	)
+	mount = TeaRuntime.island_from_engine(raw_island)
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ([], TeaRuntime.none()),
+		update: |said, more| (said.append(more), TeaRuntime.none()),
+		view: |said| t_elem("gui-column", NoKey, [], [], [], Unnamed, if (said.contains("close")) [] else [TeaRuntime.island_raw({ key: "i", props: [], mount, on_emit: |bytes| Str.from_utf8_lossy(bytes) })]),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(s1, _, _) = (d.event)(s0, b0, w0, island_node_stride + 1, 0, [0, 0])
+	Box.unbox(s1.model) == ["close", "bye"] and s1.islands.is_empty()
+}
+
+## An island that is removed lets go of the window, unless the program or
+## another island guards it too.
+expect {
+	mount = TeaRuntime.island_from_engine(EngineHost.program_raw({}, |_| Engine.element("gui-column", [], [Engine.guard_leave(Engine.const(Bool.True))])))
+	after = |own, kept| {
+		prog = TeaRuntime.program({
+			props: {},
+			init: |_| (["a"].concat(kept), TeaRuntime.none()),
+			update: |_, _| (kept, TeaRuntime.none()),
+			view: |keys| t_elem("gui-column", NoKey, [], [], [{ event: "next", kind: 0, policies: 0, handler: Tap({}) }], Unnamed, keys.map(|key| TeaRuntime.island_raw({ key, props: [], mount, on_emit: |_| {} }))),
+			subscriptions: |_| TeaRuntime.guard_leave(own),
+		})
+		d = Program.driver(prog)
+		(s0, b0, w0) = (d.init)([])
+		(_, b1, _) = (d.event)(s0, b0, w0, 1, 1, [])
+		b1.take_last(2)
+	}
+	after(Bool.False, []) == [25, 0] and after(Bool.True, []) == [25, 1] and after(Bool.False, ["b"]) == [25, 1]
+}
+
+## A subscription that the host ends is not asked for again while the program
+## declares it, and is when the program changes it or declares it anew.
+expect {
+	listen = |ms| TeaRuntime.listen("clock", Clock.interval(ms), |_| Same)
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ({ on: Every(50), turns: 0.U64 }, TeaRuntime.none()),
+		update: |m, msg| match msg {
+			Same => ({ ..m, turns: m.turns + 1 }, TeaRuntime.none())
+			Set(on) => ({ ..m, on }, TeaRuntime.none())
+		},
+		view: |_| t_elem("gui-column", NoKey, [], [], [Every(50), Every(60), Off].map(|on| { event: "set", kind: 0, policies: 0, handler: Tap(Set(on)) }), Unnamed, []),
+		subscriptions: |m| match m.on {
+			Off => TeaRuntime.no_sub()
+			Every(ms) => listen(ms)
+		},
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(s1, b1, w1) = (d.settle)((d.collect)(s0, 1, [32, 1, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0], []), b0, w0)
+	(s2, b2, w2) = (d.event)(s1, b1, w1, 1, 1, [])
+	(s3, b3, w3) = (d.event)(s2, b2, w2, 1, 2, [])
+	(s4, b4, w4) = (d.settle)((d.collect)(s3, 2, [32, 1, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0], []), b3, w3)
+	(s5, b5, w5) = (d.event)(s4, b4, w4, 1, 3, [])
+	(s6, _, _) = (d.event)(s5, b5, w5, 1, 2, [])
+	Box.unbox(s1.model).turns == 1
+		and [s0, s1, s2, s3, s4, s5, s6].map(|s| s.counters.fx_issued) == [1, 1, 1, 2, 2, 2, 3]
+		and s6.counters.fx_cancelled == 0
 }
 
 ## A page transition is one command at the end of a marked batch, however many
