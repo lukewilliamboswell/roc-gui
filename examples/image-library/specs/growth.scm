@@ -1,12 +1,12 @@
 (test "a folder of many pictures reads those in sight"
-  (setup (sizes 100 400 1600))
+  (setup (sizes 400 1600 6400))
   (steps
     (copy-file "fixture/day.png" "p/picture-#.png" :times size)
     (press "primary+o")
     (folder "p")
     (await (within (button "picture-1.png") (image)))
-    ; The names are read and sorted, and a screen of pictures.
-    (expect-growth linear)
+    ; One job lists the folder, and one reads each row near the window.
+    (expect-work (jobs = 17))
     (press "ArrowRight")
     (press "ArrowRight")
     ; The next one is found among all.
@@ -15,4 +15,11 @@
     (await (image "picture-10.png"))
     (expect-growth linear)
     (click (checkbox "Gray"))
-    (expect-growth constant)))
+    (expect-growth constant)
+    (press "primary+f")
+    (type "picture-77.")
+    (expect-visible (text "1 picture"))
+    ; Every name is read, sorted and compared, and one picture is shown.
+    (click (button "Read again"))
+    (await (within (button "picture-77.png") (image)))
+    (expect-growth linear)))
