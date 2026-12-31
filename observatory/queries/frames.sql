@@ -16,7 +16,7 @@ SELECT f.id AS frame, ROUND(f.start_ns / 1e6, 2) AS at_ms,
        ROUND(f.layout_request_ns / 1e6, 3) AS layout_request_ms,
        ROUND(f.prepaint_ns / 1e6, 3) AS prepaint_ms,
        ROUND(f.paint_ns / 1e6, 3) AS paint_ms,
-       m.elements, f.views, f.parts, COALESCE(c.ticks, 'the window') AS caused_by
+       COALESCE(m.elements, 0) AS elements, f.views, f.parts, COALESCE(c.ticks, 'the window') AS caused_by
 FROM frames AS f
 LEFT JOIN made AS m ON m.frame_id = f.id
 LEFT JOIN causes AS c ON c.frame_id = f.id
