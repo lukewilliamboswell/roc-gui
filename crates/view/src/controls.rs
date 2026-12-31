@@ -572,7 +572,13 @@ impl Draw<'_> {
                         shared.say(key, "close", Say::Word(word.clone()), window, cx);
                     }
                 });
-                self.grip((tab, 1), None, Some(CursorStyle::PointingHand), pressed, cross)
+                self.grip(
+                    (tab, 1),
+                    None,
+                    Some(CursorStyle::PointingHand),
+                    pressed,
+                    cross,
+                )
             });
             let mut face = div()
                 .id(ElementId::Integer(tab as u64))
@@ -770,10 +776,11 @@ impl Draw<'_> {
             .grayscale(node.attr("grayscale").is_some())
             .max_w_full()
             .max_h_full();
-        if node.attr("width").is_some() || node.attr("grow").is_some() {
+        let grows = node.attr("grow").is_some();
+        if grows || node.attr("width").is_some() {
             shown = shown.w_full();
         }
-        if node.attr("height").is_some() {
+        if grows || node.attr("height").is_some() {
             shown = shown.h_full();
         }
         if let Some(radius) = node.attr("radius").and_then(look::number) {
