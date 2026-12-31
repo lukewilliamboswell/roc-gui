@@ -182,7 +182,7 @@ update = |model, msg| match msg {
 		Err(problem) => (failed(model, problem), Tea.none())
 	}
 	Spanned(answer) => match answer {
-		Ok(read) => ({ ..learned(model, read), span: Timeline.read(tables_of(read)), page: { ..model.page, waits: Bool.False, problem: "" } }, Tea.none())
+		Ok(read) => ({ ..learned(model, read), span: Timeline.read(tables_of(read)), page: { ..model.page, waits: Bool.False, problem: "", version: model.page.version + 1 } }, Tea.none())
 		Err(problem) => (failed(model, problem), Tea.none())
 	}
 	Momented(at, answer) => match answer {
@@ -523,30 +523,40 @@ timeline = |model| {
 	Ui.column(
 		{ key: Key("timeline"), style: { grow: Bool.True, gap: 8 } },
 		[
-			Ui.canvas(
-				Timeline.shapes(model.span, { width: model.width, chosen: model.chosen }),
-				{
-					label: "Work over time",
-					on_size: Handled(|{ width, .. }| Wide(width)),
-					on_hover: Handled(
-						|hover| Hover(
-							match hover {
-								Over({ x, y, .. }) => match bar_at(x, y) {
-									Bar(bar) => Timeline.words(bar)
-									Nothing => ""
-								}
-								Left => ""
-							},
-						),
+			Ui.stack(
+				{ style: { width: Fill, height: Px(Timeline.height) } },
+				[
+					Tea.lazy(
+						"bars ${model.page.version.to_str()} ${model.width.to_str()}",
+						|| Ui.canvas(Timeline.shapes(model.span, model.width), { label: "Work over time", style: { width: Fill, height: Px(Timeline.height) } }),
 					),
-					on_pointer: Handled(
-						|{ phase, x, y, .. }| match (phase, bar_at(x, y)) {
-							(Down, Bar(bar)) => Choose({ what: bar.what, id: bar.id }, Timeline.middle(model.span, bar.stretch))
-							_ => Hover("")
+					# Over the bars lies what follows the pointer and the choice.
+					Ui.canvas(
+						Timeline.mark(model.span, { width: model.width, chosen: model.chosen }),
+						{
+							label: "The chosen moment",
+							on_size: Handled(|{ width, .. }| Wide(width)),
+							on_hover: Handled(
+								|hover| Hover(
+									match hover {
+										Over({ x, y, .. }) => match bar_at(x, y) {
+											Bar(bar) => Timeline.words(bar)
+											Nothing => ""
+										}
+										Left => ""
+									},
+								),
+							),
+							on_pointer: Handled(
+								|{ phase, x, y, .. }| match (phase, bar_at(x, y)) {
+									(Down, Bar(bar)) => Choose({ what: bar.what, id: bar.id }, Timeline.middle(model.span, bar.stretch))
+									_ => Hover("")
+								},
+							),
+							style: { width: Fill, height: Px(Timeline.height) },
 						},
 					),
-					style: { width: Fill, height: Px(Timeline.height) },
-				},
+				],
 			),
 			Ui.row(
 				{ style: { align: Center } },
