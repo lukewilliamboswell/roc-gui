@@ -252,3 +252,31 @@ fn the_program_goes_with_its_window() {
     cx.run_until_parked();
     assert_eq!(std::rc::Rc::strong_count(&heard), 1);
 }
+
+/// A wide list in a scroll across: a wheel that turns down moves the list and
+/// leaves its columns where they are.
+#[test]
+fn a_wheel_down_does_not_scroll_across() {
+    let mut mount = Commands::new();
+    mount
+        .element(1, 0, 0, "gui-window")
+        .element(2, 1, 0, "gui-scroll")
+        .attr(2, "axis", Some("across"))
+        .attr(2, "grow", Some("true"))
+        .element(3, 2, 0, "gui-list")
+        .attr(3, "min-width", Some("4000"))
+        .attr(3, "height", Some("fill"));
+    for id in 10..60 {
+        mount
+            .element(id, 3, 0, "gui-row")
+            .attr(id, "height", Some("40"));
+    }
+    let mut bench = Bench::new(&mount, |_, _, _| Commands::new());
+    bench.draw();
+    let before = bench.place(12).unwrap();
+    bench.wheel(point(px(50.), px(50.)), 40.);
+    bench.draw();
+    let after = bench.place(12).unwrap();
+    assert_eq!(after.origin.x, before.origin.x);
+    assert!(after.origin.y < before.origin.y);
+}

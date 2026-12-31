@@ -50,6 +50,9 @@ impl Draw<'_> {
         }
         if down {
             view = view.overflow_y_scroll();
+        } else {
+            // A wheel that turns down belongs to what is inside or around it.
+            view = view.restrict_scroll_to_axis();
         }
         let children = node
             .children
