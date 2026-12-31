@@ -403,6 +403,16 @@ impl AppView {
             }
         }
         self.follow_dialogs(tree, &changes, window, cx);
+        // GPUI tells of a lost focus once for a focus that a frame has shown.
+        // A control can take the focus and lose it again between two frames.
+        let holds = |key: &Key| {
+            (shared.focus.borrow().get(key)).is_some_and(|handle| handle.is_focused(window))
+        };
+        let off = |key: &&Key| !semantics::enabled(tree.node(**key));
+        let unable = changes.changed.iter().filter(off);
+        if changes.removed.iter().chain(unable).any(holds) {
+            window.focus(&shared.rest, cx);
+        }
         for &key in &changes.removed {
             shared.forget(key);
         }

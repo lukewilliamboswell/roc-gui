@@ -68,6 +68,33 @@ fn a_shortcut_works_after_the_focused_control_is_gone() {
     assert_eq!(heard(&bench), [30, 40]);
 }
 
+/// Two controls take the focus and are disabled before a frame shows either.
+#[test]
+fn a_shortcut_works_after_the_focused_control_is_disabled() {
+    let mut bench = Bench::new(&page("pa-----1:x"), |_, handler, _| {
+        let mut out = Commands::new();
+        if handler < 40 {
+            out.attr(handler, "enabled", Some("false"));
+        }
+        out
+    });
+    bench
+        .window
+        .update(&mut bench.cx, |view, window, cx| {
+            for id in [10, 30] {
+                let key = view.session().borrow().tree().key(id).unwrap();
+                view.focus_key(key, window, cx);
+                let said = view.session().borrow_mut().event(id, id, &[0]);
+                view.settle(said, window, cx);
+            }
+        })
+        .unwrap();
+    bench.draw();
+    assert_eq!(bench.focused(), None);
+    bench.press("x");
+    assert_eq!(heard(&bench), [10, 30, 40]);
+}
+
 #[test]
 fn tab_moves_through_the_enabled_controls_and_around() {
     let mut bench = bench(false, "pa-----1:x");
