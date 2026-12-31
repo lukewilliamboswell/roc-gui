@@ -471,8 +471,9 @@ impl Call<'_> {
             return Ok(Err(Bad::Answer(vec![167, 0, 0, 0, 0, 0])));
         }
         let slot = Arc::new(Mutex::new(None));
-        let Some(token) = self.attempt.instance.mint(&PROGRAMS, Handle(slot.clone())) else {
-            return Ok(Err(Bad::Answer(numbered(165, MOST_IN_A_JOB.into()))));
+        let token = match self.attempt.mint(&PROGRAMS, Handle(slot.clone()))? {
+            Ok(token) => token,
+            Err(limit) => return Ok(Err(Bad::Answer(numbered(165, limit.into())))),
         };
         Ok(match blocking::run(move || order.start(has_input))? {
             Ok(program) => {

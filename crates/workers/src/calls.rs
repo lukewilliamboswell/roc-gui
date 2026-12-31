@@ -53,7 +53,7 @@ pub fn in_job<R>(f: impl FnOnce(&Call<'_>) -> Result<R, Stopped>) -> Option<R> {
             .downcast_ref::<Attempt>()
             .expect("the program's code runs only in attempts");
         let result = f(&Call { attempt });
-        attempt.instance.publish();
+        attempt.publish();
         result
     })
 }
@@ -101,13 +101,15 @@ impl Call<'_> {
         self.attempt.is_preparing.load(Ordering::Relaxed)
     }
 
-    /// Open a handle for the job, or answer `None` when it has too many.
+    /// Open a handle for the job, or answer `None` when it has too many. That is
+    /// also the answer to a job that is being stopped, which then ends with the
+    /// call. The call must have looked up all that it names.
     pub fn open_handle<T: Destroy + 'static>(
         &self,
         table: &KindTable<T>,
         resource: T,
     ) -> Option<Token> {
-        self.attempt.instance.mint(table, resource)
+        self.attempt.mint(table, resource).ok()?.ok()
     }
 
     /// Give up a handle that the job never got.
@@ -145,6 +147,8 @@ impl Call<'_> {
         if self.is_preparing() {
             return Ok(NOT_IN_A_TASK);
         }
+        // It names nothing, and may take long.
+        self.attempt.publish();
         job::sleep(Duration::from_millis(ms))?;
         Ok(0)
     }
@@ -208,6 +212,8 @@ impl Call<'_> {
         let Some(updates) = &self.attempt.updates else {
             return Ok(144);
         };
+        // As for a sleep.
+        self.attempt.publish();
         Ok(match updates.emit(update)? {
             Ok(()) => 0,
             Err(crate::updates::TooLarge) => 145,
@@ -349,7 +355,7 @@ impl Call<'_> {
 
     /// A fresh handle, or `None` when the job has too many.
     pub fn mint(&self) -> Option<Token> {
-        self.attempt.instance.mint(&FILES, Held::Nothing)
+        self.open_handle(&FILES, Held::Nothing)
     }
 
     /// Make a fresh handle a builder. False when it is none.

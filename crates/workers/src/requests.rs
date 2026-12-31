@@ -9,7 +9,7 @@ use crate::files::{self, FILES, Held, Part};
 use crate::grants::Grants;
 use crate::handles::{Ledger, OwnerLedger, exclusive, heap, new_owner, register};
 use crate::heap::Heap;
-use crate::job::{Ended, Failure, Spent, Work};
+use crate::job::{self, Ended, Failure, Spent, Stopped, Work};
 use crate::lock;
 use crate::pool::{Pool, Terms};
 pub use crate::question::KINDS;
@@ -20,7 +20,7 @@ use crate::question::{
 use crate::service::{Answer, Outbox, Service};
 use crate::updates::{Report, Updates};
 use roc_gui_handles::slot::{Destroy, Owner, Sharing};
-use roc_gui_handles::table::KindTable;
+use roc_gui_handles::table::{KindTable, Refused};
 use roc_gui_handles::token::{Kind, Token};
 use roc_gui_observe::{Job as JobRow, Recorder};
 use roc_gui_wire::batch::Call;
@@ -291,8 +291,8 @@ impl Workers {
             let mut handles = Vec::with_capacity(files.len());
             for file in files {
                 match instance.mint(&FILES, Held::File(file.clone())) {
-                    Some(token) => handles.push(token),
-                    None => return Ok(Err(Failure::TooManyHandles)),
+                    Ok(token) => handles.push(token),
+                    Err(_) => return Ok(Err(Failure::TooManyHandles)),
                 }
             }
             prepare = Some((payload, handles));
@@ -524,15 +524,14 @@ impl Instance {
         }
     }
 
-    /// Open a handle, or answer `None` when it has too many.
-    pub(crate) fn mint<T: Destroy + 'static>(
+    fn mint<T: Destroy + 'static>(
         &self,
         table: &KindTable<T>,
         resource: T,
-    ) -> Option<Token> {
-        let token = table.mint(self.owner, resource).ok()?;
+    ) -> Result<Token, Refused<T>> {
+        let token = table.mint(self.owner, resource)?;
         lock(&self.ledger).minted(token.slot_ref());
-        Some(token)
+        Ok(token)
     }
 
     /// Take the page's handles. When one can't be taken, none is.
@@ -591,18 +590,6 @@ impl Instance {
         // SAFETY: as said, and a closed instance never gets another job.
         unsafe { self.heap.sweep() };
         lock(&self.ledger).retire_all();
-    }
-
-    /// Close what the job has dropped, but not its files: Roc drops a file's
-    /// box before the last call that reads it.
-    pub(crate) fn publish(&self) {
-        if heap().job_drops_pending() {
-            for &slot in lock(&self.ledger).entries() {
-                if slot.kind != files::KIND {
-                    heap().publish(slot);
-                }
-            }
-        }
     }
 }
 
@@ -710,6 +697,30 @@ impl Work for Attempt {
 }
 
 impl Attempt {
+    /// Give up the handles that the running job has dropped. Roc drops one as
+    /// soon as the call that names it last begins, so that call has looked its
+    /// tokens up by now.
+    pub(crate) fn publish(&self) {
+        // An ask names a builder that only the wait after it looks up.
+        if lock(&self.asked).is_none() && job::take_drops() {
+            lock(&self.instance.ledger).publish();
+        }
+    }
+
+    /// Open a handle for the running job. The error is the limit that the job or
+    /// the application has reached. The call must have looked up all that it
+    /// names.
+    pub(crate) fn mint<T: Destroy + 'static>(
+        &self,
+        table: &KindTable<T>,
+        resource: T,
+    ) -> Result<Result<Token, u32>, Stopped> {
+        Ok(match self.instance.mint(table, resource) {
+            Ok(token) => Ok(token),
+            Err(Refused::AtCap { limit, .. }) => Err(limit),
+        })
+    }
+
     fn record(&self, ended: Ended, spent: Spent) {
         let recorder = &self.central.recorder;
         let (Some(asked_ns), Some(ended_ns)) = (self.asked_ns, recorder.now()) else {
