@@ -10,7 +10,6 @@
 
 use crate::storage::LONGEST_KEY;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use std::fs::File;
 use std::io::{self, Write};
@@ -112,7 +111,10 @@ impl Folder {
     /// Open the folder at a path that the host or the person chose. Links on
     /// the way are followed.
     pub fn at(path: &Path) -> io::Result<Self> {
-        Dir::open_ambient_dir(path, ambient_authority()).map(Self)
+        #[cfg(windows)]
+        return windows::open(path).map(Self);
+        #[cfg(not(windows))]
+        Dir::open_ambient_dir(path, cap_std::ambient_authority()).map(Self)
     }
 
     /// Open a folder that only the user can enter, and make it when it is
@@ -168,7 +170,10 @@ impl Folder {
     /// Open a folder below this one.
     pub fn open_folder(&self, path: &str) -> Result<Self, Refusal> {
         let (holder, name) = self.holder(path)?;
-        open_folder(holder.as_ref().unwrap_or(&self.0), name).map(Self)
+        let folder = open_folder(holder.as_ref().unwrap_or(&self.0), name)?;
+        #[cfg(windows)]
+        let folder = windows::let_go(folder).map_err(|error| Refusal::of(&error))?;
+        Ok(Self(folder))
     }
 
     /// Replace the file `name` with one that `fill` writes. It is on the disk
@@ -258,6 +263,65 @@ fn open_file(dir: &Dir, name: &str) -> Result<File, Refusal> {
         Ok(facts) if facts.is_file() => Ok(file),
         Ok(_) => Err(Refusal::NotAFile),
         Err(error) => Err(Refusal::of(&error)),
+    }
+}
+
+/// A folder that is held for long must not keep others from renaming or removing
+/// it. Elsewhere it never does, and on Windows whoever opens it has to say so.
+#[cfg(windows)]
+mod windows {
+    use cap_std::fs::Dir;
+    use roc_gui_workers::files::identity;
+    use std::ffi::OsString;
+    use std::fs::File;
+    use std::io;
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::{Path, PathBuf};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, GetFinalPathNameByHandleW,
+    };
+
+    pub(super) fn open(path: &Path) -> io::Result<Dir> {
+        let mut options = File::options();
+        // Without the flag, a folder does not open.
+        options.read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        let folder = options.open(path)?;
+        if !folder.metadata()?.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        Ok(Dir::from_std_file(folder))
+    }
+
+    /// The same folder, held in that way.
+    pub(super) fn let_go(folder: Dir) -> io::Result<Dir> {
+        let folder = folder.into_std_file();
+        let same = open(&path(&folder)?)?.into_std_file();
+        if identity(&same)? != identity(&folder)? {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(Dir::from_std_file(same))
+    }
+
+    fn path(folder: &File) -> io::Result<PathBuf> {
+        let mut units = vec![0; 1024];
+        loop {
+            let room = units.len() as u32;
+            // SAFETY: the handle is open, and there is room for `room` units.
+            let len = unsafe {
+                GetFinalPathNameByHandleW(folder.as_raw_handle(), units.as_mut_ptr(), room, 0)
+            };
+            match len {
+                0 => return Err(io::Error::last_os_error()),
+                len if len < room => {
+                    units.truncate(len as usize);
+                    return Ok(OsString::from_wide(&units).into());
+                }
+                // This is how much it needs.
+                len => units.resize(len as usize + 1, 0),
+            }
+        }
     }
 }
 
@@ -380,6 +444,17 @@ fn data_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_is_held_can_be_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        let outer = Folder::at(&dir.path().join("a")).unwrap();
+        let inner = outer.open_folder("b").unwrap();
+        std::fs::remove_dir_all(dir.path().join("a")).unwrap();
+        assert!(!dir.path().join("a").exists());
+        assert!(inner.open_file("c").is_err());
+    }
 
     fn temporary() -> (tempfile::TempDir, Folder) {
         let dir = tempfile::tempdir().unwrap();

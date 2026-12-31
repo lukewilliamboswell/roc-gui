@@ -4728,6 +4728,7 @@ version = "0.0.1"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
+ "core-foundation",
  "getrandom 0.3.4",
  "httparse",
  "jiff",
