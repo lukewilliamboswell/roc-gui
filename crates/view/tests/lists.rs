@@ -241,7 +241,7 @@ fn the_program_goes_with_its_window() {
     let mut bench = Bench::new(&page(0, 40), rows());
     seen(&mut bench);
     let Bench {
-        mut cx,
+        cx,
         window,
         heard,
         ..
