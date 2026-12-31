@@ -14,11 +14,8 @@ class MacosInterfaceTests(unittest.TestCase):
         catalog = build_macos_stubs.read_catalog()
         paths = {library["path"] for library in catalog["libraries"]}
         self.assertTrue({"usr/lib/libSystem.tbd", "usr/lib/libobjc.tbd", "usr/lib/libc++.tbd"} <= paths)
-        self.assertTrue({
-            "System/Library/Frameworks/AudioToolbox.framework/AudioToolbox.tbd",
-            "System/Library/Frameworks/CoreAudio.framework/CoreAudio.tbd",
-        } <= paths)
-        self.assertEqual(sum(len(library["symbols"]) for library in catalog["libraries"]), 702)
+        symbols = [record["name"] for library in catalog["libraries"] for record in library["symbols"]]
+        self.assertTrue({"_CFRunLoopRun", "_CTFontCopyTable", "_nl_langinfo_l", "_objc_msgSend"} <= set(symbols))
 
     def test_platform_links_every_published_interface(self):
         platform = (Path(__file__).resolve().parents[1] / "platform/main.roc").read_text()

@@ -774,6 +774,54 @@
           ]
         },
         {
+          "name": "_NSAppearanceNameAccessibilityHighContrastAqua",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-app-kit/0.3.2/source/src/generated/NSAppearance.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "NSAppearanceNameAccessibilityHighContrastAqua",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "764c407e6a6fa7109b841e7e804cf74a93a758f1180686181b717d55e34c8b82"
+            }
+          ]
+        },
+        {
+          "name": "_NSAppearanceNameAccessibilityHighContrastDarkAqua",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-app-kit/0.3.2/source/src/generated/NSAppearance.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "NSAppearanceNameAccessibilityHighContrastDarkAqua",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "764c407e6a6fa7109b841e7e804cf74a93a758f1180686181b717d55e34c8b82"
+            }
+          ]
+        },
+        {
+          "name": "_NSAppearanceNameAccessibilityHighContrastVibrantDark",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-app-kit/0.3.2/source/src/generated/NSAppearance.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "NSAppearanceNameAccessibilityHighContrastVibrantDark",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "764c407e6a6fa7109b841e7e804cf74a93a758f1180686181b717d55e34c8b82"
+            }
+          ]
+        },
+        {
+          "name": "_NSAppearanceNameAccessibilityHighContrastVibrantLight",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-app-kit/0.3.2/source/src/generated/NSAppearance.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "NSAppearanceNameAccessibilityHighContrastVibrantLight",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "764c407e6a6fa7109b841e7e804cf74a93a758f1180686181b717d55e34c8b82"
+            }
+          ]
+        },
+        {
           "name": "_NSAppearanceNameAqua",
           "sources": [
             {
@@ -958,6 +1006,18 @@
           ]
         },
         {
+          "name": "_NSWorkspaceScreensDidWakeNotification",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-app-kit/0.3.2/source/src/generated/NSWorkspace.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "NSWorkspaceScreensDidWakeNotification",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "ca1d0424d810dcfe06777c904386351a0574157f0d427dabb8f57d380ae2eb09"
+            }
+          ]
+        },
+        {
           "name": "_NSWorkspaceWillSleepNotification",
           "sources": [
             {
@@ -995,140 +1055,6 @@
         }
       ],
       "load_requirement": "Explicit platform framework load for GPUI, including Objective-C runtime lookup"
-    },
-    {
-      "name": "AudioToolbox",
-      "path": "System/Library/Frameworks/AudioToolbox.framework/AudioToolbox.tbd",
-      "install_name": "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
-      "path_sources": [
-        "https://developer.apple.com/documentation/audiotoolbox"
-      ],
-      "symbols": [
-        {
-          "name": "_AudioComponentFindNext",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-audio-toolbox/0.3.2/source/src/generated/AudioComponent.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioComponentFindNext",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "c11086ada58330fdd5bd027ba5b2e48364c488fd08dd245610d6d0fb8e91c2dc"
-            }
-          ]
-        },
-        {
-          "name": "_AudioComponentInstanceDispose",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/audiotoolbox/audiocomponentinstancedispose(_:)",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/audiotoolbox/audiocomponentinstancedispose(_:).json",
-              "external_id": "c:@F@AudioComponentInstanceDispose",
-              "title": "AudioComponentInstanceDispose(_:)",
-              "documented_modules": [
-                "Audio Toolbox"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-15T08:00:00+00:00",
-              "response_sha256": "95ce1094d4c48b3c07dc4659342a7f2e777b1c0ed10cfd22d02de58b381f8d45"
-            }
-          ]
-        },
-        {
-          "name": "_AudioComponentInstanceNew",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-audio-toolbox/0.3.2/source/src/generated/AudioComponent.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioComponentInstanceNew",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "c11086ada58330fdd5bd027ba5b2e48364c488fd08dd245610d6d0fb8e91c2dc"
-            }
-          ]
-        },
-        {
-          "name": "_AudioOutputUnitStart",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-audio-toolbox/0.3.2/source/src/generated/AudioOutputUnit.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioOutputUnitStart",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "cc4277644760eda46e27633b4f4ce3a9b3e30acaac5c3c8269fa27d05fb7c723"
-            }
-          ]
-        },
-        {
-          "name": "_AudioOutputUnitStop",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/audiotoolbox/audiooutputunitstop(_:)",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/audiotoolbox/audiooutputunitstop(_:).json",
-              "external_id": "c:@F@AudioOutputUnitStop",
-              "title": "AudioOutputUnitStop(_:)",
-              "documented_modules": [
-                "Audio Toolbox"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-15T08:00:00+00:00",
-              "response_sha256": "f36e34b37f2c5d4b6045a8500d82552bda58fbf06a7a883d5fdbb0c3d9307d62"
-            }
-          ]
-        },
-        {
-          "name": "_AudioUnitGetProperty",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-audio-toolbox/0.3.2/source/src/generated/mod.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioUnitGetProperty",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "02c69fcc7b8272d926134963bd024b057d2d4cec9d37821c6ae44d3f3f5c4212"
-            }
-          ]
-        },
-        {
-          "name": "_AudioUnitInitialize",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-audio-toolbox/0.3.2/source/src/generated/AUAudioUnit.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioUnitInitialize",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "2f2359a66176fa7d68c939bda80c625945492a3f1c451004a62b04399313c9ad"
-            }
-          ]
-        },
-        {
-          "name": "_AudioUnitSetProperty",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-audio-toolbox/0.3.2/source/src/generated/mod.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioUnitSetProperty",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "02c69fcc7b8272d926134963bd024b057d2d4cec9d37821c6ae44d3f3f5c4212"
-            }
-          ]
-        },
-        {
-          "name": "_AudioUnitUninitialize",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/audiotoolbox/audiounituninitialize(_:)",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/audiotoolbox/audiounituninitialize(_:).json",
-              "external_id": "c:@F@AudioUnitUninitialize",
-              "title": "AudioUnitUninitialize(_:)",
-              "documented_modules": [
-                "Audio Toolbox"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-15T08:00:00+00:00",
-              "response_sha256": "84efecd46b74683aef5f10a8e9313abe67afaa922781b6722201c067765e5606"
-            }
-          ]
-        }
-      ],
-      "load_requirement": "Required by the host audio capability"
     },
     {
       "name": "Carbon",
@@ -1280,99 +1206,6 @@
       "load_requirement": "Explicit platform framework load for GPUI, including Objective-C runtime lookup"
     },
     {
-      "name": "CoreAudio",
-      "path": "System/Library/Frameworks/CoreAudio.framework/CoreAudio.tbd",
-      "install_name": "/System/Library/Frameworks/CoreAudio.framework/CoreAudio",
-      "path_sources": [
-        "https://developer.apple.com/documentation/coreaudio"
-      ],
-      "symbols": [
-        {
-          "name": "_AudioHardwareDestroyAggregateDevice",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreaudio/audiohardwaredestroyaggregatedevice(_:)",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreaudio/audiohardwaredestroyaggregatedevice(_:).json",
-              "external_id": "c:@F@AudioHardwareDestroyAggregateDevice",
-              "title": "AudioHardwareDestroyAggregateDevice(_:)",
-              "documented_modules": [
-                "Core Audio"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-15T08:00:00+00:00",
-              "response_sha256": "d65450a8310f1f15d6b2e57a203665cc23279db73b6f7eb1ba6f1601eae0c2bc"
-            }
-          ]
-        },
-        {
-          "name": "_AudioHardwareDestroyProcessTap",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreaudio/audiohardwaredestroyprocesstap(_:)",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreaudio/audiohardwaredestroyprocesstap(_:).json",
-              "external_id": "c:@F@AudioHardwareDestroyProcessTap",
-              "title": "AudioHardwareDestroyProcessTap(_:)",
-              "documented_modules": [
-                "Core Audio"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-15T08:00:00+00:00",
-              "response_sha256": "479156a9adc0087bdbbe77209d12d72b5c111f53436ea27b14d9fc6b937d92cf"
-            }
-          ]
-        },
-        {
-          "name": "_AudioObjectAddPropertyListener",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-core-audio/0.3.2/source/src/generated/AudioHardwareDeprecated.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioObjectAddPropertyListener",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "d9ec1fb8f400a23288f9e9300fc54dfbec1a8b3270271b55f7012553f8c3f37a"
-            }
-          ]
-        },
-        {
-          "name": "_AudioObjectGetPropertyData",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-core-audio/0.3.2/source/src/generated/AudioHardwareDeprecated.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioObjectGetPropertyData",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "d9ec1fb8f400a23288f9e9300fc54dfbec1a8b3270271b55f7012553f8c3f37a"
-            }
-          ]
-        },
-        {
-          "name": "_AudioObjectGetPropertyDataSize",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-core-audio/0.3.2/source/src/generated/AudioHardwareDeprecated.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioObjectGetPropertyDataSize",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "d9ec1fb8f400a23288f9e9300fc54dfbec1a8b3270271b55f7012553f8c3f37a"
-            }
-          ]
-        },
-        {
-          "name": "_AudioObjectRemovePropertyListener",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/objc2-core-audio/0.3.2/source/src/generated/AudioHardwareDeprecated.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "AudioObjectRemovePropertyListener",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "d9ec1fb8f400a23288f9e9300fc54dfbec1a8b3270271b55f7012553f8c3f37a"
-            }
-          ]
-        }
-      ],
-      "load_requirement": "Required by the host audio capability"
-    },
-    {
       "name": "CoreFoundation",
       "path": "System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd",
       "install_name": "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
@@ -1381,6 +1214,18 @@
         "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFrameworks/Concepts/FrameworkAnatomy.html"
       ],
       "symbols": [
+        {
+          "name": "_CFAllocatorCreate",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/base.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CFAllocatorCreate",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "c9466b01b9a2ba29763cbeadfd26d97808229a2dd38b056deadce967df0255ac"
+            }
+          ]
+        },
         {
           "name": "_CFArrayAppendValue",
           "sources": [
@@ -1572,6 +1417,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-09T10:05:08.616317+00:00",
               "response_sha256": "ed12f99cbb595c511e7ee3056fd1f2214ce88ab9d8f96df6f4247b279bda26b4"
+            }
+          ]
+        },
+        {
+          "name": "_CFDataCreateWithBytesNoCopy",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/data.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CFDataCreateWithBytesNoCopy",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "55e85c6e2573150857973d0efbdbc5ed3329686ec50d7bd398055ce5514f2ed1"
             }
           ]
         },
@@ -1890,6 +1747,18 @@
           ]
         },
         {
+          "name": "_CFRunLoopAddObserver",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/runloop.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CFRunLoopAddObserver",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "2aefb6f37a727645772ecc9d674813abf178907d4adabeb5e0742ac56e1a173a"
+            }
+          ]
+        },
+        {
           "name": "_CFRunLoopAddSource",
           "sources": [
             {
@@ -1922,6 +1791,30 @@
               "identifier": "CFRunLoopGetMain",
               "source_license": "See linked crate license metadata",
               "response_sha256": "f6d5e3d39274a4fece15d8509baad47626cc2d9a03cbfbbf2fc47031e1fed03f"
+            }
+          ]
+        },
+        {
+          "name": "_CFRunLoopObserverCreate",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/runloop.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CFRunLoopObserverCreate",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "2aefb6f37a727645772ecc9d674813abf178907d4adabeb5e0742ac56e1a173a"
+            }
+          ]
+        },
+        {
+          "name": "_CFRunLoopObserverInvalidate",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/runloop.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CFRunLoopObserverInvalidate",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "2aefb6f37a727645772ecc9d674813abf178907d4adabeb5e0742ac56e1a173a"
             }
           ]
         },
@@ -1963,6 +1856,18 @@
               "identifier": "CFRunLoopSourceCreate",
               "source_license": "See linked crate license metadata",
               "response_sha256": "f6d5e3d39274a4fece15d8509baad47626cc2d9a03cbfbbf2fc47031e1fed03f"
+            }
+          ]
+        },
+        {
+          "name": "_CFRunLoopSourceInvalidate",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/runloop.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CFRunLoopSourceInvalidate",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "2aefb6f37a727645772ecc9d674813abf178907d4adabeb5e0742ac56e1a173a"
             }
           ]
         },
@@ -2093,6 +1998,18 @@
               "identifier": "CFStringCreateWithCStringNoCopy",
               "source_license": "See linked crate license metadata",
               "response_sha256": "eed04d5dc40795186feb6d179b60f64d78dee1ba9b64bc6b8546b0760eb1e8de"
+            }
+          ]
+        },
+        {
+          "name": "_CFStringCreateWithCharacters",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/string.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CFStringCreateWithCharacters",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "1696cb9cf7e18670bf3d598ee58cb5845d7aecbb8969e7f36cacf61d3e81704e"
             }
           ]
         },
@@ -2366,6 +2283,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-24T06:00:54.711421+00:00",
               "response_sha256": "ea79551c10518e7117474b12cef3c5c758d4fc46f8645ecf17c31b8cc0f16652"
+            }
+          ]
+        },
+        {
+          "name": "_kCFRunLoopCommonModes",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/core-foundation-sys/0.8.7/source/src/runloop.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "kCFRunLoopCommonModes",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "2aefb6f37a727645772ecc9d674813abf178907d4adabeb5e0742ac56e1a173a"
             }
           ]
         },
@@ -2891,120 +2820,6 @@
       "load_requirement": "Explicit platform framework load for GPUI, including Objective-C runtime lookup"
     },
     {
-      "name": "CoreServices",
-      "path": "System/Library/Frameworks/CoreServices.framework/CoreServices.tbd",
-      "install_name": "/System/Library/Frameworks/CoreServices.framework/CoreServices",
-      "path_sources": [
-        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/OSX_Technology_Overview/SystemFrameworks/SystemFrameworks.html",
-        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFrameworks/Concepts/FrameworkAnatomy.html"
-      ],
-      "load_requirement": "File System Events for granted directory and database watches",
-      "symbols": [
-        {
-          "name": "_FSEventStreamCreate",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreservices/1443980-fseventstreamcreate",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreservices/1443980-fseventstreamcreate.json",
-              "external_id": "c:@F@FSEventStreamCreate",
-              "title": "FSEventStreamCreate(_:_:_:_:_:_:_:)",
-              "documented_modules": [
-                "Core Services"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-28T03:13:37.271799+00:00",
-              "response_sha256": "d9f910e072c348dc4c2676cff66e2acf8f68eb9004ae46ca349b786a4446f95a"
-            }
-          ]
-        },
-        {
-          "name": "_FSEventStreamInvalidate",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreservices/1446990-fseventstreaminvalidate",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreservices/1446990-fseventstreaminvalidate.json",
-              "external_id": "c:@F@FSEventStreamInvalidate",
-              "title": "FSEventStreamInvalidate(_:)",
-              "documented_modules": [
-                "Core Services"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-28T03:13:37.562332+00:00",
-              "response_sha256": "dc3a3fcf81c59a3282ff0eb7f1d159c9afad055eb0fd289c1f4a9afd8bf90334"
-            }
-          ]
-        },
-        {
-          "name": "_FSEventStreamRelease",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreservices/1445989-fseventstreamrelease",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreservices/1445989-fseventstreamrelease.json",
-              "external_id": "c:@F@FSEventStreamRelease",
-              "title": "FSEventStreamRelease(_:)",
-              "documented_modules": [
-                "Core Services"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-28T03:13:37.861077+00:00",
-              "response_sha256": "bb3ec678549e0e50077363fe53221638e93670f6f0fb7fcb7b3a04556e407686"
-            }
-          ]
-        },
-        {
-          "name": "_FSEventStreamSetDispatchQueue",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreservices/1444164-fseventstreamsetdispatchqueue",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreservices/1444164-fseventstreamsetdispatchqueue.json",
-              "external_id": "c:@F@FSEventStreamSetDispatchQueue",
-              "title": "FSEventStreamSetDispatchQueue(_:_:)",
-              "documented_modules": [
-                "Core Services"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-28T03:17:00.671799+00:00",
-              "response_sha256": "d3e4c2886edff00f898a41638c2fcd3971baf79f4345cb5243a403d689d26495"
-            }
-          ]
-        },
-        {
-          "name": "_FSEventStreamStart",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreservices/1448000-fseventstreamstart",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreservices/1448000-fseventstreamstart.json",
-              "external_id": "c:@F@FSEventStreamStart",
-              "title": "FSEventStreamStart(_:)",
-              "documented_modules": [
-                "Core Services"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-28T03:13:38.913405+00:00",
-              "response_sha256": "181e40b5c1b0635360b4cfe7356cd19511c5773339e2277820e515cf218357e2"
-            }
-          ]
-        },
-        {
-          "name": "_FSEventStreamStop",
-          "sources": [
-            {
-              "url": "https://developer.apple.com/documentation/coreservices/1447673-fseventstreamstop",
-              "data_url": "https://developer.apple.com/tutorials/data/documentation/coreservices/1447673-fseventstreamstop.json",
-              "external_id": "c:@F@FSEventStreamStop",
-              "title": "FSEventStreamStop(_:)",
-              "documented_modules": [
-                "Core Services"
-              ],
-              "evidence_kind": "exact_C_identifier",
-              "retrieved_at": "2026-09-28T03:13:39.810306+00:00",
-              "response_sha256": "b40c7012ace9c23f03e9905710f313cb709344ae1e190c6c40a0f404561b0836"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "name": "CoreText",
       "path": "System/Library/Frameworks/CoreText.framework/CoreText.tbd",
       "install_name": "/System/Library/Frameworks/CoreText.framework/CoreText",
@@ -3065,6 +2880,18 @@
           ]
         },
         {
+          "name": "_CTFontCopyAvailableTables",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontCopyAvailableTables",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
           "name": "_CTFontCopyDefaultCascadeListForLanguages",
           "sources": [
             {
@@ -3078,6 +2905,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-09T10:06:03.252152+00:00",
               "response_sha256": "990c1026d5659aaeb9462bcbae471253fd28c9a08f92318172990431bb2a1b2b"
+            }
+          ]
+        },
+        {
+          "name": "_CTFontCopyFontDescriptor",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontCopyFontDescriptor",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
             }
           ]
         },
@@ -3116,6 +2955,18 @@
           ]
         },
         {
+          "name": "_CTFontCopyTable",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontCopyTable",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
           "name": "_CTFontCopyTraits",
           "sources": [
             {
@@ -3133,6 +2984,30 @@
           ]
         },
         {
+          "name": "_CTFontCopyVariation",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontCopyVariation",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
+          "name": "_CTFontCopyVariationAxes",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontCopyVariationAxes",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
           "name": "_CTFontCreateCopyWithAttributes",
           "sources": [
             {
@@ -3146,6 +3021,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-09T10:06:03.665171+00:00",
               "response_sha256": "4de2514d5ce7e4dece974148bfe4c77337e9bf4ebd23561de647231fd2fe19f8"
+            }
+          ]
+        },
+        {
+          "name": "_CTFontCreateForString",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontCreateForString",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
             }
           ]
         },
@@ -3201,6 +3088,18 @@
           ]
         },
         {
+          "name": "_CTFontDescriptorCopyAttributes",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFontDescriptor.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontDescriptorCopyAttributes",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "622ebfbed3dc03d74242cf03c828412367d10c593e09c53b3e3248d9bce567d0"
+            }
+          ]
+        },
+        {
           "name": "_CTFontDescriptorCreateWithAttributes",
           "sources": [
             {
@@ -3231,6 +3130,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-09T10:06:05.011725+00:00",
               "response_sha256": "2dd58dec18dff697b5e1b4ffaffaee980ed32dfb5ef4510078a2ccb48f5c6ed7"
+            }
+          ]
+        },
+        {
+          "name": "_CTFontDescriptorGetTypeID",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFontDescriptor.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontDescriptorGetTypeID",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "622ebfbed3dc03d74242cf03c828412367d10c593e09c53b3e3248d9bce567d0"
             }
           ]
         },
@@ -3524,6 +3435,18 @@
           ]
         },
         {
+          "name": "_CTFontManagerCreateFontDescriptorsFromData",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFontManager.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTFontManagerCreateFontDescriptorsFromData",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "dc2d7cce93f3357c8c8c8f97ea8d0564e41792dd0f167afad7440692913e75d9"
+            }
+          ]
+        },
+        {
           "name": "_CTLineCreateWithAttributedString",
           "sources": [
             {
@@ -3571,6 +3494,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-09T10:06:08.328636+00:00",
               "response_sha256": "29e3c0e990cf6b9867addd8511a13cfc656872557387670ce1a99b69e084426f"
+            }
+          ]
+        },
+        {
+          "name": "_CTParagraphStyleCreate",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTParagraphStyle.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "CTParagraphStyleCreate",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "1d64e7776429e3dd77cdac1bd0dbf4b86d71a28c17fed64b68431eeabdf78c79"
             }
           ]
         },
@@ -4170,6 +4105,66 @@
           ]
         },
         {
+          "name": "_kCTFontVariationAttribute",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFontDescriptor.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "kCTFontVariationAttribute",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "622ebfbed3dc03d74242cf03c828412367d10c593e09c53b3e3248d9bce567d0"
+            }
+          ]
+        },
+        {
+          "name": "_kCTFontVariationAxisDefaultValueKey",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "kCTFontVariationAxisDefaultValueKey",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
+          "name": "_kCTFontVariationAxisIdentifierKey",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "kCTFontVariationAxisIdentifierKey",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
+          "name": "_kCTFontVariationAxisMaximumValueKey",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "kCTFontVariationAxisMaximumValueKey",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
+          "name": "_kCTFontVariationAxisMinimumValueKey",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTFont.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "kCTFontVariationAxisMinimumValueKey",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e7fa16217188c53a3d84d985a4049ddd2f09dffde0d8e7b46f93ea528ae1ab69"
+            }
+          ]
+        },
+        {
           "name": "_kCTFontVendorURLNameKey",
           "sources": [
             {
@@ -4234,6 +4229,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-09T10:06:11.352440+00:00",
               "response_sha256": "d15b5f9c2475d8950d661e900e4a462fcd473d7bb4551c958e2b19cb5b2efa7c"
+            }
+          ]
+        },
+        {
+          "name": "_kCTParagraphStyleAttributeName",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2-core-text/0.3.2/source/src/generated/CTStringAttributes.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "kCTParagraphStyleAttributeName",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "9708d91dd3a71f362c31ee0b780d1bb33c58c7a84cfbd63c52fdc2dbe16a973c"
             }
           ]
         }
@@ -4583,342 +4590,6 @@
       "load_requirement": "Explicit platform framework load for GPUI, including Objective-C runtime lookup"
     },
     {
-      "name": "IOKit",
-      "path": "System/Library/Frameworks/IOKit.framework/IOKit.tbd",
-      "install_name": "/System/Library/Frameworks/IOKit.framework/IOKit",
-      "path_sources": [
-        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/OSX_Technology_Overview/SystemFrameworks/SystemFrameworks.html",
-        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFrameworks/Concepts/FrameworkAnatomy.html"
-      ],
-      "symbols": [
-        {
-          "name": "_IOHIDDeviceClose",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceClose",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceCreate",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceCreate",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceGetProperty",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceGetProperty",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceGetReport",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceGetReport",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceGetService",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceGetService",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceOpen",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceOpen",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceRegisterInputReportCallback",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceRegisterInputReportCallback",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceRegisterRemovalCallback",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceRegisterRemovalCallback",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceScheduleWithRunLoop",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceScheduleWithRunLoop",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceSetReport",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceSetReport",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDDeviceUnscheduleFromRunLoop",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDDeviceUnscheduleFromRunLoop",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDManagerClose",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDManagerClose",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDManagerCopyDevices",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDManagerCopyDevices",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDManagerCreate",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDManagerCreate",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDManagerScheduleWithRunLoop",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDManagerScheduleWithRunLoop",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOHIDManagerSetDeviceMatching",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOHIDManagerSetDeviceMatching",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOIteratorNext",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/sysinfo/0.31.4/source/src/unix/apple/macos/cpu.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOIteratorNext",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "256757379cbf20840bab24f5f8ec8876d7b507327572f6dac18c2f25d71f1b1b"
-            }
-          ]
-        },
-        {
-          "name": "_IOObjectRelease",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOObjectRelease",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IORegistryEntryCreateCFProperty",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IORegistryEntryCreateCFProperty",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IORegistryEntryFromPath",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IORegistryEntryFromPath",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IORegistryEntryGetName",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/sysinfo/0.31.4/source/src/unix/apple/macos/cpu.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IORegistryEntryGetName",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "256757379cbf20840bab24f5f8ec8876d7b507327572f6dac18c2f25d71f1b1b"
-            }
-          ]
-        },
-        {
-          "name": "_IORegistryEntryGetParentEntry",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IORegistryEntryGetParentEntry",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IORegistryEntryGetRegistryEntryID",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IORegistryEntryGetRegistryEntryID",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IORegistryEntryIDMatching",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IORegistryEntryIDMatching",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOServiceGetMatchingService",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/hidapi/2.6.5/source/etc/hidapi/mac/hid.c",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOServiceGetMatchingService",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "3a1fa0b85cf94b85b97770764f581a182e75694f87cac4a7a2dee40fe50c115f"
-            }
-          ]
-        },
-        {
-          "name": "_IOServiceGetMatchingServices",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/sysinfo/0.31.4/source/src/unix/apple/macos/cpu.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOServiceGetMatchingServices",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "256757379cbf20840bab24f5f8ec8876d7b507327572f6dac18c2f25d71f1b1b"
-            }
-          ]
-        },
-        {
-          "name": "_IOServiceMatching",
-          "sources": [
-            {
-              "url": "https://docs.rs/crate/sysinfo/0.31.4/source/src/unix/apple/macos/cpu.rs",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "IOServiceMatching",
-              "source_license": "See linked crate license metadata",
-              "response_sha256": "256757379cbf20840bab24f5f8ec8876d7b507327572f6dac18c2f25d71f1b1b"
-            }
-          ]
-        }
-      ],
-      "load_requirement": "Explicit platform framework load for GPUI, including Objective-C runtime lookup"
-    },
-    {
       "name": "IOSurface",
       "path": "System/Library/Frameworks/IOSurface.framework/IOSurface.tbd",
       "install_name": "/System/Library/Frameworks/IOSurface.framework/IOSurface",
@@ -5244,135 +4915,6 @@
       "load_requirement": "Explicit platform framework load for GPUI, including Objective-C runtime lookup"
     },
     {
-      "name": "SystemConfiguration",
-      "path": "System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration.tbd",
-      "install_name": "/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration",
-      "path_sources": [
-        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/OSX_Technology_Overview/SystemFrameworks/SystemFrameworks.html",
-        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFrameworks/Concepts/FrameworkAnatomy.html"
-      ],
-      "symbols": [
-        {
-          "name": "_SCDynamicStoreCopyProxies",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCDynamicStoreCopySpecific.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "SCDynamicStoreCopyProxies",
-              "line": 127,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "84eb6c567d8186f23ebbd6fa38f6c601971d28f9a6562a4d9fade6b90c319770"
-            }
-          ]
-        },
-        {
-          "name": "_SCDynamicStoreCreateWithOptions",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCDynamicStore.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "SCDynamicStoreCreateWithOptions",
-              "line": 153,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "5799eb3d2c82476aa1c6f574295f3e20b265ab8e5fda59f82f70be0b81ec5f86"
-            }
-          ]
-        },
-        {
-          "name": "_kSCDynamicStoreUseSessionKeys",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCDynamicStore.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "kSCDynamicStoreUseSessionKeys",
-              "line": 175,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "5799eb3d2c82476aa1c6f574295f3e20b265ab8e5fda59f82f70be0b81ec5f86"
-            }
-          ]
-        },
-        {
-          "name": "_kSCPropNetProxiesHTTPEnable",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCSchemaDefinitions.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "kSCPropNetProxiesHTTPEnable",
-              "line": 2059,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "99b162fadbba4bffe55fc77f57ab20dfe49e0bb2907d33fcacd59eb6dbfd1b2b"
-            }
-          ]
-        },
-        {
-          "name": "_kSCPropNetProxiesHTTPPort",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCSchemaDefinitions.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "kSCPropNetProxiesHTTPPort",
-              "line": 2066,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "99b162fadbba4bffe55fc77f57ab20dfe49e0bb2907d33fcacd59eb6dbfd1b2b"
-            }
-          ]
-        },
-        {
-          "name": "_kSCPropNetProxiesHTTPProxy",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCSchemaDefinitions.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "kSCPropNetProxiesHTTPProxy",
-              "line": 2073,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "99b162fadbba4bffe55fc77f57ab20dfe49e0bb2907d33fcacd59eb6dbfd1b2b"
-            }
-          ]
-        },
-        {
-          "name": "_kSCPropNetProxiesHTTPSEnable",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCSchemaDefinitions.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "kSCPropNetProxiesHTTPSEnable",
-              "line": 2087,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "99b162fadbba4bffe55fc77f57ab20dfe49e0bb2907d33fcacd59eb6dbfd1b2b"
-            }
-          ]
-        },
-        {
-          "name": "_kSCPropNetProxiesHTTPSPort",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCSchemaDefinitions.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "kSCPropNetProxiesHTTPSPort",
-              "line": 2094,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "99b162fadbba4bffe55fc77f57ab20dfe49e0bb2907d33fcacd59eb6dbfd1b2b"
-            }
-          ]
-        },
-        {
-          "name": "_kSCPropNetProxiesHTTPSProxy",
-          "sources": [
-            {
-              "url": "https://github.com/apple-oss-distributions/configd/blob/585b7f2fca293f4642d21d15c5daf187f63c4796/SystemConfiguration.fproj/SCSchemaDefinitions.h",
-              "evidence_kind": "public_open_source_identifier",
-              "identifier": "kSCPropNetProxiesHTTPSProxy",
-              "line": 2101,
-              "revision": "585b7f2fca293f4642d21d15c5daf187f63c4796",
-              "response_sha256": "99b162fadbba4bffe55fc77f57ab20dfe49e0bb2907d33fcacd59eb6dbfd1b2b"
-            }
-          ]
-        }
-      ],
-      "load_requirement": "Explicit platform framework load for GPUI, including Objective-C runtime lookup"
-    },
-    {
       "name": "UniformTypeIdentifiers",
       "path": "System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd",
       "install_name": "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers",
@@ -5501,6 +5043,18 @@
               "identifier": "_Block_release",
               "source_license": "MIT (Apple copyright notice in source)",
               "response_sha256": "b9865a1ced1d282626221af7bdb28c23378d788afeb43dfb80cd8014bb712034"
+            }
+          ]
+        },
+        {
+          "name": "__NSConcreteGlobalBlock",
+          "sources": [
+            {
+              "url": "https://github.com/llvm/llvm-project/blob/llvmorg-21.1.8/compiler-rt/lib/BlocksRuntime/data.c",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "_NSConcreteGlobalBlock",
+              "source_license": "MIT (Apple copyright notice in source)",
+              "response_sha256": "7314b3ed097c4acaa28c508848f12490336f87ca54979a8794523ed7243f0b91"
             }
           ]
         },
@@ -7026,6 +6580,18 @@
           ]
         },
         {
+          "name": "_expf",
+          "sources": [
+            {
+              "url": "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/exp.3.html",
+              "documented_modules": [],
+              "evidence_kind": "exact_function_name_in_manpage_synopsis",
+              "retrieved_at": "2026-12-31T07:56:53.286755+00:00",
+              "response_sha256": "2f6d3fce4decaa663bce312809f7c879a601a1a5d32408c7d868c74c7e21f7a4"
+            }
+          ]
+        },
+        {
           "name": "_faccessat",
           "sources": [
             {
@@ -7350,6 +6916,18 @@
           ]
         },
         {
+          "name": "_freelocale",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/bsd/apple/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "freelocale",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e8b62ce089cb30ee0cafde99e3244edb5b8aeeb177bf638c3d702066ae802940"
+            }
+          ]
+        },
+        {
           "name": "_fsctl",
           "sources": [
             {
@@ -7637,6 +7215,18 @@
           ]
         },
         {
+          "name": "_getpwuid_r",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/bsd/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "getpwuid_r",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "b53d0bcfef9711c2e487b18734ea8d636417d2f658a88ddeac8df716e233b84e"
+            }
+          ]
+        },
+        {
           "name": "_getrusage",
           "sources": [
             {
@@ -7688,6 +7278,18 @@
           ]
         },
         {
+          "name": "_getuid",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "getuid",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "3954814b3b19e9141b5094f2af1b340299e58ce530e0fca6d8fb07c08b225ce4"
+            }
+          ]
+        },
+        {
           "name": "_host_processor_info",
           "sources": [
             {
@@ -7708,6 +7310,18 @@
               "identifier": "host_statistics64",
               "source_license": "See linked crate license metadata",
               "response_sha256": "37652df9c3a4c24ba65e17eb08cd03d8d94c06742e8eb5dd4d98be7eb13a7338"
+            }
+          ]
+        },
+        {
+          "name": "_hypotf",
+          "sources": [
+            {
+              "url": "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/hypot.3.html",
+              "documented_modules": [],
+              "evidence_kind": "exact_function_name_in_manpage_synopsis",
+              "retrieved_at": "2026-12-31T07:56:53.286755+00:00",
+              "response_sha256": "72874a46384ebc5fff6df94172cc5ec71466fe900dde1880bf20f1c6588fde70"
             }
           ]
         },
@@ -7789,6 +7403,18 @@
               "evidence_kind": "exact_function_name_in_manpage_synopsis",
               "retrieved_at": "2026-09-09T10:07:02.681061+00:00",
               "response_sha256": "159d1f6746e3e1d27af41b5810f99ff4791e97de5601f1098754f344f7096261"
+            }
+          ]
+        },
+        {
+          "name": "_killpg",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "killpg",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "3954814b3b19e9141b5094f2af1b340299e58ce530e0fca6d8fb07c08b225ce4"
             }
           ]
         },
@@ -8032,6 +7658,18 @@
               "identifier": "mach_timebase_info",
               "source_license": "See linked crate license metadata",
               "response_sha256": "37652df9c3a4c24ba65e17eb08cd03d8d94c06742e8eb5dd4d98be7eb13a7338"
+            }
+          ]
+        },
+        {
+          "name": "_madvise",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/bsd/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "madvise",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "b53d0bcfef9711c2e487b18734ea8d636417d2f658a88ddeac8df716e233b84e"
             }
           ]
         },
@@ -8380,6 +8018,31 @@
               "evidence_kind": "exact_function_name_in_manpage_synopsis",
               "retrieved_at": "2026-09-09T10:07:10.451139+00:00",
               "response_sha256": "986458d4681fc7a995377f54fbbcf0204fc56303b555bf8637199401b56066d1"
+            }
+          ]
+        },
+        {
+          "name": "_newlocale",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/bsd/apple/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "newlocale",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e8b62ce089cb30ee0cafde99e3244edb5b8aeeb177bf638c3d702066ae802940"
+            }
+          ]
+        },
+        {
+          "name": "_nl_langinfo_l",
+          "sources": [
+            {
+              "url": "https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/include/xlocale/_langinfo.h",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "nl_langinfo_l",
+              "source_license": "APSL-2.0; additional source notices may apply",
+              "response_sha256": "27475f802b4b56343db93c95bd4392d62928b58943f5effb69cec56acae5db82",
+              "revision": "71bbe350ab79eef58113991d817ccc6165061a64"
             }
           ]
         },
@@ -9267,6 +8930,19 @@
               "evidence_kind": "exact_function_name_in_manpage_synopsis",
               "retrieved_at": "2026-09-09T10:07:21.005850+00:00",
               "response_sha256": "90d5aede20b1d44fab96b87fc1a790431a8d8a8d2b25b87d73cb8c39b7e382ff"
+            }
+          ]
+        },
+        {
+          "name": "_pthread_set_qos_class_self_np",
+          "sources": [
+            {
+              "url": "https://github.com/apple-oss-distributions/libpthread/blob/42d026df5b07825070f60134b980a1ec2552dfee/include/pthread/qos.h",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "pthread_set_qos_class_self_np",
+              "source_license": "APSL-2.0; additional source notices may apply",
+              "response_sha256": "e1d8becdb7f905fea6099106b79295494fddb58efd622b20fc00a753a1108a8f",
+              "revision": "42d026df5b07825070f60134b980a1ec2552dfee"
             }
           ]
         },
@@ -10356,6 +10032,18 @@
           ]
         },
         {
+          "name": "_task_info",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/bsd/apple/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "task_info",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e8b62ce089cb30ee0cafde99e3244edb5b8aeeb177bf638c3d702066ae802940"
+            }
+          ]
+        },
+        {
           "name": "_thread_policy_set",
           "sources": [
             {
@@ -10484,6 +10172,18 @@
               "revision": "f6217f891ac0bb64f3d375211650a4c1ff8ca1ea",
               "source_license": "APSL-2.0 and additional BSD-style source notices",
               "response_sha256": "3a82112a1dc8025e7d3a09cb6d9d39bb60c13018052838d3f8ade1b208f83983"
+            }
+          ]
+        },
+        {
+          "name": "_waitid",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/libc/0.2.189/source/src/unix/bsd/apple/mod.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "waitid",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "e8b62ce089cb30ee0cafde99e3244edb5b8aeeb177bf638c3d702066ae802940"
             }
           ]
         },
@@ -10684,6 +10384,18 @@
               "evidence_kind": "exact_C_identifier",
               "retrieved_at": "2026-09-09T10:06:55.104368+00:00",
               "response_sha256": "6af6e5e5ce9c9e3f9fa40e6b3bfa054ac8b45de90bbdafd3d2035dab6a987412"
+            }
+          ]
+        },
+        {
+          "name": "_class_conformsToProtocol",
+          "sources": [
+            {
+              "url": "https://docs.rs/crate/objc2/0.6.4/source/src/ffi/class.rs",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "class_conformsToProtocol",
+              "source_license": "MIT OR Apache-2.0",
+              "response_sha256": "9c2fa7da9dce17e48c3284a8f80b82767dce9880a5711b5cfabf386bfec912db"
             }
           ]
         },
