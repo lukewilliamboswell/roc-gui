@@ -5,8 +5,8 @@
 ## decrease, so each traversal visits at most 64 forks. An insert or a remove
 ## makes new forks on one path and shares the rest. So a second holder of the
 ## index never makes a write copy all of it, as it does with a `Dict` or a
-## `List`. In a build that does not specialize there often is one: the compiler
-## holds the host's boxed state for as long as a turn runs.
+## `List`. In a build that does not specialize there often is one: the first
+## write of a call from the host to a list in the program's state copies it.
 ## With `n` ids given out in ascending order the path is about log2(n) forks,
 ## of 72 bytes each when a value is no larger than a pointer: box a larger one.
 ##
