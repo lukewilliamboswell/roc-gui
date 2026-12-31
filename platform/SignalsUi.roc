@@ -27,8 +27,9 @@ import engine.EngineHost
 ## - `restyle` is a style that follows state, in place of the fixed `style`.
 ##   Only the properties that change are sent.
 ##
-## A control shows the value that the program gives it. When a person changes
-## it, the program hears the new value and decides whether to take it.
+## A control displays the value your application passes it. When the user
+## interacts with it, the program receives the requested value and decides
+## whether to update state.
 SignalsUi := [].{
 
 	Style : Style.Style
@@ -46,8 +47,7 @@ SignalsUi := [].{
 		width : U32 ?? 960,
 		height : U32 ?? 640,
 
-		## `System` draws in light or dark as the person's system does. The
-		## others are for an application that lets them choose.
+		## `System` follows the OS light/dark theme; `Light` and `Dark` override it.
 		appearance : Signal(ctx, [System, Light, Dark]) ?? Signals.const(System),
 		style : Style.Style ?? {},
 		restyle : Restyle(ctx) ?? Fixed,
@@ -73,14 +73,14 @@ SignalsUi := [].{
 		label : Signal(ctx, Str) ?? Signals.const(""),
 		tooltip : Signal(ctx, Str) ?? Signals.const(""),
 
-		## Hears presses inside the box. A press on a control belongs to the
-		## control and is not heard here.
+		## Receives pointer events inside the box (presses on child controls go to
+		## those controls instead).
 		on_pointer : On(ctx, Input.Press) ?? Ignored,
 
-		## Hears whether the pointer is inside the box.
+		## Fires when the pointer enters (`True`) or leaves (`False`) the box.
 		on_hover : On(ctx, Bool) ?? Ignored,
 
-		## Hears the box's size when it is first laid out and when it changes.
+		## Receives the box's pixel dimensions on initial layout and on resize.
 		on_size : On(ctx, Layout.Size) ?? Ignored,
 		style : Style.Style ?? {},
 		restyle : Restyle(ctx) ?? Fixed,
@@ -136,8 +136,8 @@ SignalsUi := [].{
 		restyle : Restyle(ctx) ?? Fixed,
 	}
 
-	## Two panes with a divider that a person can move, by pointer or with the
-	## arrow keys. `pane` has the size it is given and the other takes the rest.
+	## Two panes separated by a divider draggable by pointer or arrow keys.
+	## `pane` takes the specified `size`, and the other fills the remaining space.
 	split : SplitProps(ctx), Elem(ctx), Elem(ctx) -> Elem(ctx)
 	split = |props, first, second| {
 		facts = { size: props.size, collapsed: props.collapsed }.Signal.map(|{ size, collapsed }| { size, min: props.min, max: props.max, step: props.step, axis: props.axis, pane: props.pane, collapsible: props.collapsible, collapsed })
@@ -173,7 +173,7 @@ SignalsUi := [].{
 		## the rows from `start`, out of `count`.
 		page : Signal(ctx, [Whole, Page({ start : U64, count : U64 })]) ?? Signals.const(Whole),
 
-		## Hears which rows the list needs, when it needs others than it has.
+		## Fires when scrolling approaches the edge of the loaded page window.
 		on_window : On(ctx, Input.Window) ?? Ignored,
 
 		## A guess at the height of a row that has not been drawn yet.
@@ -212,7 +212,7 @@ SignalsUi := [].{
 		open : Signal(ctx, [Closed, Open, OnHover]) ?? Signals.const(Closed),
 		placement : [Below, Above, Before, After] ?? Below,
 
-		## Hears Escape and a press outside an `Open` panel.
+		## Fires on Escape or a click outside an `Open` popover.
 		on_close : On(ctx, Str) ?? Ignored,
 
 		## The style of the panel.
@@ -237,7 +237,7 @@ SignalsUi := [].{
 	DialogProps(ctx) := {
 		label : Signal(ctx, Str),
 
-		## Hears Escape and a press outside the dialog.
+		## Fires on Escape or a click outside the dialog.
 		on_close : On(ctx, Str) ?? Ignored,
 		style : Style.Style ?? {},
 		restyle : Restyle(ctx) ?? Fixed,
@@ -257,7 +257,7 @@ SignalsUi := [].{
 		ref : Signal(ctx, Str) ?? Signals.const(""),
 	}
 
-	## Text that a person reads.
+	## Read-only text element.
 	text : Signal(ctx, Str), TextProps(ctx) -> Elem(ctx)
 	text = |content, props| make("gui-text", props, [word_s("tooltip", props.tooltip, Words.some)], [Upstream.text_s(content)])
 
@@ -291,7 +291,7 @@ SignalsUi := [].{
 		ref : Signal(ctx, Str) ?? Signals.const(""),
 	}
 
-	## Runs `on_press` when a person activates it by pointer or keyboard.
+	## Fires `on_press` when activated by pointer or keyboard.
 	button : Signal(ctx, Str), ButtonProps(ctx) -> Elem(ctx)
 	button = |caption, props| content_button(props, [Upstream.text_s(caption)])
 
@@ -315,12 +315,12 @@ SignalsUi := [].{
 		label : Signal(ctx, Str),
 		on_input : HandlerOf(ctx, Str),
 
-		## Hears Enter.
+		## Fires when the user presses Enter.
 		on_submit : On(ctx, Str) ?? Ignored,
 		placeholder : Signal(ctx, Str) ?? Signals.const(""),
 		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 
-		## A person can select and copy the text but not change it.
+		## Users can select and copy the text but cannot edit it.
 		read_only : Signal(ctx, Bool) ?? Signals.const(Bool.False),
 		tooltip : Signal(ctx, Str) ?? Signals.const(""),
 		style : Style.Style ?? {},
@@ -328,7 +328,7 @@ SignalsUi := [].{
 		ref : Signal(ctx, Str) ?? Signals.const(""),
 	}
 
-	## One line of text that a person edits.
+	## Single-line editable text input.
 	text_field : Signal(ctx, Str), TextFieldProps(ctx) -> Elem(ctx)
 	text_field = |value, props| make("gui-text-field", props, editor(value, props).concat(tap_event("submit", props.on_submit)), [])
 
@@ -338,7 +338,7 @@ SignalsUi := [].{
 		placeholder : Signal(ctx, Str) ?? Signals.const(""),
 		enabled : Signal(ctx, Bool) ?? Signals.const(Bool.True),
 
-		## A person can select and copy the text but not change it.
+		## Users can select and copy the text but cannot edit it.
 		read_only : Signal(ctx, Bool) ?? Signals.const(Bool.False),
 		tooltip : Signal(ctx, Str) ?? Signals.const(""),
 		style : Style.Style ?? {},
@@ -346,8 +346,8 @@ SignalsUi := [].{
 		ref : Signal(ctx, Str) ?? Signals.const(""),
 	}
 
-	## Lines of text that a person edits. Long lines wrap, and the text scrolls
-	## when the style gives the area a height. Otherwise it grows with the text.
+	## Multi-line editable text input. Long lines wrap; scrolls when given an
+	## explicit height, or grows to fit its content otherwise.
 	text_area : Signal(ctx, Str), TextAreaProps(ctx) -> Elem(ctx)
 	text_area = |value, props| make("gui-text-area", props, editor(value, props), [])
 
@@ -385,7 +385,7 @@ SignalsUi := [].{
 		ref : Signal(ctx, Str) ?? Signals.const(""),
 	}
 
-	## A number that a person picks by dragging a knob along a track.
+	## Numeric range slider controlled by dragging or arrow keys.
 	slider : Signal(ctx, F64), SliderProps(ctx) -> Elem(ctx)
 	slider = |value, props|
 		make(
@@ -446,7 +446,7 @@ SignalsUi := [].{
 		tabs : Signal(ctx, List(Input.Tab)),
 		on_change : HandlerOf(ctx, Str),
 
-		## Hears the close button of a closable tab, and Delete on it.
+		## Fires when a closable tab's close button is clicked or Delete is pressed on it.
 		on_close : On(ctx, Str) ?? Ignored,
 		style : Style.Style ?? {},
 		restyle : Restyle(ctx) ?? Fixed,
@@ -540,12 +540,13 @@ SignalsUi := [].{
 	CanvasProps(ctx) := {
 		label : Signal(ctx, Str),
 
-		## Hears presses. The shape under the first `Down` is the `target` until
-		## the press ends.
+		## Receives pointer press, drag, and release events. The hit shape on
+		## `Down` remains the `target` until release.
 		on_pointer : On(ctx, Input.Press) ?? Ignored,
 		on_hover : On(ctx, Input.Hover) ?? Ignored,
 
-		## Hears the wheel, which then does not scroll what is around the canvas.
+		## Receives scroll-wheel events and consumes them so parent scroll views
+		## do not scroll.
 		on_wheel : On(ctx, Input.Wheel) ?? Ignored,
 		on_size : On(ctx, Layout.Size) ?? Ignored,
 		style : Style.Style ?? {},
@@ -591,15 +592,15 @@ SignalsUi := [].{
 		ref : Signal(ctx, Str) ?? Signals.const(""),
 	}
 
-	## A box that takes the files that a person drops on it from another
-	## program. It has a dashed line around it, and lights up while files are held
-	## over it. Its children are laid out from top to bottom.
+	## Container accepting files dragged from external applications. Draws a
+	## dashed border, highlights while files hover over it, and lays out children
+	## vertically.
 	##
-	## `on_drop` hears once for each drop. What no filter takes, folders where
-	## they are refused and what can't be read are counted in `refused`. The
-	## application gets the files as it does from `Files.pick_files`, without their
-	## paths. A drop needs a pointer, so offer a button for it too. It needs
-	## `Grants.files`, and an application without it stops when it shows this.
+	## `on_drop` fires once per drop. Entries rejected by `filters`, disallowed
+	## folders, and unreadable files increment `refused`. Handles match those
+	## from `Files.pick_files` (never exposing paths). Pair with a file-picker
+	## button for keyboard users. Requires `Grants.files`; mounting without it
+	## triggers a contract error.
 	drop_zone : DropZoneProps(ctx), List(Elem(ctx)) -> Elem(ctx)
 	drop_zone = |props, kids|
 		make("gui-drop-zone", props, [word_s("label", props.label, Words.some), fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), GivenInternal.on_files(Drop, props.on_drop)], kids)
@@ -607,18 +608,17 @@ SignalsUi := [].{
 	PasteFilesProps(ctx) := {
 		on_files : HandlerOf(ctx, GivenInternal.Received),
 
-		## Whether folders come too, with everything that is inside.
+		## Whether folders are accepted along with their contents.
 		folders : [Refuse, Take] ?? Refuse,
 
-		## Which files come, by the endings of their names. None is any file.
+		## Accepted file filters by extension or category. Empty accepts all files.
 		filters : List(FileInternal.FileFilter) ?? [],
 	}
 
-	## Take the files that a person copied elsewhere and pastes in the window
-	## with the primary shortcut key and V. It draws nothing, and like a shortcut
-	## it is heard whatever has the focus. Only files come here: a text goes to the
-	## field that has the focus. The last one in the window counts. What is
-	## refused, and the grant that it needs, are as for `drop_zone`.
+	## Invisible listener receiving files pasted into the window with primary+V,
+	## regardless of focus (text pastes still go to focused text fields). When
+	## multiple are mounted, the last one receives the paste. Filtering,
+	## `refused` counts, and the `Grants.files` requirement match `drop_zone`.
 	paste_files : PasteFilesProps(ctx) -> Elem(ctx)
 	paste_files = |props|
 		Upstream.element("gui-paste-files", [fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), GivenInternal.on_files(Paste, props.on_files)], [])
@@ -697,8 +697,8 @@ box = |tag, props, kids|
 		kids,
 	)
 
-## What a text field and a text area share. The host shows an edit as it is
-## made, and the program answers only when it wants another text.
+## Shared attributes for `text_field` and `text_area`. The host echoes edits
+## locally and only updates when the program returns a different string.
 editor : Signal(ctx, Str), { label : Signal(ctx, Str), on_input : HandlerOf(ctx, Str), placeholder : Signal(ctx, Str), enabled : Signal(ctx, Bool), read_only : Signal(ctx, Bool), tooltip : Signal(ctx, Str), .. } -> List(Upstream.Attr(ctx))
 editor = |value, props| [
 	Upstream.attr_edited({ name: "value", value, event: "input", shown: |sent| sent, on_edit: props.on_input }),

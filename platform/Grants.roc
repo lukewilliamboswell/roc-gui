@@ -20,75 +20,75 @@ Grants := [].{
 	use : List(Grant) -> Config
 	use = GrantHost.config
 
-	## Let `Http` reach exactly these origins. An origin is `http` or
-	## `https`, an ASCII DNS name or a strict IPv4 address, and an optional
-	## port, such as `"https://api.example.com"`. It covers every path at
-	## that scheme, host and port. List at most 64. An empty list is valid
-	## and admits no URLs.
+	## Allow `Http` requests to the listed origins. Each origin specifies `http`
+	## or `https`, an ASCII hostname or IPv4 address, and an optional port (for
+	## example, `"https://api.example.com"`), covering all paths on that origin.
+	## At most 64 origins may be listed; an empty list permits none.
 	##
-	## A request to any other origin fails before a connection opens. A
-	## redirect within one origin is followed. A redirect to another
-	## granted origin answers with the 3xx response. Other redirects fail. A
-	## browser follows both, or none when the request has headers.
+	## Requests to unlisted origins fail before connecting. Same-origin redirects
+	## are followed automatically; redirects to another granted origin return the
+	## 3xx response to the app; redirects elsewhere fail with `NotGranted`. In a
+	## browser, redirects to any granted origin are followed automatically unless
+	## custom headers are set, in which case redirects fail with `Unavailable`.
 	http : { origins : List(Str) } -> Grant
 	http = |{ origins }| GrantHost.http(origins)
 
-	## Run tasks the app declares with `with_workers` on background Roc workers.
+	## Run tasks registered with `with_workers` on background worker threads.
 	workers : Grant
 	workers = GrantHost.workers
 
-	## Open SQLite databases in a worker job: the app's own, or a file that a
-	## person picked. List `Grants.workers` too.
+	## Open private SQLite databases or read user-chosen SQLite files inside
+	## worker jobs. Requires `Grants.workers` as well.
 	sqlite : Grant
 	sqlite = GrantHost.sqlite
 
-	## Let `Tcp` reach these endpoints from a worker job. `Exact` names a host and
-	## a port, `AnyHostOn` a port on every host, and `AnyEndpoint` everything. Use
-	## the narrowest that serves. A host is a DNS name or an IP address, without a
-	## scheme or a wildcard. List at most 64. An empty list is valid and admits
-	## nothing. List `Grants.workers` too.
+	## Allow `Tcp` connections to the listed endpoints from worker jobs. `Exact`
+	## matches one host and port, `AnyHostOn` matches a port on any host, and
+	## `AnyEndpoint` permits any destination. Use the narrowest scope needed.
+	## Hosts are DNS names or IP addresses without schemes or wildcards. List at
+	## most 64 endpoints; an empty list permits none. Requires `Grants.workers`.
 	##
-	## A connection to any other endpoint fails before its name is looked up.
+	## Connections to unlisted endpoints fail before DNS resolution.
 	tcp : { endpoints : List([Exact(Str, U16), AnyHostOn(U16), AnyEndpoint]) } -> Grant
 	tcp = |{ endpoints }| GrantHost.tcp(endpoints)
 
-	## Let `Cmd` start these programs from a worker job. Write each path in full,
-	## such as `"/usr/bin/codesign"`. It is compared letter by letter, so another
-	## spelling of it, or a link to it, is refused. List at most 64, and
-	## `Grants.workers` too.
+	## Allow `Cmd` to execute the listed program paths from worker jobs. Paths
+	## must be full exact paths (such as `"/usr/bin/codesign"`); alternate
+	## spellings and symlinks are rejected. List at most 64 programs. Requires
+	## `Grants.workers`.
 	##
-	## A program runs as the person who uses the app and can start others itself. So
-	## a shell, `env` or `git` in this list lets the app run what they run.
+	## Spawned programs run with the user's privileges and may launch child
+	## processes, so granting a shell, `env`, or `git` grants broad execution.
 	cmd : { programs : List(Str) } -> Grant
 	cmd = |{ programs }| GrantHost.cmd(programs)
 
-	## Take files that the person gives: `Ui.drop_zone`, `Ui.paste_files`,
-	## `Files.pick_files`, `Files.pick_folder` and `Files.save_file`. The app gets
-	## handles to what the person chose. A folder gives it everything inside, also
-	## what is put there later. `Workspace.show_in_folder` shows where a file is, and `Files.changes`
-	## tells the app when one changes. `Files.remember` lets the app open such a file again in later launches,
-	## until `Files.forget`. This grant opens no path. Without it, an app that shows a
-	## drop zone or `Ui.paste_files` stops, and a pick, a save
-	## or a request about a remembered file answers `NotGranted`.
+	## Allow receiving user-chosen files and folders via `Ui.drop_zone`,
+	## `Ui.paste_files`, `Files.pick_files`, `Files.pick_folder`, and
+	## `Files.save_file`, plus `Workspace.show_in_folder`, `Files.changes`, and
+	## `Files.remember` / `Files.forget`. Does not grant ambient path access; a
+	## chosen folder grants access to its descendants.
+	##
+	## Without this grant, mounting a drop zone or `paste_files` triggers a
+	## contract error, and file dialogs or bookmark requests return `NotGranted`.
 	files : Grant
 	files = GrantHost.files
 
-	## Put text and pictures on the clipboard with `Clipboard`. Without
-	## it, a copy answers `NotGranted`. The person can always copy from a text.
+	## Allow writing text and PNG images to the clipboard via `Clipboard`.
+	## Without it, copy requests return `NotGranted`. Users can always copy
+	## selected text natively.
 	clipboard : Grant
 	clipboard = GrantHost.clipboard
 
-	## Let `Workspace.open_url` give URLs with these schemes to other apps, such as
-	## `Grants.open_urls({ schemes: ["https"] })`. Write each without its colon. The case
-	## of letters makes no difference. List at most 64, and only what the app needs,
-	## because a URL can come from a server. `"file"` can't be listed.
+	## Allow `Workspace.open_url` for the listed URI schemes (without colons,
+	## case-insensitive), such as `Grants.open_urls({ schemes: ["https"] })`.
+	## List at most 64 schemes and keep the set narrow; `"file"` is disallowed.
 	open_urls : { schemes : List(Str) } -> Grant
 	open_urls = |{ schemes }| GrantHost.open_urls(schemes)
 
-	## Let `Workspace.open_file` open files in other apps. Opening can start
-	## programs, such as a script that the desktop runs. So an app that also writes files
-	## may start any program with this grant, without `Grants.cmd`. To show where a file
-	## is, an app needs only `Grants.files`.
+	## Allow `Workspace.open_file` to open user files in their default desktop
+	## apps. Because opening a script or executable can run arbitrary code,
+	## combine this carefully with file-writing APIs. Revealing a file in the
+	## file manager requires only `Grants.files`.
 	open_files : Grant
 	open_files = GrantHost.open_files
 

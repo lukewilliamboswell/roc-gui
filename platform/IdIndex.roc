@@ -14,8 +14,7 @@
 ## Without it, a build that does not specialize takes all that passes through a
 ## function beside an index for shared, and copies the growing command buffer of
 ## a Tea turn at each row that changes.
-##
-## Copied from roc-signals `64a1255bbd9d`, `engine/IdIndex.roc`, and owned here.
+# Originated from roc-signals `64a1255bbd9d` (`engine/IdIndex.roc`) and maintained here.
 IdIndex(a) :: { tree : Box([Empty, Filled(Node(a))]), count : U64 }.{
 
 	## Empty has no retained nodes or earlier owner data.

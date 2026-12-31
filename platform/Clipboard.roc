@@ -3,35 +3,36 @@ import Effect
 import FileInternal
 import ServiceWire
 
-## Copy text or a picture to the clipboard, for the person to paste in any
-## program. Every copy replaces what was there.
-## The app lists `Grants.clipboard`.
+## Copy text or PNG images to the system clipboard. Requires `Grants.clipboard`.
 ##
-## `Ok` means that the copy was on the clipboard. The copy goes on when the
-## view that asked for it is removed, so a Copy button can also close its sheet.
+## Every copy replaces the previous clipboard contents. Copies continue even if
+## the originating view unmounts (so a Copy button can close its dialog). `Ok`
+## confirms the data was written to the clipboard.
 Clipboard := [].{
 
-	## Why a text is not on the clipboard. `TooLarge`: a text is over
-	## 1 MiB (1,048,576 bytes of UTF-8). `NotGranted`: the app's grants do not
-	## list `Grants.clipboard`. `Unavailable`: the app has no window that
-	## could copy. `Refused`:
-	## the page has too many requests in flight. A copy that `Signals.on_post`
-	## sends waits instead.
+	## Failure modes for `copy_text`:
+	## - `TooLarge`: text exceeds 1 MiB (1,048,576 UTF-8 bytes).
+	## - `NotGranted`: `Grants.clipboard` is missing or was revoked.
+	## - `Replaced`: another copy overwrote the clipboard before completion.
+	## - `Unavailable`: no active window can access the clipboard.
+	## - `Refused`: the page hit its `max_inflight` request limit (requests sent
+	##   through `Signals.on_post` queue instead).
 	CopyError : [NotGranted, TooLarge, Replaced, Unavailable, Refused]
 
-	## Why a picture is not on the clipboard. `TooLarge`: it is over 32 MiB
-	## (33,554,432 bytes). `InvalidImage`: the file doesn't begin as a PNG does.
-	## `Unreadable`: the file, or one that it came from, changed since the app
-	## received it. `Replaced`: something else was copied, here or in another app,
-	## before the file had been read. The others are those of `CopyError`.
+	## Failure modes for `copy_png`:
+	## - `TooLarge`: file exceeds 32 MiB (33,554,432 bytes).
+	## - `InvalidImage`: bytes do not start with a valid PNG header.
+	## - `Unreadable`: the file changed on disk after it was opened.
+	## - `Replaced`: another copy overwrote the clipboard while reading the file.
+	## - Other variants match `CopyError`.
 	CopyPngError : [NotGranted, TooLarge, InvalidImage, Unreadable, Replaced, Unavailable, Refused]
 
-	## Copy plain text.
+	## Copy plain UTF-8 text (up to 1 MiB).
 	copy_text : Str -> Effect.Ask({}, CopyError)
 	copy_text = |text| ask_text(text, [0], text.count_utf8_bytes() <= max_text)
 
-	## Copy a picture from a PNG file, or a range of one, such as a file that a
-	## worker job built or one that the app stored. The file is read off the main thread.
+	## Copy a PNG image (up to 32 MiB) from a file handle or slice. The file is
+	## read off the UI thread.
 	copy_png : FileInternal.File -> Effect.Ask({}, CopyPngError)
 	copy_png = |file| {
 		{ handle, start, len } = FileInternal.file_range(file)

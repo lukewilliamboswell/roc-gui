@@ -8,10 +8,10 @@ import Program as HostProgram
 import ProgramCore
 import ServiceWire
 
-## What an app is made of, what it learns as it starts, and commands that end it.
+## Application program type, boot data queries, and lifecycle commands.
 App := [].{
 
-	## A program bound to a runtime driver and its worker catalogue.
+	## A program bound to a runtime driver and its worker task catalog.
 	Program(state) : HostProgram.Program(state)
 
 	## Facts decoded for a boot-based first render or an environment result.
@@ -53,12 +53,13 @@ App := [].{
 	## Check the default page with an empty boot sample at compile time.
 	mounts = HostProgram.mounts
 
-	## Ask the app to end, as closing its window does. While a leave guard
-	## (`Tea.guard_leave`, `Signals.guard_leave`) is on, the person decides first.
+	## Request application shutdown, equivalent to closing the window. If a leave
+	## guard (`Tea.guard_leave` or `Signals.guard_leave`) is active, the user is
+	## prompted first.
 	quit : () -> Effect.Command
 	quit = || ServiceWire.app_command(232)
 
-	## End the app without asking, though a leave guard is on.
+	## Exit the application immediately, bypassing any active leave guard.
 	continue_quit : () -> Effect.Command
 	continue_quit = || ServiceWire.app_command(233)
 }

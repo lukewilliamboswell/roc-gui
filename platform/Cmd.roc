@@ -128,8 +128,8 @@ Cmd := [].{
 		spawn! = |command| started(CmdHost.spawn!(command_request(command, Discard))).map_ok!(adopt!)
 	}
 
-	## A program that runs. It ends with the job, and when nothing holds this any
-	## more, so keep it until `wait!` answers. It stays in its job.
+	## A running subprocess. Terminates when the job ends or the last handle is
+	## dropped, so keep the handle until `wait!` returns. Cannot leave its job.
 	Process :: { handle : EngineHost.HostHandle }.{
 
 		## Its output as it comes, in chunks of at most 64 KiB, until nobody can
@@ -180,9 +180,9 @@ Cmd := [].{
 		wait! : Process => Try(Exit, IoError)
 		wait! = |process| exit_of(CmdHost.wait!(process.handle.token()))
 
-		## Kill it now, with what it started. It can't put anything in order before.
-		## What it wrote can still be read, and `wait!` answers `Signalled(9)`, unless
-		## it had ended before. Its input closes, so `write!` answers `Closed`.
+		## Force-kill the process and its descendants immediately. Buffered output
+		## remains readable, `wait!` returns `Signalled(9)` unless it had already
+		## exited, and stdin closes so `write!` returns `Closed`.
 		kill! : Process => Try({}, [WrongContext])
 		kill! = |process| done(CmdHost.kill!(process.handle.token()))
 

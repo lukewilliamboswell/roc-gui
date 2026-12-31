@@ -47,7 +47,7 @@ Tcp := [].{
 		Refused,
 		Unreachable,
 
-		## The person did not let the app use the local network, or has not yet.
+		## The user denied or has not yet granted macOS local-network access.
 		LocalNetworkDenied,
 		TimedOut,
 

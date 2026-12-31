@@ -42,24 +42,27 @@ Http := [].{
 	## Why there is no response. A response with any status is no failure.
 	HttpFailure : HttpInternal.HttpFailure
 
-	## Send an HTTP request. The app classifies every returned status.
+	## Send an HTTP request. Any HTTP status code (including 4xx/5xx) is returned
+	## as `Ok(Response)`; only transport, policy, or size failures return `Err`.
 	##
-	## A redirect to the same scheme, host and port is followed. One to another server that
-	## `Grants.http` lists is the response, so that the app decides what that server may see.
-	## One to any other server is `NotGranted`. The host keeps no cookies and no cache.
+	## Same-origin redirects are followed automatically. Redirects to another
+	## origin listed in `Grants.http` return the 3xx response so the app can
+	## decide whether to follow. Redirects to ungranted origins fail with
+	## `NotGranted`. The host stores no cookies and keeps no HTTP cache.
 	##
-	## A browser follows a redirect to every listed server without telling the app. So that
-	## no server gets headers meant for another, a request with `headers` follows none there,
-	## and answers `Unavailable`.
+	## In a browser, `fetch` follows redirects to any granted origin without
+	## exposing the target URL. To avoid leaking custom headers across origins,
+	## requests with custom `headers` disable redirects in browsers and return
+	## `Unavailable` on redirect.
 	http : HttpProps -> Effect.Ask(Response, HttpFailure)
 	http = |HttpProps.({ method, url, headers, body, timeout, max_bytes })| {
 		head = ServiceWire.request_head({ method: method.text(), url, headers })
 		http_ask(1, [], ServiceWire.put_str(head, body), { timeout, max_bytes })
 	}
 
-	## Send a file, or a part of one, as the body of an HTTP request. The app never has the bytes.
-	## A file that changed since the app got it, or that changes while it is sent, is `FileUnreadable`.
-	## `max_bytes` is for the answer, as in `http`.
+	## Stream a file or slice as the HTTP request body without loading it into UI
+	## memory. Returns `FileUnreadable` if the file changes before or during the
+	## upload. `max_bytes` caps the response body just as in `http`.
 	upload : FileInternal.File, UploadProps -> Effect.Ask(Response, HttpFailure)
 	upload = |file, UploadProps.({ method, url, headers, timeout, max_bytes })| {
 		head = ServiceWire.request_head({ method: method.text(), url, headers })

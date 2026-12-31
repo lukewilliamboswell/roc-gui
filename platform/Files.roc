@@ -75,83 +75,82 @@ Files := [].{
 	## Why the host could not remove a stored file.
 	RemoveError : FileInternal.RemoveError
 
-	## Store a copy of a file under a key, for later launches. It replaces
-	## the file stored there. When the answer is `Ok`, the copy is on the
-	## disk. A crash or a power cut leaves the old file or the new one, whole.
-	## After an error it is the old one, unless only the last step failed,
-	## which makes the change last through a power cut.
+	## Store a copy of a file under a key for future launches, replacing any
+	## existing file at that key. `Ok` confirms the copy is flushed to disk;
+	## writes are atomic so a crash or power loss leaves either the old or new
+	## file intact.
 	##
-	## The newest operation on a key that succeeds wins. An older store that
-	## is still copying then ends and answers `Ok`, as it was stored and
-	## replaced. Quitting waits for all of them. Disposal drops the answer
-	## and not the copy.
+	## Concurrent writes to the same key resolve to the newest successful one; an
+	## older in-flight copy finishes cleanly and returns `Ok`. Shutdown waits for
+	## pending stores, and unmounting drops only the callback, not the write.
 	store : Str, FileInternal.File -> Effect.Ask({}, StoreError)
 	store = FileInternal.store
 
-	## The file stored under a key. Its name is the key, and its media type
-	## comes from the key's extension. It stays readable while the app holds
-	## it, also after another file replaces it. It waits for the stores and
-	## removals of the key that were asked before it.
+	## Open the file stored under `key`. Its filename is `key` and its MIME type
+	## comes from the extension. The returned handle stays readable even if a
+	## newer file replaces `key`. Waits for earlier store/remove calls on `key`.
 	stored : Str -> Effect.Ask(FileInternal.File, StoredError)
 	stored = FileInternal.stored
 
-	## Remove the file stored under a key. It answers `Ok` when nothing is
-	## stored there.
+	## Remove the file stored under `key`. Returns `Ok` if nothing is stored
+	## there.
 	remove : Str -> Effect.Ask({}, RemoveError)
 	remove = FileInternal.remove
 
-	## Why the host could not remember a file. `KeyTooLong`: as in `StoreError`. `NotSaved`: a
-	## worker job built the file, or `Files.stored` or `Files.asset` gave it, so the
-	## person has no such file. `FileGone`: it was deleted, replaced or changed. `NotGranted`: the app's
-	## grants do not list `Grants.files`. `Unavailable`: the disk refused.
+	## Failure modes for `remember`:
+	## - `KeyTooLong`: key exceeds 85 UTF-8 bytes.
+	## - `NotSaved`: the file came from a worker builder, `Files.stored`, or
+	##   `Files.asset` rather than a user-chosen file on disk.
+	## - `FileGone`: the file was deleted, replaced, or modified.
+	## - `NotGranted`: `Grants.files` is missing or revoked.
+	## - `Unavailable`: filesystem error.
 	RememberError : FileInternal.RememberError
 
-	## Why the host could not open a remembered file. It stays remembered, so the app can ask again.
-	##
-	## `Missing`: nothing is remembered under the key. `FileGone`: nothing
-	## is at its place, or another file is. `NotPermitted`: the system doesn't let the app read it. `TooManyHandles`: as in `StoredError`.
-	## `Unavailable`: the app can't read what it had remembered.
+	## Failure modes for `remembered` (the bookmark remains stored so the app may
+	## retry):
+	## - `Missing`: no bookmark is stored under this key.
+	## - `FileGone`: the path is missing or now points to a different file.
+	## - `NotPermitted`: OS permissions deny reading the file.
+	## - `TooManyHandles`: open file handle limit reached.
+	## - `Unavailable`: could not read bookmark metadata.
 	RememberedError : FileInternal.RememberedError
 
-	## Why the host could not forget a file.
+	## Failure modes for `forget`.
 	ForgetError : FileInternal.ForgetError
 
-	## Remember a file of the person under a key, to open it in a later launch without asking
-	## them again. The host remembers where the file is and copies nothing. The app never learns
-	## the place. It needs `Grants.files`. A key is any text of up to 85 bytes, and has nothing to
-	## do with the keys of `store`. A range that `slice` made stands for its whole file.
+	## Bookmark a user-chosen file under `key` (up to 85 UTF-8 bytes, separate
+	## from `store` keys) so future launches can reopen it without prompting
+	## again. The host records the bookmark without copying the file or exposing
+	## its path. Requires `Grants.files`. A sliced handle bookmarks its full file.
 	##
-	## The newest `remember` or `forget` of a key wins. When the answer is `Ok`, it is on the
-	## disk. Quitting waits for it, and disposal drops only the answer.
+	## The newest `remember` or `forget` on a key wins. `Ok` confirms persistence
+	## to disk; shutdown waits for it, and unmounting drops only the callback.
 	remember : Str, FileInternal.File -> Effect.Ask({}, RememberError)
 	remember = FileInternal.remember
 
-	## Open the file remembered under a key, as it is now. It must be the same file in the
-	## same place. One that was moved, or that another program replaced when it saved, answers
-	## `FileGone`: the person chose that file and no other, so ask them again.
+	## Reopen a bookmarked file by `key`. Must resolve to the same file identity
+	## at the same path; if the file was moved or replaced by another program,
+	## returns `FileGone` so the app can prompt the user again.
 	remembered : Str -> Effect.Ask(FileInternal.File, RememberedError)
 	remembered = FileInternal.remembered
 
-	## Forget the file remembered under a key. The person's file stays. It answers `Ok` when
-	## nothing is remembered there.
+	## Delete the bookmark stored under `key` without modifying the user's file.
+	## Returns `Ok` if no bookmark exists for `key`.
 	forget : Str -> Effect.Ask({}, ForgetError)
 	forget = FileInternal.forget
 
-	## Why the host could not open an asset. `TooManyHandles`: as in `StoredError`.
-	## `Unavailable`: the file can't be read, or its assets have gone
-	## while it runs.
+	## Failure modes for `asset`: `TooManyHandles` (handle limit reached) or
+	## `Unavailable` (unreadable or missing assets directory at runtime).
 	AssetError : FileInternal.AssetError
 
-	## Open a file that the app ships in `assets/`, by its path there, such as
-	## `"words.txt"` or `"data/birds.db"`. Its media type comes from the name's ending. It
-	## needs no grant. When only a job reads the file, use `asset!` there.
+	## Open a bundled read-only file from `assets/` by relative path (such as
+	## `"words.txt"` or `"data/birds.db"`). Requires no grant. Use `asset!` when
+	## reading directly inside a worker job.
 	##
-	## A name that leads to no file in `assets/` is a mistake in the app, and stops it with a
-	## message. So never use a name that a person gave, and take one
-	## out of saved data only if this version of the app still ships that file.
-	##
-	## The person has no such file, so `Workspace` answers
-	## `NotSaved`, as for a stored file. `save_file` gives them a copy.
+	## Requesting a path absent from `assets/` triggers a contract error and
+	## terminates the app—never pass untrusted user input or obsolete saved paths.
+	## Because assets are not user files on disk, `Workspace` returns `NotSaved`
+	## for them; export a copy via `save_file` first.
 	asset : Str -> Effect.Ask(FileInternal.File, AssetError)
 	asset = FileInternal.asset
 
@@ -262,13 +261,13 @@ Files := [].{
 	## `Grants.files`.
 	ChangesError : FileInternal.ChangesError
 
-	## Hear each time that a file of the person changes, from now on. Changes that come quickly
-	## one after the other are one.
+	## Subscribe to changes on a user-chosen file. Rapid consecutive writes
+	## coalesce into a single `Changed` event.
 	changes : FileInternal.File -> Effect.Ask(Change, ChangesError)
 	changes = FileInternal.changes
 
-	## Hear each time that something directly in a folder is added, removed, renamed or written.
-	## List the folder again to see what. After `Gone` nothing follows.
+	## Subscribe to direct child additions, removals, renames, or writes inside a
+	## folder. Re-list the folder to inspect what changed; no events follow `Gone`.
 	folder_changes : Folder -> Effect.Ask([Changed, Gone], [NotGranted, Unavailable, Refused])
 	folder_changes = FolderInternal.changes
 

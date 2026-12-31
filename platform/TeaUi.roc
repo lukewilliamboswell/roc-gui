@@ -25,8 +25,9 @@ import Words
 ## - `key` keeps a child's node, and what the host holds for it, when the list
 ##   around it changes.
 ##
-## A control shows the value that the program gives it. When a person changes
-## it, the program hears the new value and decides whether to take it.
+## A control displays the value your application passes it. When the user
+## interacts with it, the program receives the requested value and decides
+## whether to update state.
 TeaUi := [].{
 
 	View(msg) : TeaRuntime.VNode(msg)
@@ -46,8 +47,7 @@ TeaUi := [].{
 		width : U32 ?? 960,
 		height : U32 ?? 640,
 
-		## `System` draws in light or dark as the person's system does. The
-		## others are for an application that lets them choose.
+		## `System` follows the OS light/dark theme; `Light` and `Dark` override it.
 		appearance : [System, Light, Dark] ?? System,
 		style : Style.Style ?? {},
 	}
@@ -62,14 +62,14 @@ TeaUi := [].{
 		label : Str ?? "",
 		tooltip : Str ?? "",
 
-		## Hears presses inside the box. A press on a control belongs to the
-		## control and is not heard here.
+		## Receives pointer events inside the box (presses on child controls go to
+		## those controls instead).
 		on_pointer : On(Input.Press, msg) ?? Ignored,
 
-		## Hears whether the pointer is inside the box.
+		## Fires when the pointer enters (`True`) or leaves (`False`) the box.
 		on_hover : On(Bool, msg) ?? Ignored,
 
-		## Hears the box's size when it is first laid out and when it changes.
+		## Receives the box's pixel dimensions on initial layout and on resize.
 		on_size : On(Layout.Size, msg) ?? Ignored,
 		style : Style.Style ?? {},
 		ref : Str ?? "",
@@ -125,8 +125,8 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## Two panes with a divider that a person can move, by pointer or with the
-	## arrow keys. `pane` has the size it is given and the other takes the rest.
+	## Two panes separated by a divider draggable by pointer or arrow keys.
+	## `pane` takes the specified `size`, and the other fills the remaining space.
 	split : SplitProps(msg), View(msg), View(msg) -> View(msg)
 	split = |props, first, second| {
 		facts = Words.split({ size: props.size, min: props.min, max: props.max, step: props.step, axis: props.axis, pane: props.pane, collapsible: props.collapsible, collapsed: props.collapsed })
@@ -154,7 +154,7 @@ TeaUi := [].{
 		## the rows from `start`, out of `count`.
 		page : [Whole, Page({ start : U64, count : U64 })] ?? Whole,
 
-		## Hears which rows the list needs, when it needs others than it has.
+		## Fires when scrolling approaches the edge of the loaded page window.
 		on_window : On(Input.Window, msg) ?? Ignored,
 
 		## A guess at the height of a row that has not been drawn yet.
@@ -188,7 +188,7 @@ TeaUi := [].{
 		open : [Closed, Open, OnHover] ?? Closed,
 		placement : [Below, Above, Before, After] ?? Below,
 
-		## Hears Escape and a press outside an `Open` panel.
+		## Fires on Escape or a click outside an `Open` popover.
 		on_close : [Ignored, Handled(msg)] ?? Ignored,
 
 		## The style of the panel.
@@ -204,7 +204,7 @@ TeaUi := [].{
 	DialogProps(msg) := {
 		label : Str,
 
-		## Hears Escape and a press outside the dialog.
+		## Fires on Escape or a click outside the dialog.
 		on_close : [Ignored, Handled(msg)] ?? Ignored,
 		style : Style.Style ?? {},
 		key : NodeKey ?? NoKey,
@@ -224,7 +224,7 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## Text that a person reads.
+	## Read-only text element.
 	text : Str, TextProps -> View(msg)
 	text = |content, props|
 		make("gui-text", props, styled(props.style, words(["tooltip"], [Words.some(props.tooltip)])), [], [TeaRuntime.text(content)])
@@ -250,7 +250,7 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## Runs `on_press` when a person activates it by pointer or keyboard.
+	## Fires `on_press` when activated by pointer or keyboard.
 	button : Str, ButtonProps(msg) -> View(msg)
 	button = |caption, props| content_button(props, [TeaRuntime.text(caption)])
 
@@ -263,12 +263,12 @@ TeaUi := [].{
 		label : Str,
 		on_input : Str -> msg,
 
-		## Hears Enter.
+		## Fires when the user presses Enter.
 		on_submit : [Ignored, Handled(msg)] ?? Ignored,
 		placeholder : Str ?? "",
 		enabled : Bool ?? Bool.True,
 
-		## A person can select and copy the text but not change it.
+		## Users can select and copy the text but cannot edit it.
 		read_only : Bool ?? Bool.False,
 		tooltip : Str ?? "",
 		style : Style.Style ?? {},
@@ -276,7 +276,7 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## One line of text that a person edits.
+	## Single-line editable text input.
 	text_field : Str, TextFieldProps(msg) -> View(msg)
 	text_field = |value, props|
 		make("gui-text-field", props, styled(props.style, words(editor_names, [Present(value), Words.some(props.label), Words.some(props.placeholder), Words.enabled(props.enabled), Words.on(props.read_only), Words.some(props.tooltip)])), [text_event("input", props.on_input)].concat(tap_event("submit", props.on_submit)), [])
@@ -287,7 +287,7 @@ TeaUi := [].{
 		placeholder : Str ?? "",
 		enabled : Bool ?? Bool.True,
 
-		## A person can select and copy the text but not change it.
+		## Users can select and copy the text but cannot edit it.
 		read_only : Bool ?? Bool.False,
 		tooltip : Str ?? "",
 		style : Style.Style ?? {},
@@ -295,8 +295,8 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## Lines of text that a person edits. Long lines wrap, and the text scrolls
-	## when the style gives the area a height. Otherwise it grows with the text.
+	## Multi-line editable text input. Long lines wrap; scrolls when given an
+	## explicit height, or grows to fit its content otherwise.
 	text_area : Str, TextAreaProps(msg) -> View(msg)
 	text_area = |value, props|
 		make("gui-text-area", props, styled(props.style, words(editor_names, [Present(value), Words.some(props.label), Words.some(props.placeholder), Words.enabled(props.enabled), Words.on(props.read_only), Words.some(props.tooltip)])), [text_event("input", props.on_input)], [])
@@ -335,7 +335,7 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## A number that a person picks by dragging a knob along a track.
+	## Numeric range slider controlled by dragging or arrow keys.
 	slider : F64, SliderProps(msg) -> View(msg)
 	slider = |value, props| {
 		change = props.on_change
@@ -368,7 +368,7 @@ TeaUi := [].{
 		tabs : List(Input.Tab),
 		on_change : Str -> msg,
 
-		## Hears the close button of a closable tab, and Delete on it.
+		## Fires when a closable tab's close button is clicked or Delete is pressed on it.
 		on_close : On(Str, msg) ?? Ignored,
 		style : Style.Style ?? {},
 		ref : Str ?? "",
@@ -434,12 +434,13 @@ TeaUi := [].{
 	CanvasProps(msg) := {
 		label : Str,
 
-		## Hears presses. The shape under the first `Down` is the `target` until
-		## the press ends.
+		## Receives pointer press, drag, and release events. The hit shape on
+		## `Down` remains the `target` until release.
 		on_pointer : On(Input.Press, msg) ?? Ignored,
 		on_hover : On(Input.Hover, msg) ?? Ignored,
 
-		## Hears the wheel, which then does not scroll what is around the canvas.
+		## Receives scroll-wheel events and consumes them so parent scroll views
+		## do not scroll.
 		on_wheel : On(Input.Wheel, msg) ?? Ignored,
 		on_size : On(Layout.Size, msg) ?? Ignored,
 		style : Style.Style ?? {},
@@ -475,15 +476,15 @@ TeaUi := [].{
 		key : NodeKey ?? NoKey,
 	}
 
-	## A box that takes the files that a person drops on it from another
-	## program. It has a dashed line around it, and lights up while files are held
-	## over it. Its children are laid out from top to bottom.
+	## Container accepting files dragged from external applications. Draws a
+	## dashed border, highlights while files hover over it, and lays out children
+	## vertically.
 	##
-	## `on_drop` hears once for each drop. What no filter takes, folders where
-	## they are refused and what can't be read are counted in `refused`. The
-	## application gets the files as it does from `Files.pick_files`, without their
-	## paths. A drop needs a pointer, so offer a button for it too. It needs
-	## `Grants.files`, and an application without it stops when it shows this.
+	## `on_drop` fires once per drop. Entries rejected by `filters`, disallowed
+	## folders, and unreadable files increment `refused`. Handles match those
+	## from `Files.pick_files` (never exposing paths). Pair with a file-picker
+	## button for keyboard users. Requires `Grants.files`; mounting without it
+	## triggers a contract error.
 	drop_zone : DropZoneProps(msg), List(View(msg)) -> View(msg)
 	drop_zone = |props, kids| {
 		hear = props.on_drop
@@ -493,18 +494,17 @@ TeaUi := [].{
 	PasteFilesProps(msg) := {
 		on_files : GivenInternal.Received -> msg,
 
-		## Whether folders come too, with everything that is inside.
+		## Whether folders are accepted along with their contents.
 		folders : [Refuse, Take] ?? Refuse,
 
-		## Which files come, by the endings of their names. None is any file.
+		## Accepted file filters by extension or category. Empty accepts all files.
 		filters : List(FileInternal.FileFilter) ?? [],
 	}
 
-	## Take the files that a person copied elsewhere and pastes in the window
-	## with the primary shortcut key and V. It draws nothing, and like a shortcut
-	## it is heard whatever has the focus. Only files come here: a text goes to the
-	## field that has the focus. The last one in the window counts. What is
-	## refused, and the grant that it needs, are as for `drop_zone`.
+	## Invisible listener receiving files pasted into the window with primary+V,
+	## regardless of focus (text pastes still go to focused text fields). When
+	## multiple are mounted, the last one receives the paste. Filtering,
+	## `refused` counts, and the `Grants.files` requirement match `drop_zone`.
 	paste_files : PasteFilesProps(msg) -> View(msg)
 	paste_files = |props| {
 		hear = props.on_files

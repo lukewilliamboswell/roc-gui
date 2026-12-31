@@ -11,9 +11,8 @@ import WaitHost
 ##
 ## The SQLite is part of the host, so every app has the same version.
 ##
-## A statement that finds the database busy with another job's write waits for
-## it, for up to 10 seconds, and holds no worker meanwhile. Then it answers
-## `StillBusy`.
+## Statements that hit a write lock wait up to 10 seconds without holding a
+## worker thread, then return `StillBusy`.
 Sqlite := [].{
 
 	## A SQL value in its storage class. An empty blob and NULL stay apart.
@@ -258,9 +257,9 @@ Sqlite := [].{
 			Stream.custom(Start, Err(Unknown), |after| next_piece!(db, request, after))
 		}
 
-		## Keep all that `body!` writes if it answers `Ok`, and none of it if it
-		## answers `Err`, or if the job stops. No other connection writes
-		## meanwhile. A transaction inside another is `Forbidden`.
+		## Commit all writes from `body!` if it returns `Ok`, or roll back if it
+		## returns `Err` or the job terminates. Serializes against other writers;
+		## nested transactions return `Forbidden`.
 		transaction! : Db, (Db => Try(a, err)) => Try(a, [Db(QueryError), User(err)])
 		transaction! = |db, body!| {
 			_ = run!(db, [2, 0]) ? |problem| Db(problem)

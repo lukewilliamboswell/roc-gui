@@ -4,24 +4,26 @@ import FileInternal
 import GrantHost
 import ServiceWire
 
-## Hand a link or a file to the program that the desktop chooses for it, or show
-## where a file is.
+## Open URLs or files in the user's default desktop applications, or reveal a
+## file in the file manager.
 ##
-## A request goes on when the view that made it is removed, so a button can also
-## close its dialog. The desktop says nothing about what became of a request, so
-## `Ok` means that it was asked.
-##
-## Follows `platform/Workspace.roc` of roc-native-macos (e8f4e65, Copyright
-## © 2026 Luke Boswell, UPL 1.0).
+## Requests continue even if the originating view unmounts (so a button can
+## trigger an action and close its dialog). Desktop launchers do not report
+## downstream results, so `Ok` means the request was handed off to the OS.
+#
+# Follows `platform/Workspace.roc` of roc-native-macos (e8f4e65, Copyright
+# © 2026 Luke Boswell, UPL 1.0).
 Workspace := [].{
 
-	## Open a URL in its default program, such as a web page in the person's browser. The
-	## app lists the scheme in `Grants.open_urls`.
+	## Open a URL in its default application (for example, a web link in the
+	## user's browser). Requires the URL scheme in `Grants.open_urls`.
 	##
-	## `NotGranted`: the grant does not list the scheme. `InvalidUrl`: this is no
-	## absolute URL, a web address has no host, or it is over 4,096 bytes. Encode a space or a letter outside of
-	## ASCII first, as in `mailto:ada@example.com?subject=Two%20words`. `Refused`: the page has
-	## too many requests in flight. One that is posted from the store waits instead.
+	## - `NotGranted`: the scheme is not listed in `Grants.open_urls`.
+	## - `InvalidUrl`: not an absolute URL, missing host, contains non-ASCII or
+	##   disallowed characters (percent-encode spaces and non-ASCII first, e.g.
+	##   `mailto:ada@example.com?subject=Two%20words`), or exceeds 4,096 bytes.
+	## - `Refused`: the page hit its `max_inflight` request limit (requests
+	##   posted through a `Signals` outbox queue instead).
 	open_url : Str -> Effect.Ask({}, [NotGranted, InvalidUrl, Refused])
 	open_url = |url|
 		if is_url(url) {
@@ -30,18 +32,19 @@ Workspace := [].{
 			EngineHost.service_ask(request(url_kind, [], [], Refused([])), |_| Err(InvalidUrl))
 		}
 
-	## Open a file in its default program, as a double-click in a file manager does. The app
-	## lists `Grants.open_files`. A range that `slice` made stands for its whole file.
+	## Open a user-chosen file in its default application. Requires
+	## `Grants.open_files`. A sliced range opens the underlying full file.
 	##
-	## `FileGone`: the file was deleted, replaced or changed since the app received it.
-	## `NotSaved`: a worker job built the file, or `Files.stored` or `Files.asset` gave it, so
-	## the person has no such file. Save it with `Files.save_file`, and open the file in its
-	## answer. `Unavailable`: the app runs in a browser, which tells no page where a file is.
+	## - `FileGone`: the file was deleted, replaced, or modified after opening.
+	## - `NotSaved`: the file was created by a worker job, `Files.stored`, or
+	##   `Files.asset` and does not exist as a user file. Save it with
+	##   `Files.save_file` first and open the returned handle.
+	## - `Unavailable`: running in a web browser, which cannot launch local apps.
 	open_file : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Unavailable, Refused])
 	open_file = |file| EngineHost.service_ask(request(file_kind, [], [handle(file)], None), file_outcome)
 
-	## Show a file in the person's file manager. The app lists `Grants.files`. The errors are
-	## those of `open_file`.
+	## Reveal a user-chosen file in the system file manager. Requires
+	## `Grants.files`. Returns the same errors as `open_file`.
 	show_in_folder : FileInternal.File -> Effect.Ask({}, [NotGranted, FileGone, NotSaved, Unavailable, Refused])
 	show_in_folder = |file| EngineHost.service_ask(request(show_kind, [], [handle(file)], None), file_outcome)
 }

@@ -39,7 +39,7 @@ WorkerRuntime := [].{
 	## handles as it can, and `Refused` that too many requests are open.
 	KeepError : [TooManyKept({ limit : U64 }), NoRoom, Refused, NotSent(NotSent)]
 
-	## A sentence for the log or a message about an input that was not kept.
+	## Format a human-readable message explaining why an input was not kept.
 	explain_not_kept : KeepError -> Str
 	explain_not_kept = |why| match why {
 		TooManyKept({ limit }) => "The page keeps ${limit.to_str()} inputs already; drop one that no question needs."
@@ -48,7 +48,7 @@ WorkerRuntime := [].{
 		NotSent(reason) => explain_not_sent(reason)
 	}
 
-	## A sentence for the log or a message about a request that was not sent.
+	## Format a human-readable message explaining why a request was not sent.
 	explain_not_sent : NotSent -> Str
 	explain_not_sent = |why| match why {
 		HandleUnavailable => "The request has a handle twice, or one that an earlier request took."
@@ -64,11 +64,9 @@ WorkerRuntime := [].{
 	kept_limits : { bytes : U64, inputs : U64 }
 	kept_limits = { bytes: 65_536, inputs: 256 }
 
-	## A worker task as the catalogue holds it: a namespaced name
-	## (`"example.org/search/filter"`) and its effectful entry `run!`, from input
-	## bytes and the handles the worker's host minted for the handles its request
-	## carried to its answer, `n:u32 (token:u64)* output:rest`.
-	## `Worker` makes one from a typed task; apps list it in `with_workers`.
+	## A worker task entry in the task catalog: a namespaced name
+	## (`"example.org/search/filter"`) and its effectful `run!` entry point.
+	## `Worker` builds this from a typed task; apps register it with `with_workers`.
 	##
 	## A preparation registers under its own name with the names of the
 	## tasks that read its state (`tasks`), and `prepare!` builds the
@@ -206,7 +204,7 @@ WorkerRuntime := [].{
 	answer_file_limit : U64
 	answer_file_limit = WorkerRuntime.message_handle_limit
 
-	## Validation errors for the worker task catalogue.
+	## Validation errors for the worker task catalog.
 	CatalogueError : [TooManyTasks(Str), DuplicateTask(Str)]
 
 	## Format a [CatalogueError] for a contract diagnostic.
@@ -228,9 +226,8 @@ WorkerRuntime := [].{
 		UnregisteredTask(name) => "worker task ${Str.inspect(name)} is not registered; add its registration to with_workers"
 	}
 
-	## For test platforms and harnesses: the catalogue rule `with_workers`
-	## enforces, as a value: the registered names in order, or the contract
-	## error for a duplicate name or more than 64 registrations.
+	## Validate a worker registration list as `with_workers` does: returns the
+	## registered names in order, or an error for duplicates or more than 64 tasks.
 	catalogue : List(Registration) -> Try(List(Str), CatalogueError)
 	catalogue = |registrations| {
 		var $names = []
@@ -294,7 +291,7 @@ WorkerRuntime := [].{
 	request : RequestProps -> Engine.Request
 	request = |props| framed(props, { kind: WorkerRuntime.service_kind, before: [], delivery: OneShotWithProgress })
 
-	## Validate the task name against the program catalogue before publishing a request.
+	## Validate the task name against the program catalog before publishing a request.
 	check : List(Str), U16, List(U8) -> Try({}, CheckError)
 	check = |names, kind, payload| {
 		at = if (kind == WorkerRuntime.service_kind) 0 else if (kind == WorkerRuntime.stream_kind) 1 else return Ok({})
@@ -661,8 +658,8 @@ expect {
 	carried == ServiceWire.put_u32([], 2).concat(range) and payload.drop_first(29) == [0, 0, 0, 0, 1, 2, 0, 0, 1, 1, 0] and kinds == ([7], 2)
 }
 
-## The worker catalogue lists its names in order, and a duplicate name or a
-## 65th registration is the contract error that names the task.
+## The worker catalog lists its names in order, and a duplicate name or a
+## 65th registration returns a contract error naming the offending task.
 expect {
 	reg = |name| WorkerRuntime.registration(name, |b, _| b)
 	var $many = []

@@ -587,12 +587,11 @@ Signals := [].{
 	state = Upstream.state
 
 	## A list of items whose text keys are unique by construction, for `each`
-	## and `SignalsUi.select`. Build one from outside data with `Rows.from_list`
-	## (which answers `DuplicateKey(key)` for a key that is there twice), keep the first
+	## and `SignalsUi.select`. Build one from external data with `Rows.from_list`
+	## (which returns `DuplicateKey(key)` on duplicate keys), keep the first
 	## item of each key with `Rows.distinct`, or key by 0-based position with
-	## `Rows.by_position`. Draw a part of a list with `Rows.slice`, which keeps
-	## the keys and costs the same for a list of any size, add rows from
-	## elsewhere with `Rows.union`, and read the keys with `Rows.keys`.
+	## `Rows.by_position`. Slice a list in O(1) with `Rows.slice` while keeping
+	## keys, combine rows with `Rows.union`, and read keys with `Rows.keys`.
 	Rows(item) : Upstream.Rows(item)
 
 	## `each(rows, template)` renders one row per keyed item of `rows`.
@@ -672,10 +671,10 @@ Signals := [].{
 	## A reaction that discards every result, for sites that only issue commands.
 	ignore = Upstream.ignore
 
-	## `on_cleanup(name, v, plan)` runs `plan` on the last value of `v` when the part
-	## of the view around it goes, and issues the commands that it answers. Those are
-	## `Effect.Command`s, because nobody would be left to hear an answer. It shows
-	## nothing and reads nothing before.
+	## `on_cleanup(name, v, plan)` runs `plan` on the last value of `v` when its
+	## enclosing view unmounts and dispatches the returned `Effect.Command`s
+	## (fire-and-forget, since no view remains to receive a response). Renders
+	## nothing and does not read `v` before unmount.
 	on_cleanup = Upstream.on_cleanup
 
 	## `watch(v, plan, reaction)` issues `plan(v)` when the site mounts and again
@@ -863,8 +862,9 @@ Signals := [].{
 	## receives that same posted item.
 	on_post_by = Upstream.on_post_by
 
-	## Ask the person before the window closes, while any live guard reads True.
-	## This site renders nothing, takes no in-flight slot and settles once per turn.
+	## Prompt the user before closing the window whenever any active guard reads
+	## `True`. Renders nothing, uses no in-flight request slot, and settles once
+	## per turn.
 	guard_leave = Upstream.guard_leave
 
 	## A signal that never changes. It reads no state or cell, so it triggers no refresh.

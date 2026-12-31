@@ -155,10 +155,10 @@ Tea := [].{
 
 	## Subscribe to a keyed platform request stream (`Clock.interval`, `App.events`, `App.media_changes`).
 	##
-	## The request is made once, when `subscriptions` first returns the key. If it
-	## ends, fails or is refused, `to_msg` hears so once and nothing is asked for
-	## again while the program returns the same key and request. To try again,
-	## change the request, or leave the key out for a turn.
+	## Starts when `subscriptions` first returns the key. If the stream ends,
+	## fails, or is refused, `to_msg` receives the outcome once and the
+	## subscription does not restart while the same key and request remain
+	## active. Change the request or omit the key for one turn to retry.
 	sub : Str, Effect.Ask(a, e), (Try(a, e) -> msg) -> Sub(msg)
 	sub = TeaRuntime.listen
 
@@ -202,16 +202,16 @@ Tea := [].{
 		where [props.Wire.Sendable, emit.Wire.Sendable]
 	island = TeaRuntime.island
 
-	## An island with a Signals store. `on_props` hears the props when the island
-	## starts and each time that they change.
+	## Build an island backed by a `Signals` store. `on_props` runs on mount and
+	## whenever the parent passes updated props.
 	island_store = TeaRuntime.island_store
 
-	## An island that is a whole program, such as one of `Signals.program_store`. It
-	## has no props.
+	## Embed a standalone `Signals` program (such as `Signals.program_store`) as
+	## a prop-free island.
 	island_from_program = TeaRuntime.island_from_program
 
-	## Tell the program around the island something, which its `on_emit` hears. Run
-	## it inside the island as any command.
+	## Emit a typed message from inside an island to the parent's `on_emit`
+	## handler. Run this as a normal `Effect.Command`.
 	emit_to_tea : emit -> Effect.Command
 		where [emit.Wire.Sendable]
 	emit_to_tea = TeaRuntime.emit_to_tea

@@ -18,9 +18,10 @@ import StreamRemap
 import Wire
 import WorkerRuntime
 
-## Pure-Roc Elm-Architecture (TEA) runtime and Protocol 28 VDOM differ.
-## Produces the same command stream as the Signals engine, so the host can't
-## tell the two apart. Copied from roc-native-macos `e8f4e650cf00` and owned here.
+## Elm-Architecture (TEA) runtime and wire VDOM differ.
+## Produces the same command stream as the Signals engine, so the host treats
+## both frontends identically.
+# Originated from roc-native-macos `e8f4e650cf00` and maintained here.
 TeaRuntime := [].{
 
 	protocol_version : U32

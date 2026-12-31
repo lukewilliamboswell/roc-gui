@@ -40,11 +40,11 @@ Worker := [].{
 	## Why a request was not sent.
 	NotSent : WorkerRuntime.NotSent
 
-	## A sentence that says why a request was not sent, for a log or a message.
+	## Format a human-readable message explaining why a request was not sent.
 	explain_not_sent : NotSent -> Str
 	explain_not_sent = WorkerRuntime.explain_not_sent
 
-	## A sentence that says why an input was not kept, for a log or a message.
+	## Format a human-readable message explaining why an input was not kept.
 	explain_not_kept : KeepError -> Str
 	explain_not_kept = WorkerRuntime.explain_not_kept
 
@@ -77,17 +77,15 @@ Worker := [].{
 	## - `name`: namespaced and unversioned (`"example.org/search/filter"`).
 	##   Every instance runs the same module, so a name means one function,
 	##   and two tasks with one name are a contract error.
-	## - `run!`: what a job does with its input. It answers `Ok(output)`, or
-	##   `Err(error)` for a failure the app expects (input that does not
-	##   parse, a file the host can no longer read, a builder over its
-	##   bound). A pure calculation is written as a lambda,
+	## - `run!`: job entry point. Returns `Ok(output)` or `Err(error)` for
+	##   expected application errors (malformed input, unreadable file, builder
+	##   limit exceeded). A pure computation can be written directly as
 	##   `run!: |text| Ok(count_words(text))`.
-	## - `timeout`: `Ms(ms)` stops a job that has not answered `ms`
-	##   milliseconds after it was requested and answers `Timeout`; the time a
-	##   request waits for a free worker counts. `ms` can be as long as
-	##   `Clock.Milliseconds` allows. `Unlimited`, the default, lets a job run
-	##   until it answers or its site stops it. `Ms(0)` is a contract error; use
-	##   `Unlimited` explicitly for no timeout.
+	## - `timeout`: `Ms(ms)` cancels a job that has not completed `ms`
+	##   milliseconds after dispatch and returns `Timeout` (including time spent
+	##   queued for a worker thread), up to `Clock.Milliseconds`. `Unlimited`
+	##   (default) runs until completion or cancellation. `Ms(0)` is a contract
+	##   error; use `Unlimited` explicitly for no timeout.
 	## - `on_dispose`: what disposing the site that asked for a job does to
 	##   it: `Stop` it (the default), or `Keep` it running and deliver its
 	##   answer to the nearest surviving ancestor, for a job whose work must
@@ -226,10 +224,10 @@ Worker := [].{
 
 	## Configure a task that sends updates while it runs.
 	##
-	## - `run!`: answers `Ok` with a builtin `Stream` of updates, or `Err(error)`
-	##   when there is none to send, which the page sees as `NotStarted(error)`. An
-	##   item that is `Err(error)` ends the stream as `Failed(error)`, after the
-	##   updates before it.
+	## - `run!`: returns `Ok` with a builtin `Stream` of updates, or `Err(error)`
+	##   if the stream cannot start (delivered as `NotStarted(error)`). An item
+	##   of `Err(error)` ends the stream with `Failed(error)` after earlier
+	##   updates.
 	## - `timeout`: as for a task, for the whole life of the stream.
 	## - `memory_limit`: as for a task. Updates that the page has yet to read don't
 	##   count.
@@ -397,12 +395,11 @@ Worker := [].{
 	## Keeping the state is an optimisation the runtime may or may not
 	## achieve: a worker that prepared an input may keep the state and run
 	## later jobs over the same input from it, so they cost the task, not the
-	## preparation. It shows in time and in the monitor, never in an answer:
-	## a job's answer is exactly what preparing afresh and running the task
-	## would give, and a task never changes the state. A preparation that
-	## fails (`prepare!` answers `Err(error)`) answers `Failed(error)` to each
-	## job that waits for it, and is not kept: a job asked for later prepares
-	## again. The state never crosses to the page.
+	## preparation. Caching affects only latency, never results: a job's output
+	## matches preparing fresh and running the task, and tasks cannot mutate the
+	## prepared state. If `prepare!` returns `Err(error)`, every waiting job
+	## receives `Failed(error)` and the failure is not cached so later jobs retry
+	## `prepare!`. Prepared state never crosses to the page.
 	Preparation(init, state, error) : WorkerPreparation(init, state, error)
 
 	## The preparation a props record describes:

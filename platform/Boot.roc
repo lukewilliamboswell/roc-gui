@@ -296,7 +296,7 @@ Boot := [].{
 	}
 
 	## The value of a declared environment variable at boot. `Missing` means
-	## unset or undeclared. A variable set to an empty string answers `Ok("")`.
+	## unset or undeclared; a variable set to an empty string returns `Ok("")`.
 	boot_env : Facts, Str -> Try(Str, [Missing])
 	boot_env = |boot, key| match boot.env.find_first(|(name, _)| name == key) {
 		Ok((_, value)) => Ok(value)
@@ -793,7 +793,7 @@ expect {
 	[Boot.read_environment(bytes, []).is_err(), Boot.read_environment(bytes, ["a", "b"]).is_err(), Boot.read_environment(bytes.take_first(flag).append(2).concat(bytes.drop_first(flag + 1)), ["a"]).is_err(), Boot.read_environment(bytes.append(0), ["a"]).is_err()] == [True, True, True, True]
 }
 
-## The media catalogue rejects duplicates and oversize declarations.
+## The media query catalog rejects duplicates and oversize declarations.
 expect {
 	var $queries = []
 	for index in 0.U64..<32 {

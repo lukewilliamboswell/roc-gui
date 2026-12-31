@@ -1,8 +1,8 @@
 import engine.Layout as Upstream
 
-## What `on_size` hears.
+## Layout geometry types delivered to `on_size` handlers.
 Layout := [].{
 
-	## An element's width and height, in whole pixels.
+	## An element's width and height in integer pixels.
 	Size : Upstream.Size
 }

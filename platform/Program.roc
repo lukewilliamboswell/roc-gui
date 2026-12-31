@@ -29,7 +29,7 @@ Program := [].{
 		settle : Box(state), List(U8), List(U8) -> HostStep(state),
 	}
 
-	## A program bound to a runtime driver and its worker catalogue.
+	## A program bound to a runtime driver and its worker task catalog.
 	Program(state) : ProgramValue(state)
 
 	## Construct a program directly from a runtime driver.
@@ -77,7 +77,7 @@ Program := [].{
 	host : ProgramValue(state) -> HostDriver(state)
 	host = |ProgramValue.({ host: found, .. })| found
 
-	## The worker catalogue a worker thread uses without mounting a window.
+	## The worker task catalog a worker thread uses without mounting a window.
 	workers : ProgramValue(state) -> List(WorkerRuntime.Registration)
 	workers = |ProgramValue.({ workers: catalogue, .. })| catalogue
 
