@@ -86,7 +86,7 @@ platform ""
 		x64mingw: { inputs: ["crt2.obj", "libhost.a", "roc-gui.res", app, "api-ms-win-crt-conio-l1-1-0.lib", "api-ms-win-crt-convert-l1-1-0.lib", "api-ms-win-crt-environment-l1-1-0.lib", "api-ms-win-crt-filesystem-l1-1-0.lib", "api-ms-win-crt-heap-l1-1-0.lib", "api-ms-win-crt-locale-l1-1-0.lib", "api-ms-win-crt-math-l1-1-0.lib", "api-ms-win-crt-multibyte-l1-1-0.lib", "api-ms-win-crt-private-l1-1-0.lib", "api-ms-win-crt-process-l1-1-0.lib", "api-ms-win-crt-runtime-l1-1-0.lib", "api-ms-win-crt-stdio-l1-1-0.lib", "api-ms-win-crt-string-l1-1-0.lib", "api-ms-win-crt-time-l1-1-0.lib", "api-ms-win-crt-utility-l1-1-0.lib", "compiler_rt.lib", "libmingw32.lib", "ubsan_rt.lib", "unwind.lib", "zigc.lib", "windows-imports.lib"] },
 		wasm32: {
 			inputs: ["libwebapp.a", app],
-			exports: ["app_reserve", "app_output", "app_output_length", "app_take_log", "app_fault", "app_fault_length", "app_version", "app_declarations", "app_grants", "app_mount", "app_event", "app_handles", "app_collect", "app_settle"],
+			exports: ["app_reserve", "app_output", "app_output_length", "app_take_log", "app_fault", "app_fault_length", "app_version", "app_declarations", "app_grants", "app_mount", "app_event", "app_handles", "app_collect", "app_settle", "app_grant_table", "app_freed", "app_work", "app_failure"],
 		},
 	}
 
