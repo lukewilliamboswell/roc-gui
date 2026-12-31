@@ -516,7 +516,12 @@ impl AppView {
             }
             RefOp::FocusSelect => {
                 self.focus_key(key, window, cx);
-                let editor = self.shared.editors.borrow().get(&key).cloned();
+                let editor = {
+                    let session = self.shared.session.borrow();
+                    let node = session.tree().node(key);
+                    matches!(vocabulary::tag(node), "gui-text-field" | "gui-text-area")
+                        .then(|| self.shared.editor(key, node, cx))
+                };
                 if let Some(editor) = editor {
                     editor.update(cx, |editor, cx| editor.select_all(window, cx));
                 }

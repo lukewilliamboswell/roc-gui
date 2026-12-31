@@ -1,7 +1,7 @@
 //! How each control looks and what its keys and presses do.
 
 use crate::canvas::Shape;
-use crate::editor::{Editor, EditorText};
+use crate::editor::EditorText;
 use crate::frame::{Frame, Phase, Press, Scrollbar, Track};
 use crate::look::{self, Around, State};
 use crate::part::{Draw, Extras, Shared};
@@ -9,10 +9,10 @@ use crate::semantics;
 use crate::view::Say;
 use crate::vocabulary;
 use gpui::{
-    AccessibleAction, AnyElement, App, AppContext, CursorStyle, Div, ElementId, FlexDirection,
-    FocusHandle, FontStyle, FontWeight, HighlightStyle, Image, ImageFormat, InteractiveElement,
-    IntoElement, KeyDownEvent, ObjectFit, ParentElement, PathBuilder, Rgba, Role, SharedString,
-    Stateful, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
+    AccessibleAction, AnyElement, App, CursorStyle, Div, ElementId, FlexDirection, FocusHandle,
+    FontStyle, FontWeight, HighlightStyle, Image, ImageFormat, InteractiveElement, IntoElement,
+    KeyDownEvent, ObjectFit, ParentElement, PathBuilder, Rgba, Role, SharedString, Stateful,
+    StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
     UnderlineStyle, Window, canvas, div, img, point, px, relative, rgba,
 };
 use roc_gui_wire::event::Modifiers;
@@ -626,34 +626,6 @@ impl Draw<'_> {
             })
     }
 
-    /// The editor of a field. It lives as long as the node.
-    fn editor_of(&self, key: Key, node: &Node, many: bool, cx: &mut App) -> gpui::Entity<Editor> {
-        if let Some(editor) = self.shared.editors.borrow().get(&key) {
-            return editor.clone();
-        }
-        let shared = self.shared.clone();
-        let focus = shared.focus(key, cx);
-        let text = node.attr("value").unwrap_or_default();
-        let editor = cx.new(|_| {
-            let mut editor = Editor::new(key, shared.clone(), focus, many, text);
-            let still = shared.still.as_ref();
-            if let Some(held) = still.and_then(|still| still.editors.get(&key)) {
-                editor.resume(held);
-            }
-            editor
-        });
-        // Its news, such as a moved caret, is news of the part around it.
-        let shared = Rc::downgrade(self.shared);
-        cx.observe(&editor, move |_, cx| {
-            if let Some(shared) = shared.upgrade() {
-                shared.redraw(key, cx);
-            }
-        })
-        .detach();
-        self.shared.editors.borrow_mut().insert(key, editor.clone());
-        editor
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn editor(
         &self,
@@ -671,7 +643,7 @@ impl Draw<'_> {
             State::Disabled
         };
         let word = |name| SharedString::from(node.attr(name).unwrap_or_default().to_owned());
-        let editor = self.editor_of(key, node, many, cx);
+        let editor = self.shared.editor(key, node, cx);
         editor.update(cx, |editor, _| {
             editor.enabled = state == State::Idle;
             editor.read_only = node.attr("read-only").is_some();

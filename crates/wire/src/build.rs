@@ -308,6 +308,14 @@ impl Commands {
         self
     }
 
+    /// Opcode 18: ask something of one element (1 focus, 2 blur, 3 focus and
+    /// select the text, 4 apply the value, 5 focus without scrolling).
+    pub fn refer(&mut self, op: u8, id: u32) -> &mut Self {
+        self.0.extend([18, op]);
+        self.0.extend_from_slice(&id.to_le_bytes());
+        self
+    }
+
     /// Append another batch's commands.
     pub fn extend(&mut self, other: &Commands) -> &mut Self {
         self.0.extend_from_slice(&other.0);
