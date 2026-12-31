@@ -201,6 +201,18 @@ impl Services {
             .collect()
     }
 
+    /// Nobody asks or reads any more, because the page has ended or was stopped.
+    /// Every open request is cancelled, and the handles in waiting answers are
+    /// closed.
+    pub fn close(&mut self) {
+        self.held.clear();
+        for (id, service) in std::mem::take(&mut self.open) {
+            service.cancel(id);
+        }
+        // No request is open, so this keeps none of the answers.
+        self.take();
+    }
+
     /// Requests that still have an answer to come.
     pub fn open(&self) -> usize {
         self.open.len()

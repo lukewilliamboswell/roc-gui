@@ -322,7 +322,7 @@ fn progress_comes_before_the_result() {
     let mut page = Page::open();
     let id = page.ask(Ask {
         task: "progress",
-        progress_ms: 1,
+        progress_ms: 16,
         ..Ask::default()
     });
     let answers = page.answers(id);
@@ -441,4 +441,40 @@ fn a_malformed_request_is_an_error_with_a_sentence() {
     let gone = page.send(77, Vec::new(), Vec::new(), 0).unwrap_err();
     assert_eq!(gone, "this host has no service for requests of kind 77");
     page.workers.close();
+}
+
+/// A session that refused a batch has ended for good. The host then closes the
+/// services, whatever their state is.
+#[test]
+fn a_page_that_was_stopped_leaves_no_job_and_no_handle() {
+    let _turn = turn();
+    let mut page = Page::open();
+    // Two jobs wait, and more than two threads could run are asked for.
+    for _ in 0..5 {
+        page.ask(Ask {
+            task: "sleep",
+            ..Ask::default()
+        });
+    }
+    // The page never takes this answer, which has a file.
+    page.ask(Ask {
+        task: "write",
+        input: b"some text",
+        ..Ask::default()
+    });
+    page.woken
+        .recv_timeout(Duration::from_secs(20))
+        .expect("an answer comes");
+    assert!(!handles::open().is_empty());
+    let call = Call {
+        kind: TASK,
+        body: Vec::new(),
+        handles: Vec::new(),
+        progress_ms: 0,
+    };
+    let held = Effect::Wait { ticket: 1, call };
+    page.services.perform(held).unwrap();
+    page.services.close();
+    assert_eq!(page.services.open(), 0);
+    page.close();
 }

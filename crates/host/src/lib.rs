@@ -35,6 +35,7 @@ fn report(kind: &'static str, text: &str) {
 fn stop(reason: &str) -> ! {
     observing::log("crash", reason);
     eprintln!("{reason}");
+    run::end_jobs();
     observing::stop("crashed")
 }
 

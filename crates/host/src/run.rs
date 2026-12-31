@@ -98,8 +98,25 @@ impl Host for Native {
     fn fault(&self, reason: &str, _: &mut App) {
         observing::log("fault", reason);
         eprintln!("roc-gui: {reason}");
+        self.services.borrow_mut().close();
+        end_jobs();
         observing::stop("faulted");
     }
+}
+
+thread_local! {
+    /// The jobs, for whatever ends the application on the page's thread.
+    static WORKERS: RefCell<Option<Rc<Workers>>> = const { RefCell::new(None) };
+}
+
+/// Stop the jobs and wait for their end, so that no program of theirs goes on
+/// without the application. Answers whether there were any workers.
+pub fn end_jobs() -> bool {
+    let workers = WORKERS.take();
+    if let Some(workers) = &workers {
+        workers.close();
+    }
+    workers.is_some()
 }
 
 /// Why the application did not start.
@@ -149,7 +166,6 @@ fn facts(declared: &Declarations, script: Option<&Script>) -> Result<Facts, Refu
 struct Mounted {
     session: Session,
     services: Services,
-    workers: Option<Rc<Workers>>,
     /// Gets a message when answers wait.
     answered: async_channel::Receiver<()>,
 }
@@ -177,7 +193,7 @@ fn mount(script: Option<&Script>) -> Result<Mounted, Refused> {
         let _ = wake.try_send(());
     });
     let mut services = Services::new(outbox.clone());
-    let workers = if grants.workers {
+    if grants.workers {
         let (threads, facts) = if let Some(script) = script {
             (STEPPED_THREADS, job_facts(&facts, script))
         } else {
@@ -197,16 +213,13 @@ fn mount(script: Option<&Script>) -> Result<Mounted, Refused> {
             observing::recorder(),
         ));
         services.add(&requests::KINDS, workers.clone());
-        Some(workers)
-    } else {
-        None
-    };
+        WORKERS.set(Some(workers));
+    }
     let boot = boot::encode(&declared, &facts)?;
     let session = Session::mount_recorded(Box::<Engine>::default(), &boot, observing::recorder())?;
     Ok(Mounted {
         session,
         services,
-        workers,
         answered,
     })
 }
@@ -247,11 +260,10 @@ fn deliver(
 }
 
 /// End the jobs, once the page is gone. The error says what they left behind.
-fn close(workers: Option<Rc<Workers>>) -> Result<(), String> {
-    let Some(workers) = workers else {
+fn close() -> Result<(), String> {
+    if !end_jobs() {
         return Ok(());
-    };
-    workers.close();
+    }
     let open = handles::settle(Duration::from_secs(1));
     if let Some((kind, count)) = open.first() {
         return Err(format!("{count} handles of kind {kind} are still open"));
@@ -295,6 +307,7 @@ pub fn main() -> i32 {
                 Refused::Defect(message) => (message, "faulted", EXIT_FAULT),
             };
             eprintln!("roc-gui: {message}");
+            end_jobs();
             observing::finish(state);
             return status;
         }
@@ -302,7 +315,6 @@ pub fn main() -> i32 {
     let Mounted {
         session,
         services,
-        workers,
         answered,
     } = mounted;
     let session = Rc::new(RefCell::new(session));
@@ -351,7 +363,7 @@ pub fn main() -> i32 {
         })
         .detach();
     });
-    if let Err(left) = close(workers) {
+    if let Err(left) = close() {
         eprintln!("roc-gui: {left}");
         if status.get() == 0 {
             status.set(EXIT_FAULT);
