@@ -117,6 +117,9 @@ TeaRuntime := [].{
 		Send(SendReq(msg)),
 		Cancel(Str),
 		Exec(Effect.Command),
+
+		## Tell the host to stop a request that the runtime has forgotten already.
+		Stop(U64),
 	]
 
 	## Ongoing subscription declared by `subscriptions`.
@@ -355,6 +358,7 @@ TeaRuntime := [].{
 		Cmd.Batch(items) => Cmd.Batch(items.map(|c| map_cmd(c, f)))
 		Cmd.Cancel(key) => Cmd.Cancel(key)
 		Cmd.Exec(c) => Cmd.Exec(c)
+		Cmd.Stop(req_id) => Cmd.Stop(req_id)
 		Cmd.Send(req) => Cmd.Send({
 			key: req.key,
 			kind: req.kind,
@@ -1189,11 +1193,7 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 				(next_model, new_cmds) = match (st_model, spare_box) {
 					(first, _) => apply_msgs(spec, Box.unbox(first), emitted)
 				}
-				queued = if new_cmds.is_empty() {
-					queued_cmds
-				} else {
-					queued_cmds.concat(new_cmds)
-				}
+				(queued, still_open) = queue_cmds(queued_cmds, pending_fx, new_cmds)
 				return {
 					model: Box.box(next_model),
 					mounted,
@@ -1206,7 +1206,7 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 					islands: next_islands,
 					pending_island_bytes: merge_batches(pending_island_bytes, step.bytes),
 					active_subs,
-					pending_fx,
+					pending_fx: still_open,
 					queued_cmds: queued,
 					guard,
 					guarding: guarding_after(guarding, isl, step),
@@ -1247,11 +1247,8 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 					(next_model, cmd) = match (st_model, spare_box) {
 						(first, _) => (spec.update)(Box.unbox(first), msg)
 					}
-					next_cmds = match cmd {
-						TeaRuntime.Cmd.None => queued_cmds
-						_ => queued_cmds.append(cmd)
-					}
-					{ model: Box.box(next_model), mounted, node_ids, next_handler_id, next_req_id, island_ids, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx: remaining_fx, queued_cmds: next_cmds, guard, guarding, dirty: Bool.True, counters: counters1 }
+					(next_cmds, still_open) = queue_cmds(queued_cmds, remaining_fx, [cmd])
+					{ model: Box.box(next_model), mounted, node_ids, next_handler_id, next_req_id, island_ids, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx: still_open, queued_cmds: next_cmds, guard, guarding, dirty: Bool.True, counters: counters1 }
 				}
 				Err(Ignore) => { model: st_model, mounted, node_ids, next_handler_id, next_req_id, island_ids, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx: remaining_fx, queued_cmds, guard, guarding, dirty, counters: counters1 }
 			}
@@ -1265,11 +1262,8 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 							(next_model, cmd) = match (st_model, spare_box) {
 								(first, _) => (spec.update)(Box.unbox(first), msg)
 							}
-							next_cmds = match cmd {
-								TeaRuntime.Cmd.None => queued_cmds
-								_ => queued_cmds.append(cmd)
-							}
-							{ model: Box.box(next_model), mounted, node_ids, next_handler_id, next_req_id, island_ids, handlers, focus_map, islands, pending_island_bytes, active_subs: remaining_subs, pending_fx, queued_cmds: next_cmds, guard, guarding, dirty: Bool.True, counters: counters1 }
+							(next_cmds, still_open) = queue_cmds(queued_cmds, pending_fx, [cmd])
+							{ model: Box.box(next_model), mounted, node_ids, next_handler_id, next_req_id, island_ids, handlers, focus_map, islands, pending_island_bytes, active_subs: remaining_subs, pending_fx: still_open, queued_cmds: next_cmds, guard, guarding, dirty: Bool.True, counters: counters1 }
 						}
 						Err(Ignore) => { model: st_model, mounted, node_ids, next_handler_id, next_req_id, island_ids, handlers, focus_map, islands, pending_island_bytes, active_subs: remaining_subs, pending_fx, queued_cmds, guard, guarding, dirty, counters: counters1 }
 					}
@@ -1277,6 +1271,42 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 			}
 		}
 	}
+}
+
+## Queue commands for `settle`. The answers of one turn come one after another
+## before any command runs, so a request that a command cancels is forgotten here:
+## the program must not hear its answer after it cancelled it.
+queue_cmds : List(TeaRuntime.Cmd(msg)), Requests(msg), List(TeaRuntime.Cmd(msg)) -> (List(TeaRuntime.Cmd(msg)), Requests(msg))
+queue_cmds = |queued, pending, cmds| {
+	var $queued = queued
+	var $pending = pending
+	for cmd in cmds {
+		match cmd {
+			TeaRuntime.Cmd.None => {}
+			_ => {
+				for key in cancelled_keys([], cmd) {
+					match find_keyed($pending, key) {
+						Ok(req_id) => {
+							$pending = drop_request($pending, req_id, Key(key))
+							$queued = $queued.append(TeaRuntime.Cmd.Stop(req_id))
+						}
+						Err(NotFound) => {}
+					}
+				}
+				$queued = $queued.append(cmd)
+			}
+		}
+	}
+	($queued, $pending)
+}
+
+## The keys whose request before a command ends.
+cancelled_keys : List(Str), TeaRuntime.Cmd(msg) -> List(Str)
+cancelled_keys = |keys, cmd| match cmd {
+	TeaRuntime.Cmd.Batch(items) => items.fold(keys, cancelled_keys)
+	TeaRuntime.Cmd.Cancel(key) => keys.append(key)
+	TeaRuntime.Cmd.Send({ key: Key(key), .. }) => keys.append(key)
+	_ => keys
 }
 
 run_settle : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
@@ -2753,6 +2783,9 @@ run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, star
 				(e1, p1) = cancel_by_key($enc, $pending, key)
 				$enc = e1
 				$pending = p1
+			}
+			Ok(TeaRuntime.Cmd.Stop(req_id)) => {
+				$enc = emit_cancel($enc, req_id)
 			}
 			Ok(TeaRuntime.Cmd.Exec(eff_cmd)) => {
 				$enc = emit_effect_command($enc, checked.media, worker_names, focus_map, eff_cmd)
@@ -4967,4 +5000,34 @@ expect {
 	}
 	said(Bool.True, [island, program, island, program, island]) == [On, Same(Bool.True), Off, On, Same(Bool.True), Same(Bool.True)]
 		and said(Bool.False, [program, island, program]) == [On, Same(Bool.True), Same(Bool.True), Off]
+}
+
+## An answer comes to nothing when the program cancelled its request, or sent
+## another under the key, on an answer before it in the same turn.
+expect {
+	policy : EngineHost.ServicePolicy
+	policy = { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: OneShot, exclusive: 0 }
+	ask = |tag| Effect.ask({ kind: 9, payload: [tag], handles: [], policy, local_refusal: None }, |_| Ok({}))
+	said = |then| {
+		prog = TeaRuntime.program({
+			props: {},
+			init: |_| ([], TeaRuntime.batch([TeaRuntime.send(ask(1), |_| Next), TeaRuntime.latest("k", ask(2), |_| Got("old"))])),
+			update: |heard, msg| match msg {
+				Next => (heard, then(ask(3)))
+				Got(what) => (heard.append(what), TeaRuntime.none())
+			},
+			view: |_| TeaRuntime.text(""),
+			subscriptions: |_| TeaRuntime.no_sub(),
+		})
+		d = Program.driver(prog)
+		(s0, b0, w0) = (d.init)([])
+		done = [32, 1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+		collected = [1, 2].fold(s0, |state, id| (d.collect)(state, id, done, []))
+		(s1, b1, w1) = (d.settle)(collected, b0, w0)
+		(s2, _, _) = (d.settle)((d.collect)(s1, 3, done, []), b1, w1)
+		{ heard: Box.unbox(s2.model), cancels: s1.counters.fx_cancelled, stopped: has_opcode_bytes(b1, ServiceWire.put_u64([14], 2)) }
+	}
+	said(|_| TeaRuntime.cancel("k")) == { heard: [], cancels: 1, stopped: True }
+		and said(|next| TeaRuntime.batch([TeaRuntime.none(), TeaRuntime.latest("k", next, |_| Got("new"))])) == { heard: ["new"], cancels: 1, stopped: True }
+		and said(|_| TeaRuntime.cancel("other")) == { heard: ["old"], cancels: 0, stopped: False }
 }
