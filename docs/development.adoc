@@ -55,8 +55,10 @@ README. It needs a host from `blueprint run build -- --host-only --film`.
 `check`, `test`, `gallery` and `observe` need no Nix: they fetch their tools as verified
 binaries and expect `roc`, `git` and Python 3.12 or newer on the machine.
 `build`, `test-rust`, `lint` and `web` take their libraries and tools from the
-pinned Nix package set on Linux and macOS. On Windows, install `rustup` and
-Zig 0.16.0. `rustup` installs the Rust that `rust-toolchain.toml` names.
+pinned Nix package set on Linux and macOS. macOS also needs Xcode with its Metal
+compiler, which `xcodebuild -downloadComponent MetalToolchain` installs. On Windows,
+install the Windows SDK, `rustup` and Zig 0.16.0. `rustup` installs the Rust that
+`rust-toolchain.toml` names.
 
 The first build downloads the linker inputs that `link-inputs.lock.json` names,
 verifies them and keeps them under `~/.cache/roc-gui`.
