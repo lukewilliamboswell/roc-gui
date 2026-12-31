@@ -81,11 +81,11 @@
     }
   },
   "zig": {
-    "version": "0.16.0",
-    "source_url": "https://ziglang.org/download/0.16.0/zig-0.16.0.tar.xz",
-    "sha256": "43186959edc87d5c7a1be7b7d2a25efffd22ce5807c7af99067f86f99641bfdf",
-    "size": 22503260,
-    "prefix": "zig-0.16.0",
+    "version": "0.17.1",
+    "source_url": "https://ziglang.org/download/0.17.1/zig-0.17.1.tar.xz",
+    "sha256": "1e89bf06610b769a8c77676c6c8d54b093a0db60f4891f2f91014829012f0e24",
+    "size": 23183076,
+    "prefix": "zig-0.17.1",
     "notices": [
       "LICENSE",
       "lib/libunwind/LICENSE.TXT"

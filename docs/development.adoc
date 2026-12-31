@@ -57,7 +57,7 @@ binaries and expect `roc`, `git` and Python 3.12 or newer on the machine.
 `build`, `test-rust`, `lint` and `web` take their libraries and tools from the
 pinned Nix package set on Linux and macOS. macOS also needs Xcode with its Metal
 compiler, which `xcodebuild -downloadComponent MetalToolchain` installs. On Windows,
-install the Windows SDK, `rustup` and Zig 0.16.0. `rustup` installs the Rust that
+install the Windows SDK, `rustup` and Zig 0.17.1. `rustup` installs the Rust that
 `rust-toolchain.toml` names.
 
 The first build downloads the linker inputs that `link-inputs.lock.json` names,

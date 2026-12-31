@@ -23,10 +23,11 @@ SDK = "10.0.26100.0"
 FXC_SHA = "3c1d8f3aa0d1c970732f14d61d3a4b5dfa8ca4b7c81d567643f39f6cef412010"
 COMPILER_SHA = "8d48f0096f75c46d9c2180ed0fb12c1cb8124b3f3cc6e1262538819cbb23404c"
 SIGNER = "B835FC295FFB94EA2FCA23B0E9C1EDA3FBA4E07D"
-ZIG_URL = "https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip"
-ZIG_SHA = "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"
-ZIG_SIZE = 97217739
-ZIG_DIRECTORY = "zig-x86_64-windows-0.16.0"
+ZIG_VERSION = "0.17.1"
+ZIG_DIRECTORY = f"zig-x86_64-windows-{ZIG_VERSION}"
+ZIG_URL = f"https://ziglang.org/download/{ZIG_VERSION}/{ZIG_DIRECTORY}.zip"
+ZIG_SHA = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+ZIG_SIZE = 100343666
 
 
 def identity(path):
@@ -221,7 +222,7 @@ def zig_toolchain(tool_dir):
     with zipfile.ZipFile(archive) as source:
         source.extractall(tool_dir)
     zig = tool_dir / ZIG_DIRECTORY / "zig.exe"
-    if subprocess.check_output([str(zig), "version"], text=True).strip() != "0.16.0":
+    if subprocess.check_output([str(zig), "version"], text=True).strip() != ZIG_VERSION:
         raise ValueError("Zig toolchain version mismatch")
     return zig
 
@@ -274,7 +275,7 @@ def execute(output, *, jobs=2, cargo_target=None, debug=False, extra_env=None):
     env.update(extra_env or {})
     versions = {"rustc": subprocess.check_output(["rustc", "-vV"], env=env, text=True),
                 "cargo": subprocess.check_output(["cargo", "-V"], env=env, text=True),
-                "zig": "0.16.0"}
+                "zig": ZIG_VERSION}
     if f"release: {RUST}\n" not in versions["rustc"]:
         raise ValueError("Rust toolchain version mismatch")
     # rustc reports the native libraries the static library leaves to the
