@@ -528,4 +528,4 @@ view = |model|
 
 group : Str, List((Str, Msg)) -> Tea.View(Msg)
 group = |label, buttons|
-	Ui.row({ label, style: { gap: 10 } }, buttons.map(|(name, msg)| Ui.button(name, { on_press: msg })))
+	Ui.row({ label, style: { gap: 10, wrap: Bool.True } }, buttons.map(|(name, msg)| Ui.button(name, { on_press: msg })))
