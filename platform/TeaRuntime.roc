@@ -1,5 +1,6 @@
 import engine.Engine
 import engine.EngineHost
+import engine.EngineMarkup
 import Boot
 import Effect
 import Environment
@@ -7,6 +8,7 @@ import FileInternal
 import FileWire
 import Format
 import GivenInternal
+import IdIndex
 import Input
 import Layout
 import Program
@@ -134,7 +136,7 @@ TeaRuntime := [].{
 		islands : Dict(U32, LiveIsland(msg)),
 		pending_island_bytes : List(U8),
 		active_subs : List(ActiveSub(msg)),
-		pending_fx : List(PendingFx(msg)),
+		pending_fx : Requests(msg),
 		queued_cmds : List(Cmd(msg)),
 		guard_on : Bool,
 		dirty : Bool,
@@ -482,9 +484,11 @@ LiveIsland(msg) : {
 	on_emit : List(U8) -> msg,
 }
 
+## A subscription that the program declares. One that was refused or answered
+## without the host is kept too, so it says so once and not in every turn.
 ActiveSub(msg) : {
 	key : Str,
-	req_id : U64,
+	request : [Open(U64), Settled],
 	kind : U16,
 	handles : List(U64),
 	payload : List(U8),
@@ -492,11 +496,17 @@ ActiveSub(msg) : {
 }
 
 PendingFx(msg) : {
-	req_id : U64,
 	latest_key : [NoKey, Key(Str)],
 	delivery : [OneShot, Parts, Subscription, OneShotWithProgress],
 	on_progress : [NoProgress, OnProgress(TeaRuntime.ProgressInfo -> msg)],
 	on_result : EngineHost.ServiceOutcome -> Try(msg, [Ignore]),
+}
+
+## The requests that wait for an answer, by their ids, and the ids of those that
+## `latest` started, by a hash of their keys. Keys that share a hash share a list.
+Requests(msg) : {
+	open : IdIndex(Box(PendingFx(msg))),
+	keyed : IdIndex(List({ key : Str, req_id : U64 })),
 }
 
 Counters : {
@@ -877,50 +887,8 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 		emitted_msgs: [],
 	}
 	(mounted0, bytes1, tx1, mctx1) = mount_node(start_bytes, start_tx, start_mctx, 0, 0, vnode0)
-	# Drain any messages emitted synchronously by islands during mount.
-	(model1, mounted1, bytes2, tx2, mctx2, extra_cmds) =
-		if !tx1.has_emitted {
-			(model0, mounted0, bytes1, tx1, mctx1, [])
-		} else {
-			{ handlers: hs0, islands: is0, emitted_msgs: em0 } = mctx1
-			(m1, more) = apply_msgs(spec, model0, em0)
-			(mn1, b2, t2, mc2) = diff_node(bytes1, { ..tx1, has_emitted: Bool.False }, { handlers: hs0, islands: is0, emitted_msgs: [] }, 0, 0, mounted0, (spec.view)(m1))
-			(m1, mn1, b2, t2, mc2, more)
-		}
-	all_cmds = if extra_cmds.is_empty() {
-		[init_cmd]
-	} else {
-		[init_cmd].concat(extra_cmds)
-	}
-	{ counters: c2_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, media: c2_md, worker_names: c2_wn, .. } = tx2
-	(model2, enc1, next_req1, pending1, init_changed) = run_cmds(spec, checked, worker_names, model1, { bytes: bytes2, counters: c2_ctrs }, c2_fm, 1, [], all_cmds)
-	{ bytes: b2_after, counters: c2_after_ctrs } = enc1
-	tx2_after : DiffTx
-	tx2_after = { counters: c2_after_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, has_emitted: Bool.False, media: c2_md, worker_names: c2_wn }
-	(mounted_after_cmds, bytes_after_cmds, tx_after_cmds, mctx_after_cmds) =
-		if init_changed {
-			diff_node(b2_after, tx2_after, mctx2, 0, 0, mounted1, (spec.view)(model2))
-		} else {
-			(mounted1, b2_after, tx2_after, mctx2)
-		}
-	{ counters: ca_ctrs, next_node_id: ca_nid, next_handler_id: ca_hid, next_island_slot: ca_slot, focus_map: ca_fm, island_bytes: ca_ib, media: ca_md, worker_names: ca_wn, .. } = tx_after_cmds
-	(enc2, next_req2, subs, guard_on, sub_msgs) = reconcile_subs(checked, worker_names, { bytes: bytes_after_cmds, counters: ca_ctrs }, next_req1, [], Bool.False, (spec.subscriptions)(model2))
-	{ bytes: b_with_subs, counters: c_with_subs } = enc2
-	tx_with_subs : DiffTx
-	tx_with_subs = { counters: c_with_subs, next_node_id: ca_nid, next_handler_id: ca_hid, next_island_slot: ca_slot, focus_map: ca_fm, island_bytes: ca_ib, has_emitted: Bool.False, media: ca_md, worker_names: ca_wn }
-	# If local refusals/agains occurred during init, apply them and re-diff once.
-	(final_model, final_mounted, final_bytes, final_tx, final_mctx, final_req, final_pending, final_subs, final_guard) =
-		if sub_msgs.is_empty() {
-			(model2, mounted_after_cmds, b_with_subs, tx_with_subs, mctx_after_cmds, next_req2, pending1, subs, guard_on)
-		} else {
-			(m_after, more_cmds) = apply_msgs(spec, model2, sub_msgs)
-			(m_node, b_after, t_after, mc_after) = diff_node(b_with_subs, tx_with_subs, mctx_after_cmds, 0, 0, mounted_after_cmds, (spec.view)(m_after))
-			{ counters: cs_ctrs, next_node_id: cs_nid, next_handler_id: cs_hid, next_island_slot: cs_slot, focus_map: cs_fm, island_bytes: cs_ib, media: cs_md, worker_names: cs_wn, .. } = t_after
-			(m_done, e_done, r_done, p_done, _) = run_cmds(spec, checked, worker_names, m_after, { bytes: b_after, counters: cs_ctrs }, cs_fm, next_req2, pending1, more_cmds)
-			(e_sub, r_sub, s_sub, g_sub, _) = reconcile_subs(checked, worker_names, e_done, r_done, subs, guard_on, (spec.subscriptions)(m_done))
-			{ bytes: b_sub, counters: c_sub } = e_sub
-			(m_done, m_node, b_sub, { counters: c_sub, next_node_id: cs_nid, next_handler_id: cs_hid, next_island_slot: cs_slot, focus_map: cs_fm, island_bytes: cs_ib, has_emitted: Bool.False, media: cs_md, worker_names: cs_wn }, mc_after, r_sub, p_done, s_sub, g_sub)
-		}
+	(final_model, final_mounted, final_bytes, final_tx, final_mctx, asks) =
+		complete_turn(spec, checked, worker_names, model0, mounted0, bytes1, tx1, mctx1, { next_req_id: 1, pending: no_requests({}), subs: [], guard_on: Bool.False }, [init_cmd])
 	{ handlers: final_handlers, islands: final_islands, .. } = final_mctx
 	out_bytes = merge_batches(finish_batch(final_bytes), final_tx.island_bytes)
 	state : TeaRuntime.State(model, msg)
@@ -929,16 +897,16 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 		mounted: final_mounted,
 		next_node_id: final_tx.next_node_id,
 		next_handler_id: final_tx.next_handler_id,
-		next_req_id: final_req,
+		next_req_id: asks.next_req_id,
 		next_island_slot: final_tx.next_island_slot,
 		handlers: final_handlers,
 		focus_map: final_tx.focus_map,
 		islands: final_islands,
 		pending_island_bytes: [],
-		active_subs: final_subs,
-		pending_fx: final_pending,
+		active_subs: asks.subs,
+		pending_fx: asks.pending,
 		queued_cmds: [],
-		guard_on: final_guard,
+		guard_on: asks.guard_on,
 		dirty: Bool.False,
 		counters: final_tx.counters,
 	}
@@ -990,16 +958,11 @@ run_handles = |spec, checked, worker_names, state, buf, wbuf, node_id, handler_i
 }
 
 route_island_event : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), TeaRuntime.State(model, msg), List(U8), List(U8), U32, U32, List(U8) -> (TeaRuntime.State(model, msg), List(U8), List(U8))
-route_island_event = |spec, checked, worker_names, state, buf, wbuf, host_node, handler_id, payload| {
-	slot = host_node // island_node_stride
-	match state.islands.get(slot) {
-		Err(KeyNotFound) => (state, buf.take_first(0), write_work_record(wbuf, state.counters))
-		Ok(isl) => {
-			child_node = match StreamRemap.route_event_node(isl.offsets, host_node) {
-				Ok(n) => n
-				Err(OutsideIsland) => return (state, buf.take_first(0), write_work_record(wbuf, state.counters))
-			}
-			step = (isl.runner.event)(child_node, handler_id, payload)
+route_island_event = |spec, checked, worker_names, state, buf, wbuf, host_node, handler_id, payload|
+	match find_island(state.islands, host_node, payload) {
+		Err(OutsideIsland) => (state, buf.take_first(0), write_work_record(wbuf, state.counters))
+		Ok({ slot, isl, node, body }) => {
+			step = (isl.runner.event)(node, handler_id, body)
 			next_islands = state.islands.insert(slot, { ..isl, runner: step.next })
 			emitted = step.emitted.map(isl.on_emit)
 			if emitted.is_empty() {
@@ -1008,6 +971,26 @@ route_island_event = |spec, checked, worker_names, state, buf, wbuf, host_node, 
 				apply_turn(spec, checked, worker_names, { ..state, islands: next_islands }, state.counters, buf, wbuf, Many(emitted), step.bytes)
 			}
 		}
+	}
+
+## The island that an event is for, with the event as the island knows it. A
+## deferred task that the host runs comes to a node that all islands share, and
+## its generation tells whose it is. The island may be gone by then.
+find_island : Dict(U32, LiveIsland(msg)), U32, List(U8) -> Try({ slot : U32, isl : LiveIsland(msg), node : U32, body : List(U8) }, [OutsideIsland])
+find_island = |islands, host_node, payload| {
+	deferred = host_node == StreamRemap.private_node
+	slot = if deferred {
+		((ServiceWire.get_u64(payload, 1) ?? 0) // island_req_stride).to_u32_wrap()
+	} else {
+		host_node // island_node_stride
+	}
+	isl = islands.get(slot) ? |_| OutsideIsland
+	if deferred {
+		body = StreamRemap.route_opportunity(isl.offsets, payload) ? |_| OutsideIsland
+		Ok({ slot, isl, node: host_node, body })
+	} else {
+		node = StreamRemap.route_event_node(isl.offsets, host_node)?
+		Ok({ slot, isl, node, body: payload })
 	}
 }
 
@@ -1067,51 +1050,29 @@ apply_turn = |spec, checked, worker_names, state, st_counters, buf, wbuf, initia
 		emitted_msgs: [],
 	}
 	(mounted1, bytes1, tx1, mctx1) = diff_node(diff_bytes, diff_tx, diff_mctx, 0, 0, st_mounted, vnode)
-	# If diffing/updating an island emitted messages, apply them and diff once more.
-	(model2, mounted2, bytes2, tx2, mctx2, cmds2) =
-		if !tx1.has_emitted {
-			(model1, mounted1, bytes1, tx1, mctx1, cmds1)
-		} else {
-			{ handlers: hs1, islands: is1, emitted_msgs: em1 } = mctx1
-			(m2, more) = apply_msgs(spec, model1, em1)
-			(mn2, b2, t2, mc2) = diff_node(bytes1, { ..tx1, has_emitted: Bool.False }, { handlers: hs1, islands: is1, emitted_msgs: [] }, 0, 0, mounted1, (spec.view)(m2))
-			(m2, mn2, b2, t2, mc2, cmds1.concat(more))
-		}
-	# Commands (including REF focus/scroll) run AFTER tree diffing so focus_map is fresh!
-	{ counters: c2_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, media: c2_md, worker_names: c2_wn, .. } = tx2
-	(model3, enc1, next_req1, pending1, cmd_changed) = run_cmds(spec, checked, worker_names, model2, { bytes: bytes2, counters: c2_ctrs }, c2_fm, st_req_id, st_pending_fx, cmds2)
-	{ bytes: b2_after, counters: c2_after_ctrs } = enc1
-	tx2_after : DiffTx
-	tx2_after = { counters: c2_after_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, has_emitted: Bool.False, media: c2_md, worker_names: c2_wn }
-	(mounted3, bytes3, tx3, mctx3) =
-		if cmd_changed {
-			diff_node(b2_after, tx2_after, mctx2, 0, 0, mounted2, (spec.view)(model3))
-		} else {
-			(mounted2, b2_after, tx2_after, mctx2)
-		}
-	{ counters: c3_ctrs, next_node_id: c3_nid, next_handler_id: c3_hid, next_island_slot: c3_slot, focus_map: c3_fm, island_bytes: c3_ib, .. } = tx3
-	(enc2, next_req2, next_subs, next_guard, _sub_msgs) = reconcile_subs(checked, worker_names, { bytes: bytes3, counters: c3_ctrs }, next_req1, st_active_subs, st_guard_on, (spec.subscriptions)(model3))
-	{ handlers: c3_hs, islands: c3_is, .. } = mctx3
-	out_bytes = merge_batches(merge_batches(pre_island_bytes, finish_batch(enc2.bytes)), c3_ib)
+	(model2, mounted2, bytes2, tx2, mctx2, asks) =
+		complete_turn(spec, checked, worker_names, model1, mounted1, bytes1, tx1, mctx1, { next_req_id: st_req_id, pending: st_pending_fx, subs: st_active_subs, guard_on: st_guard_on }, cmds1)
+	{ handlers: next_handlers, islands: next_islands, .. } = mctx2
+	out_bytes = merge_batches(merge_batches(pre_island_bytes, finish_batch(bytes2)), tx2.island_bytes)
 	next_state = {
-		model: Box.box(model3),
-		mounted: mounted3,
-		next_node_id: c3_nid,
-		next_handler_id: c3_hid,
-		next_req_id: next_req2,
-		next_island_slot: c3_slot,
-		handlers: c3_hs,
-		focus_map: c3_fm,
-		islands: c3_is,
+		model: Box.box(model2),
+		mounted: mounted2,
+		next_node_id: tx2.next_node_id,
+		next_handler_id: tx2.next_handler_id,
+		next_req_id: asks.next_req_id,
+		next_island_slot: tx2.next_island_slot,
+		handlers: next_handlers,
+		focus_map: tx2.focus_map,
+		islands: next_islands,
 		pending_island_bytes: [],
-		active_subs: next_subs,
-		pending_fx: pending1,
+		active_subs: asks.subs,
+		pending_fx: asks.pending,
 		queued_cmds: st_queued_cmds,
-		guard_on: next_guard,
+		guard_on: asks.guard_on,
 		dirty: Bool.False,
-		counters: enc2.counters,
+		counters: tx2.counters,
 	}
-	(next_state, seal_batch(out_bytes), write_work_record(wbuf, enc2.counters))
+	(next_state, seal_batch(out_bytes), write_work_record(wbuf, tx2.counters))
 }
 
 ## Collect one service answer without diffing the view yet.
@@ -1163,11 +1124,13 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 	record = Environment.prepare_result(checked.snapshot_declarations, raw_record)
 	(ended, frame) = match parse_service_answer(record, boxes) {
 		Ok(parsed) => parsed
-		Err(MalformedAnswer) => return state
+		Err(MalformedAnswer) => crash "contract: malformed service answer for request ${req_id.to_str()}"
 	}
 	{ model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, counters } = state
-	match take_pending_fx(pending_fx, req_id, ended) {
-		Found(entry, remaining_fx) => {
+	match pending_fx.open.get(req_id) {
+		Ok(held) => {
+			entry = Box.unbox(held)
+			remaining_fx = if (ended) drop_request(pending_fx, req_id, entry.latest_key) else pending_fx
 			(is_progress, res_msg) = match (ended, entry.delivery, entry.on_progress) {
 				(Bool.False, OneShot, OnProgress(on_p)) | (Bool.False, OneShotWithProgress, OnProgress(on_p)) =>
 					match decode_transfer_progress(frame) {
@@ -1198,7 +1161,7 @@ run_collect = |spec, checked, state, req_id, raw_record, boxes| {
 				Err(Ignore) => { model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx: remaining_fx, queued_cmds, guard_on, dirty, counters: counters1 }
 			}
 		}
-		Missing => {
+		Err(Missing) => {
 			counters1 = { ..counters, fx_delivered: counters.fx_delivered + 1 }
 			match take_active_sub(active_subs, req_id, ended) {
 				Found(entry, remaining_subs) =>
@@ -1226,12 +1189,12 @@ run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 	counters_with_turn = { ..state.counters, turns: state.counters.turns + 1 }
 	if !state.dirty {
 		{ model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes, active_subs, pending_fx, queued_cmds, guard_on, dirty, .. } = state
-		(model1, enc1, next_req1, pending1, _) = match (st_model, spare_box) {
-			(first, _) => run_cmds(spec, checked, worker_names, Box.unbox(first), { bytes: buf.take_first(0).append(0), counters: counters_with_turn }, focus_map, next_req_id, pending_fx, queued_cmds)
+		# Only a message queues a command, and a message makes the state dirty.
+		if !queued_cmds.is_empty() {
+			crash "internal: commands wait in a turn without a message"
 		}
-		flushed_bytes = merge_batches(finish_batch(enc1.bytes), pending_island_bytes)
-		next_state = { model: Box.box(model1), mounted, next_node_id, next_handler_id, next_req_id: next_req1, next_island_slot, handlers, focus_map, islands, pending_island_bytes: [], active_subs, pending_fx: pending1, queued_cmds: [], guard_on, dirty, counters: enc1.counters }
-		return (next_state, seal_batch(flushed_bytes), write_work_record(wbuf, enc1.counters))
+		next_state = { model: st_model, mounted, next_node_id, next_handler_id, next_req_id, next_island_slot, handlers, focus_map, islands, pending_island_bytes: [], active_subs, pending_fx, queued_cmds, guard_on, dirty, counters: counters_with_turn }
+		return (next_state, seal_batch(pending_island_bytes), write_work_record(wbuf, counters_with_turn))
 	}
 	{ model: st_model_box, mounted: st_mounted, next_node_id: st_nid, next_handler_id: st_hid, next_req_id: st_req_id, next_island_slot: st_slot, handlers: st_handlers, focus_map: st_focus_map, islands: st_islands, pending_island_bytes: st_pending_ib, active_subs: st_active_subs, pending_fx: st_pending_fx, queued_cmds: st_queued_cmds, guard_on: st_guard_on, .. } = state
 	st_model = match (st_model_box, spare_box) {
@@ -1258,56 +1221,79 @@ run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 		emitted_msgs: [],
 	}
 	(mounted1, bytes1, tx1, mctx1) = diff_node(diff_bytes, diff_tx, diff_mctx, 0, 0, st_mounted, vnode)
-	(model1, mounted2, bytes2, tx2, mctx2, extra_cmds) =
-		if !tx1.has_emitted {
-			(st_model, mounted1, bytes1, tx1, mctx1, [])
-		} else {
-			{ handlers: hs1, islands: is1, emitted_msgs: em1 } = mctx1
-			(m1, more) = apply_msgs(spec, st_model, em1)
-			(mn1, b1, t1, mc1) = diff_node(bytes1, { ..tx1, has_emitted: Bool.False }, { handlers: hs1, islands: is1, emitted_msgs: [] }, 0, 0, mounted1, (spec.view)(m1))
-			(m1, mn1, b1, t1, mc1, more)
-		}
-	all_cmds = if extra_cmds.is_empty() {
-		st_queued_cmds
-	} else {
-		st_queued_cmds.concat(extra_cmds)
-	}
-	# Execute accumulated commands AFTER view diff so REF focus commands see the new focus_map!
-	{ counters: c2_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, media: c2_md, worker_names: c2_wn, .. } = tx2
-	(model2, enc1, next_req1, pending1, cmd_changed) = run_cmds(spec, checked, worker_names, model1, { bytes: bytes2, counters: c2_ctrs }, c2_fm, st_req_id, st_pending_fx, all_cmds)
-	{ bytes: b2_after, counters: c2_after_ctrs } = enc1
-	tx2_after : DiffTx
-	tx2_after = { counters: c2_after_ctrs, next_node_id: c2_nid, next_handler_id: c2_hid, next_island_slot: c2_slot, focus_map: c2_fm, island_bytes: c2_ib, has_emitted: Bool.False, media: c2_md, worker_names: c2_wn }
-	(mounted3, bytes3, tx3, mctx3) =
-		if cmd_changed {
-			diff_node(b2_after, tx2_after, mctx2, 0, 0, mounted2, (spec.view)(model2))
-		} else {
-			(mounted2, b2_after, tx2_after, mctx2)
-		}
-	{ counters: c3_ctrs, next_node_id: c3_nid, next_handler_id: c3_hid, next_island_slot: c3_slot, focus_map: c3_fm, island_bytes: c3_ib, .. } = tx3
-	(enc2, next_req2, next_subs, next_guard, _) = reconcile_subs(checked, worker_names, { bytes: bytes3, counters: c3_ctrs }, next_req1, st_active_subs, st_guard_on, (spec.subscriptions)(model2))
-	{ handlers: c3_hs, islands: c3_is, .. } = mctx3
-	out_bytes = merge_batches(merge_batches(st_pending_ib, finish_batch(enc2.bytes)), c3_ib)
+	(model2, mounted2, bytes2, tx2, mctx2, asks) =
+		complete_turn(spec, checked, worker_names, st_model, mounted1, bytes1, tx1, mctx1, { next_req_id: st_req_id, pending: st_pending_fx, subs: st_active_subs, guard_on: st_guard_on }, st_queued_cmds)
+	{ handlers: next_handlers, islands: next_islands, .. } = mctx2
+	out_bytes = merge_batches(merge_batches(st_pending_ib, finish_batch(bytes2)), tx2.island_bytes)
 	next_state = {
 		model: Box.box(model2),
-		mounted: mounted3,
-		next_node_id: c3_nid,
-		next_handler_id: c3_hid,
-		next_req_id: next_req2,
-		next_island_slot: c3_slot,
-		handlers: c3_hs,
-		focus_map: c3_fm,
-		islands: c3_is,
+		mounted: mounted2,
+		next_node_id: tx2.next_node_id,
+		next_handler_id: tx2.next_handler_id,
+		next_req_id: asks.next_req_id,
+		next_island_slot: tx2.next_island_slot,
+		handlers: next_handlers,
+		focus_map: tx2.focus_map,
+		islands: next_islands,
 		pending_island_bytes: [],
-		active_subs: next_subs,
-		pending_fx: pending1,
+		active_subs: asks.subs,
+		pending_fx: asks.pending,
 		queued_cmds: [],
-		guard_on: next_guard,
+		guard_on: asks.guard_on,
 		dirty: Bool.False,
-		counters: enc2.counters,
+		counters: tx2.counters,
 	}
-	(next_state, seal_batch(out_bytes), write_work_record(wbuf, enc2.counters))
+	(next_state, seal_batch(out_bytes), write_work_record(wbuf, tx2.counters))
 }
+
+## What a program waits for, and what the host was told of it.
+Asks(msg) : {
+	next_req_id : U64,
+	pending : Requests(msg),
+	subs : List(ActiveSub(msg)),
+	guard_on : Bool,
+}
+
+## End a turn whose view was compared once: run the commands, compare the
+## subscriptions, and deliver what islands, commands and subscriptions said
+## meanwhile, until nothing is left to say.
+##
+## The commands run after the comparison, so a `Focus` finds what it mounted.
+complete_turn : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Mounted, List(U8), DiffTx, MsgCtx(msg), Asks(msg), List(TeaRuntime.Cmd(msg)) -> (model, Mounted, List(U8), DiffTx, MsgCtx(msg), Asks(msg))
+complete_turn = |spec, checked, worker_names, model, mounted, bytes, tx, mctx, asks, cmds| {
+	if tx.has_emitted {
+		{ handlers, islands, emitted_msgs } = mctx
+		(next_model, more) = apply_msgs(spec, model, emitted_msgs)
+		(mounted1, bytes1, tx1, mctx1) = diff_again(bytes, { ..tx, has_emitted: Bool.False }, { handlers, islands, emitted_msgs: [] }, mounted, (spec.view)(next_model))
+		return complete_turn(spec, checked, worker_names, next_model, mounted1, bytes1, tx1, mctx1, asks, cmds.concat(more))
+	}
+	{ next_req_id, pending, subs, guard_on } = asks
+	if !cmds.is_empty() {
+		(next_model, enc, req1, pending1, changed) = run_cmds(spec, checked, worker_names, model, { bytes, counters: tx.counters }, tx.focus_map, next_req_id, pending, cmds)
+		tx1 = { ..tx, counters: enc.counters }
+		asks1 = { next_req_id: req1, pending: pending1, subs, guard_on }
+		if changed {
+			(mounted2, bytes2, tx2, mctx2) = diff_again(enc.bytes, tx1, mctx, mounted, (spec.view)(next_model))
+			return complete_turn(spec, checked, worker_names, next_model, mounted2, bytes2, tx2, mctx2, asks1, [])
+		}
+		return complete_turn(spec, checked, worker_names, next_model, mounted, enc.bytes, tx1, mctx, asks1, [])
+	}
+	(enc, req1, subs1, guard1, msgs) = reconcile_subs(checked, worker_names, { bytes, counters: tx.counters }, next_req_id, subs, guard_on, (spec.subscriptions)(model))
+	tx1 = { ..tx, counters: enc.counters }
+	asks1 = { next_req_id: req1, pending, subs: subs1, guard_on: guard1 }
+	if msgs.is_empty() {
+		return (model, mounted, enc.bytes, tx1, mctx, asks1)
+	}
+	(next_model, more) = apply_msgs(spec, model, msgs)
+	(mounted2, bytes2, tx2, mctx2) = diff_again(enc.bytes, tx1, mctx, mounted, (spec.view)(next_model))
+	complete_turn(spec, checked, worker_names, next_model, mounted2, bytes2, tx2, mctx2, asks1, more)
+}
+
+## Compare the view again in the same turn. What islands said so far goes first,
+## because this comparison may remove one of them.
+diff_again : List(U8), DiffTx, MsgCtx(msg), Mounted, TeaRuntime.VNode(msg) -> (Mounted, List(U8), DiffTx, MsgCtx(msg))
+diff_again = |bytes, tx, mctx, mounted, vnode|
+	diff_node(merge_batches(bytes, tx.island_bytes), { ..tx, island_bytes: [] }, mctx, 0, 0, mounted, vnode)
 
 apply_msgs : TeaRuntime.ProgramSpec(model, msg), model, List(msg) -> (model, List(TeaRuntime.Cmd(msg)))
 apply_msgs = |spec, start_model, msgs| {
@@ -2537,7 +2523,7 @@ has_any_key_vnode = |items| {
 
 # --- Commands, Subscriptions & Ref resolution ---
 
-run_cmds : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Encoder, Dict(Str, U32), U64, List(PendingFx(msg)), List(TeaRuntime.Cmd(msg)) -> (model, Encoder, U64, List(PendingFx(msg)), Bool)
+run_cmds : TeaRuntime.ProgramSpec(model, msg), CheckedProps, List(Str), model, Encoder, Dict(Str, U32), U64, Requests(msg), List(TeaRuntime.Cmd(msg)) -> (model, Encoder, U64, Requests(msg), Bool)
 run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, start_req, start_pending, cmds| {
 	var $model = start_model
 	var $enc = start_enc
@@ -2599,13 +2585,16 @@ run_cmds = |spec, checked, worker_names, start_model, start_enc, focus_map, star
 							$req = req_id + 1
 							handle_tokens = send_req.data.handles.map(|h| h.token())
 							$enc = emit_service_fx($enc, req_id, send_req.data.kind, send_req.progress_ms, handle_tokens, send_req.data.payload)
-							$pending = $pending.append({
+							$pending = add_request(
+								$pending,
 								req_id,
-								latest_key: send_req.key,
-								delivery: send_req.data.policy.delivery,
-								on_progress: send_req.on_progress,
-								on_result: send_req.on_result,
-							})
+								{
+									latest_key: send_req.key,
+									delivery: send_req.data.policy.delivery,
+									on_progress: send_req.on_progress,
+									on_result: send_req.on_result,
+								},
+							)
 						}
 					}
 				}
@@ -2632,22 +2621,56 @@ push_cmds_reversed = |stack, items| {
 	$out
 }
 
-cancel_by_key : Encoder, List(PendingFx(msg)), Str -> (Encoder, List(PendingFx(msg)))
-cancel_by_key = |enc, pending, target_key| {
-	var $enc = enc
-	var $kept = List.with_capacity(pending.len())
-	for entry in pending {
-		match entry.latest_key {
-			Key(k) if k == target_key => {
-				$enc = emit_cancel($enc, entry.req_id)
-			}
-			_ => {
-				$kept = $kept.append(entry)
-			}
+no_requests : {} -> Requests(msg)
+no_requests = |_| { open: IdIndex.empty(), keyed: IdIndex.empty() }
+
+## Cancel the live request that `latest` started under this key.
+cancel_by_key : Encoder, Requests(msg), Str -> (Encoder, Requests(msg))
+cancel_by_key = |enc, pending, key| match find_keyed(pending, key) {
+	Ok(req_id) => (emit_cancel(enc, req_id), drop_request(pending, req_id, Key(key)))
+	Err(NotFound) => (enc, pending)
+}
+
+find_keyed : Requests(msg), Str -> Try(U64, [NotFound])
+find_keyed = |{ keyed, .. }, key| {
+	for entry in keyed.get(hash_key(key)) ?? [] {
+		if entry.key == key {
+			return Ok(entry.req_id)
 		}
 	}
-	($enc, $kept)
+	Err(NotFound)
 }
+
+## `run_cmds` cancels the request before with the same key first, so a key has
+## at most one.
+add_request : Requests(msg), U64, PendingFx(msg) -> Requests(msg)
+add_request = |{ open, keyed }, req_id, entry| {
+	open: open.insert({ key: req_id, value: Box.box(entry) }),
+	keyed: match entry.latest_key {
+		NoKey => keyed
+		Key(key) => {
+			hash = hash_key(key)
+			keyed.insert({ key: hash, value: (keyed.get(hash) ?? []).append({ key, req_id }) })
+		}
+	},
+}
+
+drop_request : Requests(msg), U64, [NoKey, Key(Str)] -> Requests(msg)
+drop_request = |{ open, keyed }, req_id, latest_key| {
+	open: open.remove(req_id),
+	keyed: match latest_key {
+		NoKey => keyed
+		Key(key) => {
+			hash = hash_key(key)
+			others = (keyed.get(hash) ?? []).keep_if(|entry| entry.req_id != req_id)
+			if (others.is_empty()) keyed.remove(hash) else keyed.insert({ key: hash, value: others })
+		}
+	},
+}
+
+## FNV-1a. A tree index does well with any hash; equal ones only share a list.
+hash_key : Str -> U64
+hash_key = |key| key.to_utf8().fold(0xcbf29ce484222325, |hash, byte| hash.bitwise_xor(byte.to_u64()).times_wrap(0x100000001b3))
 
 emit_effect_command : Encoder, List(Str), List(Str), Dict(Str, U32), Effect.Command -> Encoder
 emit_effect_command = |enc, media, worker_names, focus_map, cmd| match cmd {
@@ -2718,8 +2741,11 @@ reconcile_subs = |checked, worker_names, enc, next_req, old_subs, old_guard, sub
 	for old in old_subs {
 		match find_sub_req(new_subs, old.key) {
 			Ok(ns) if ns.data.kind == old.kind and ns.data.payload == old.payload and ns.data.handles.map(|h| h.token()) == old.handles => {}
-			_ => {
-				$enc = emit_cancel($enc, old.req_id)
+			_ => match old.request {
+				Open(req_id) => {
+					$enc = emit_cancel($enc, req_id)
+				}
+				Settled => {}
 			}
 		}
 	}
@@ -2729,26 +2755,30 @@ reconcile_subs = |checked, worker_names, enc, next_req, old_subs, old_guard, sub
 			Ok(old) if ns.data.kind == old.kind and ns.data.payload == old.payload and handles == old.handles => {
 				$next_active = $next_active.append({ ..old, on_result: ns.on_result })
 			}
-			_ => match ns.local_again {
-				RunAgain(run) => match run() {
-					Ok(m) => {
-						$immediate_msgs = $immediate_msgs.append(m)
+			_ => {
+				here = match ns.local_again {
+					RunAgain(run) => Here(run())
+					NoAgain => match ns.data.local_refusal {
+						Refused(refusal) => Here((ns.on_result)(LocalRefused(refusal)))
+						None => AskHost
 					}
-					Err(Ignore) => {}
 				}
-				NoAgain => match ns.data.local_refusal {
-					Refused(bytes) => match (ns.on_result)(LocalRefused(bytes)) {
-						Ok(m) => {
-							$immediate_msgs = $immediate_msgs.append(m)
+				match here {
+					Here(said) => {
+						match said {
+							Ok(m) => {
+								$immediate_msgs = $immediate_msgs.append(m)
+							}
+							Err(Ignore) => {}
 						}
-						Err(Ignore) => {}
+						$next_active = $next_active.append({ key: ns.key, request: Settled, kind: ns.data.kind, handles, payload: ns.data.payload, on_result: ns.on_result })
 					}
-					None => {
+					AskHost => {
 						check_service(checked.media, worker_names, ns.data.kind, ns.data.payload)
 						req_id = $req
 						$req = req_id + 1
 						$enc = emit_service_fx($enc, req_id, ns.data.kind, 0, handles, ns.data.payload)
-						$next_active = $next_active.append({ key: ns.key, req_id, kind: ns.data.kind, handles, payload: ns.data.payload, on_result: ns.on_result })
+						$next_active = $next_active.append({ key: ns.key, request: Open(req_id), kind: ns.data.kind, handles, payload: ns.data.payload, on_result: ns.on_result })
 					}
 				}
 			}
@@ -2783,32 +2813,12 @@ find_active_sub_by_key = |subs, key| {
 	Err(NotFound)
 }
 
-take_pending_fx : List(PendingFx(msg)), U64, Bool -> [Found(PendingFx(msg), List(PendingFx(msg))), Missing]
-take_pending_fx = |pending, req_id, is_last| {
-	var $i = 0.U64
-	while $i < pending.len() {
-		match pending.get($i) {
-			Ok(entry) if entry.req_id == req_id => {
-				rest = if is_last {
-					pending.take_first($i).concat(pending.drop_first($i + 1))
-				} else {
-					pending
-				}
-				return Found(entry, rest)
-			}
-			_ => {}
-		}
-		$i = $i + 1
-	}
-	Missing
-}
-
 take_active_sub : List(ActiveSub(msg)), U64, Bool -> [Found(ActiveSub(msg), List(ActiveSub(msg))), Missing]
 take_active_sub = |subs, req_id, is_last| {
 	var $i = 0.U64
 	while $i < subs.len() {
 		match subs.get($i) {
-			Ok(entry) if entry.req_id == req_id => {
+			Ok(entry) if entry.request == Open(req_id) => {
 				rest = if is_last {
 					subs.take_first($i).concat(subs.drop_first($i + 1))
 				} else {
@@ -2827,20 +2837,20 @@ take_active_sub = |subs, req_id, is_last| {
 
 parse_service_answer : List(U8), List(Box(U64)) -> Try((Bool, EngineHost.ServiceFrame), [MalformedAnswer])
 parse_service_answer = |record, boxes| {
-	if record.len() < 12 {
-		return Err(MalformedAnswer)
+	(ended, tag_lo, tag_hi) = match record {
+		[32, 0, low, high, ..] => (Bool.False, low, high)
+		[32, 1, low, high, ..] => (Bool.True, low, high)
+		_ => return Err(MalformedAnswer)
 	}
-	ended = (record.get(1) ?? 1) != 0
-	tag_lo = (record.get(2) ?? 0).to_u16()
-	tag_hi = (record.get(3) ?? 0).to_u16().shl_wrap(8)
+	handle_count = (ServiceWire.get_u32(record, 4) ? |_| MalformedAnswer).to_u64()
 	body_len = (ServiceWire.get_u32(record, 8) ? |_| MalformedAnswer).to_u64()
-	if 12 + body_len > record.len() {
+	if handle_count != boxes.len() or 12 + body_len != record.len() {
 		return Err(MalformedAnswer)
 	}
 	Ok((
 		ended,
 		{
-			tag: tag_lo + tag_hi,
+			tag: tag_lo.to_u16() + tag_hi.to_u16().shl_wrap(8),
 			payload: record.sublist({ start: 12, len: body_len }),
 			handles: boxes.map(EngineHost.handle_from_box),
 		},
@@ -3657,7 +3667,7 @@ expect {
 		and s1.counters.fx_cancelled == 1
 		and s1.counters.fx_issued == 2
 		and s2.counters.fx_cancelled == 2
-		and s2.pending_fx.is_empty()
+		and s2.pending_fx.open.len() == 0
 }
 
 ## `send_with_progress` decodes non-final tag-26 progress frames without retiring the request.
@@ -3713,9 +3723,9 @@ expect {
 	c2 = (d.collect)(s1, 1, final_record, [])
 	(s2, _b2, _w2) = (d.settle)(c2, b1, w1)
 	Box.unbox(s1.model) == "50/100"
-		and s1.pending_fx.len() == 1
+		and s1.pending_fx.open.len() == 1
 		and Box.unbox(s2.model) == "done:ok"
-		and s2.pending_fx.is_empty()
+		and s2.pending_fx.open.len() == 0
 }
 
 ## `Sub` diffing + `GuardLeave` (emits GUARD 25 only when effective Bool changes) +
@@ -3929,6 +3939,184 @@ expect {
 		and s3.islands.is_empty()
 }
 
+## A host's answer opens with 32, says whether it is the last, and has no byte
+## more or less than it says.
+expect {
+	valid = [32.U8, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 42]
+	read = parse_service_answer(valid, []).map_ok(|(ended, { tag, payload, .. })| (ended, tag, payload))
+	bad = [
+		valid.set(0, 31) ?? [],
+		valid.set(1, 2) ?? [],
+		valid.set(4, 1) ?? [],
+		valid.take_first(11),
+		valid.drop_last(1),
+		valid.append(0),
+	]
+	read == Ok((Bool.False, 258, [42])) and bad.all(|record| parse_service_answer(record, []).is_err())
+}
+
+## A key has one open request. Dropping it frees the key and leaves the others.
+expect {
+	entry = |key| { latest_key: Key(key), delivery: OneShot, on_progress: NoProgress, on_result: |_| Ok({}) }
+	three = ["a", "b", "c"].fold((1, no_requests({})), |(id, all), key| (id + 1, add_request(all, id, entry(key)))).1
+	two = drop_request(three, 2, Key("b"))
+	find_keyed(three, "b") == Ok(2)
+		and find_keyed(two, "b") == Err(NotFound)
+		and find_keyed(two, "a") == Ok(1)
+		and find_keyed(two, "c") == Ok(3)
+		and two.open.len() == 2
+		and two.keyed.len() == 2
+}
+
+## Keys that share a hash stay apart.
+expect {
+	crowded : Requests({})
+	crowded = { open: IdIndex.empty(), keyed: IdIndex.empty().insert({ key: hash_key("a"), value: [{ key: "other", req_id: 7 }, { key: "a", req_id: 8 }] }) }
+	left = drop_request(crowded, 8, Key("a"))
+	find_keyed(crowded, "a") == Ok(8)
+		and find_keyed(left, "a") == Err(NotFound)
+		and left.keyed.get(hash_key("a")) == Ok([{ key: "other", req_id: 7 }])
+}
+
+## A subscription that is refused without the host says so once, whether an event
+## or an answer declared it, and again only when it is declared anew.
+expect {
+	policy : EngineHost.ServicePolicy
+	policy = { dispose: Cancel, supersede: Cancel, keep_current: Allow, delivery: Subscription, exclusive: 0 }
+	refused = Effect.ask(
+		{ kind: 4, payload: [1], handles: [], policy, local_refusal: Refused([9]) },
+		|outcome| match outcome {
+			LocalRefused(why) => Err(why)
+			_ => Ok({})
+		},
+	)
+	ask = Effect.ask({ kind: 9, payload: [], handles: [], policy: { ..policy, delivery: OneShot }, local_refusal: None }, |_| Ok({}))
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ({ on: Bool.False, said: [] }, TeaRuntime.send(ask, |_| Listen(Bool.True))),
+		update: |m, msg| match msg {
+			Listen(on) => ({ ..m, on }, TeaRuntime.none())
+			Heard(why) => ({ ..m, said: m.said.append(why) }, TeaRuntime.none())
+		},
+		view: |m| t_elem(
+			"gui-column",
+			NoKey,
+			[],
+			[],
+			[
+				{ event: "on", kind: 0, policies: 0, handler: Tap(Listen(Bool.True)) },
+				{ event: "off", kind: 0, policies: 0, handler: Tap(Listen(Bool.False)) },
+			],
+			Unnamed,
+			[TeaRuntime.text("said ${m.said.len().to_str()}")],
+		),
+		subscriptions: |m| if (m.on) TeaRuntime.listen("s", refused, |res| Heard(res)) else TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	said = |state| Box.unbox(state.model).said
+	(s1, b1, w1) = (d.event)(s0, b0, w0, 1, 1, [])
+	shown = Str.from_utf8_lossy(b1).contains("said 1")
+	(s2, b2, w2) = (d.event)(s1, b1, w1, 1, 1, [])
+	(s3, b3, w3) = (d.event)(s2, b2, w2, 1, 2, [])
+	(s4, _, _) = (d.event)(s3, b3, w3, 1, 1, [])
+	(first, b5, w5) = (d.init)([])
+	(s5, b6, _) = (d.settle)((d.collect)(first, 1, [32, 1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0], []), b5, w5)
+	shown
+		and said(s1) == [Err([9])]
+		and said(s2) == [Err([9])]
+		and said(s3) == [Err([9])]
+		and said(s4) == [Err([9]), Err([9])]
+		and s4.counters.fx_cancelled == 0
+		and said(s5) == [Err([9])]
+		and Str.from_utf8_lossy(b6).contains("said 1")
+}
+
+## An island that a turn updates and then removes has its commands before the
+## removal, because afterwards its nodes are gone.
+expect {
+	emits = |payload| Effect.service_command({ kind: TeaRuntime.island_emit_kind, payload, handles: [] })
+	raw_island = EngineHost.program_raw_store(
+		{},
+		|_| {
+			start: island_test_store.sending([
+				island_test_cells.emit.sent_by(Engine.on_post(|said| [Engine.command(emits(said.to_utf8()))], Engine.ignore({}))),
+			]),
+			view: Engine.element("gui-column", [], [Engine.text_s(island_test_cells.label.signal())]),
+		},
+	)
+	island = EngineHost.with_root_ingress(
+		raw_island,
+		{
+			expect_initial: Bool.False,
+			decode: |_, bytes, _| Ok(Str.from_utf8_lossy(bytes)),
+			handler: Engine.handle(|text| if (text == "last") [island_test_cells.label.set(text), island_test_cells.emit.post("done")] else [island_test_cells.label.set(text)]),
+		},
+	)
+	mount = TeaRuntime.island_from_engine(island)
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ({ prop: "first", show: Bool.True }, TeaRuntime.none()),
+		update: |m, msg| match msg {
+			SetProp(prop) => ({ ..m, prop }, TeaRuntime.none())
+			Done => ({ ..m, show: Bool.False }, TeaRuntime.none())
+		},
+		view: |m| t_elem(
+			"gui-column",
+			NoKey,
+			[],
+			[],
+			[{ event: "set", kind: 1, policies: 0, handler: Text(|text| SetProp(text)) }],
+			Unnamed,
+			if (m.show) [TeaRuntime.island_raw({ key: "i", props: m.prop.to_utf8(), mount, on_emit: |_| Done })] else [],
+		),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(s1, b1, _) = (d.event)(s0, b0, w0, 1, 1, "last".to_utf8())
+	removal = ServiceWire.put_u32([5], 2)
+	Str.from_utf8_lossy(b0).contains("first")
+		and Str.from_utf8_lossy(b1).contains("last")
+		and b1.take_last(5) == removal
+		and s1.islands.is_empty()
+}
+
+## A deferred task of an island comes back to it, and one of an island that is
+## gone is let go.
+expect {
+	raw_island = EngineHost.program_raw(
+		{},
+		|_| EngineMarkup.placeholder(Engine.const(Bool.True), Engine.text("waiting"), || Engine.text("ready")),
+	)
+	mount = TeaRuntime.island_from_engine(raw_island)
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| (Bool.True, TeaRuntime.none()),
+		update: |_, show| (show, TeaRuntime.none()),
+		view: |show| t_elem(
+			"gui-column",
+			NoKey,
+			[],
+			[],
+			[{ event: "hide", kind: 0, policies: 0, handler: Tap(Bool.False) }],
+			Unnamed,
+			if (show) ["a", "b"].map(|key| TeaRuntime.island_raw({ key, props: [], mount, on_emit: |_| Bool.True })) else [],
+		),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	task = |slot| ServiceWire.put_u64([255], slot * island_req_stride + 1)
+	asked = |slot| ServiceWire.put_u64([31, 1], slot * island_req_stride + 1)
+	both = has_opcode_bytes(b0, asked(1)) and has_opcode_bytes(b0, asked(2))
+	(s1, b1, w1) = (d.event)(s0, b0, w0, StreamRemap.private_node, 0, task(2))
+	second = Str.from_utf8_lossy(b1).contains("ready") and has_opcode_bytes(b1, ServiceWire.put_u32([], 2 * island_node_stride + 1))
+	(s2, b2, w2) = (d.event)(s1, b1, w1, 1, 1, [])
+	(_, b3, _) = (d.event)(s2, b2, w2, StreamRemap.private_node, 0, task(1))
+	both and second and b3.is_empty()
+}
+
 ## A page transition is one command at the end of a marked batch, however many
 ## were asked for: here by two commands of a turn, with a view that
 ## changes.
@@ -4092,7 +4280,7 @@ expect {
 	d = Program.driver(prog)
 	(s0, b0, w0) = (d.init)([])
 	# Non-final transfer progress frame: header (ended=0, tag=26, handles=0, len=18) + body (dir=1, done=42, known=1, total=100).
-	progress_rec = [0, 0, 26, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1]
+	progress_rec = [32, 0, 26, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1]
 		|> ServiceWire.put_u64(42)
 		|> List.append(1)
 		|> ServiceWire.put_u64(100)

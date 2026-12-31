@@ -485,7 +485,11 @@ StreamRemap := [].{
 			Err(OutsideIsland)
 		}
 
-	## Reverse-route an `effectNode` opportunity payload (`[255, generation:u64]`).
+	## The node id that a host's own records come to, such as a deferred task.
+	private_node : U32
+	private_node = 0xffffffff
+
+	## Reverse-route an opportunity payload to the private node (`[255, generation:u64]`).
 	route_opportunity : Offsets, List(U8) -> Try(List(U8), [NotOpportunity, OutsideIsland])
 	route_opportunity = |Offsets.({ req_offset, .. }), payload| {
 		if payload.len() != 9 or payload.first() != Ok(255) {
