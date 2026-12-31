@@ -9,8 +9,8 @@
 // `application/wasm` can serve OUT_DIR, which holds only files.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const web = dirname(fileURLToPath(import.meta.url));
@@ -48,8 +48,22 @@ function run(name, args, options = {}) {
   }
 }
 
+/** The path without links. What does not exist yet has none. */
+function real(path) {
+  if (existsSync(path)) return realpathSync.native(path);
+  const folder = dirname(path);
+  return folder === path ? path : join(real(folder), basename(path));
+}
+
 const source = resolve(main);
 const site = resolve(out);
+// The build empties the site's own `assets`, which must not be the application's.
+const [shipped, copied] = [join(dirname(source), "assets"), join(site, "assets")].map(real);
+const holds = (folder, path) => `${path}${sep}`.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+if (holds(shipped, copied) || holds(copied, shipped)) {
+  console.error("the site's assets would be in the place of the application's; name another OUT_DIR");
+  process.exit(2);
+}
 mkdirSync(join(site, "fonts"), { recursive: true });
 
 const profile = release ? ["--profile", "web"] : [];

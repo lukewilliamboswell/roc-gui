@@ -23,6 +23,7 @@ main! = |args| {
 	if !only_build and Env.var_str!("CHROME").is_err() {
 		return fail!("CHROME must name a Chromium; `blueprint run web -- build` needs none")
 	}
+	node!(["--test", "web/build.test.mjs"])?
 	sites = ["counter-tea", "counter-signals", "gallery-tea", "gallery-signals", "service-check"].map(|name| { source: "examples/${name}/main.roc", site: ".gui/web/${name}" })
 	for { source, site } in sites {
 		node!(["web/build.mjs", source, site])?
