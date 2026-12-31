@@ -87,6 +87,19 @@ impl Reservation {
     }
 }
 
+/// The boxes are in the memory of the application's own module, so nothing here
+/// is reserved. The module names the boxes that Roc frees by their tokens.
+#[cfg(target_family = "wasm")]
+impl Reservation {
+    fn reserve() -> Self {
+        Self { base: 0 }
+    }
+
+    fn open(&self, _: usize, _: usize) -> bool {
+        true
+    }
+}
+
 impl SlotMemory for Reservation {
     fn base(&self) -> usize {
         self.base
@@ -134,7 +147,14 @@ static SHELL: LazyLock<Shell> = LazyLock::new(|| {
     let reaper = Arc::new(Reaper::default());
     let heap = Arc::new(Heap::new(reaper.clone()));
     BASE.store(memory.base, Ordering::Release);
-    let retired = heap.clone();
+    // A page has no such thread, so `publish_page` reaps there.
+    #[cfg(not(target_family = "wasm"))]
+    reap_from_now_on(heap.clone(), reaper);
+    Shell { heap, memory }
+});
+
+#[cfg(not(target_family = "wasm"))]
+fn reap_from_now_on(retired: Arc<Heap>, reaper: Arc<Reaper>) {
     let started = std::thread::Builder::new()
         .name("handles".into())
         .spawn(move || {
@@ -155,8 +175,7 @@ static SHELL: LazyLock<Shell> = LazyLock::new(|| {
     if let Err(error) = started {
         panic!("the system starts no thread for handles: {error}");
     }
-    Shell { heap, memory }
-});
+}
 
 pub fn heap() -> &'static Arc<Heap> {
     &SHELL.heap
@@ -201,7 +220,26 @@ pub fn drop_box(address: usize) {
     }
 }
 
+/// Roc has freed the box of `token`, in a module with memory of its own.
+#[cfg(target_family = "wasm")]
+pub fn drop_token(token: Token) -> Result<(), String> {
+    match heap().drop_box(token.kind(), token.index()) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!("a freed handle is {:?}", error.state)),
+    }
+}
+
 /// The page's effects are done, so nothing names the handles that it dropped.
+#[cfg(target_family = "wasm")]
+pub fn publish_page() {
+    heap().publish_page();
+    while heap().has_retirements() {
+        heap().reap();
+    }
+}
+
+/// The page's effects are done, so nothing names the handles that it dropped.
+#[cfg(not(target_family = "wasm"))]
 pub fn publish_page() {
     if BASE.load(Ordering::Relaxed) != 0 {
         heap().publish_page();

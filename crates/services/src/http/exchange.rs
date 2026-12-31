@@ -3,7 +3,8 @@
 use super::dial::{Cancel, Dial, Limits};
 use super::incoming::{Head, Incoming};
 use super::request::{Body, Request, Target};
-use super::{Failure, Progress, RECEIVING, SENDING};
+use super::service::Progress;
+use super::{Failure, RECEIVING, Response, SENDING};
 use crate::access::Access;
 use crate::place::NotWritten;
 use roc_gui_workers::files::FileData;
@@ -23,12 +24,6 @@ const PIECE: u64 = 64 << 10;
 
 /// The longest name of an answer's file.
 const MOST_NAME: usize = 200;
-
-pub(super) struct Response {
-    pub(super) status: u16,
-    pub(super) headers: Vec<(String, String)>,
-    pub(super) body: FileData,
-}
 
 /// Carry out a request. Its first origin is granted.
 pub(super) fn run(
@@ -101,7 +96,7 @@ fn send(
     progress: &Arc<Progress>,
     write: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<(), Failure> {
-    let total = body.len();
+    let total = body.length();
     let mut done = 0;
     while done < total {
         let len = PIECE.min(total - done);

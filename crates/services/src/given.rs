@@ -6,16 +6,18 @@
 
 use crate::access::Access;
 use crate::desk::{Choice, Desk, Task};
-use crate::desktop::NOT_GRANTED;
 use crate::folders::{FOLDERS, HeldFolder};
 use crate::lock;
+pub use crate::page_files::KINDS;
+use crate::page_files::{
+    CANCELED, FAILED, Filter, MOST_ON_PAGE, NOT_GRANTED, PICK_FILES, PICK_FOLDER, PICKED_FILES,
+    file_answer, mime, page_part, put_file,
+};
 use crate::place::{Folder, NotWritten, is_out_of_handles, open_chosen};
 use roc_gui_wire::batch::Call;
 use roc_gui_wire::reader::{Reader, put_str};
-use roc_gui_workers::files::{FILES, FileData, Held, KIND, Part};
+use roc_gui_workers::files::{FILES, FileData, Held, Part};
 use roc_gui_workers::handles::PageHandles;
-use roc_gui_workers::handles::slot::Owner;
-use roc_gui_workers::handles::token::Token;
 use roc_gui_workers::service::{Answer, Outbox, Service};
 use std::collections::HashSet;
 use std::fs::File;
@@ -24,57 +26,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-pub const KINDS: [u16; 3] = [59, 60, 65];
-
-const FILES_KIND: u16 = 59;
-const FOLDER_KIND: u16 = 60;
-
-pub(crate) const FAILED: u16 = 13;
-pub(crate) const FILE: u16 = 41;
-const CANCELED: u16 = 42;
-const PICKED_FILES: u16 = 75;
 const PICKED_FOLDER: u16 = 76;
-
-/// The most files and folders that the page holds.
-const MOST_ON_PAGE: u32 = 4096;
 
 /// How much of a file is copied at a time.
 const PIECE: u64 = 1 << 20;
-
-/// The media type that a file's name says, or nothing.
-pub(crate) fn mime(name: &str) -> String {
-    let guess = mime_guess::from_path(name);
-    guess.first_raw().unwrap_or_default().to_owned()
-}
-
-/// Which files a dialog takes. A line for each: `.csv`, `audio`, `image` or
-/// `video`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Filter(Vec<String>);
-
-impl Filter {
-    pub fn parse(lines: &str) -> Result<Self, String> {
-        let is_known = |line: &&str| {
-            matches!(*line, "audio" | "image" | "video")
-                || line.strip_prefix('.').is_some_and(|end| !end.is_empty())
-        };
-        match lines.lines().find(|line| !is_known(line)) {
-            Some(line) => Err(format!("{line:?} is no filter for files")),
-            None => Ok(Self(lines.lines().map(str::to_owned).collect())),
-        }
-    }
-
-    fn takes(&self, name: &str) -> bool {
-        let lower = name.to_ascii_lowercase();
-        let mime = mime(&lower);
-        let class = mime.split('/').next().unwrap_or_default();
-        let matches = |line: &String| match line.strip_prefix('.') {
-            Some(_) => lower.ends_with(line.as_str()) && lower.len() > line.len(),
-            None => class == line,
-        };
-        self.0.is_empty() || self.0.iter().any(matches)
-    }
-}
 
 /// Open a file that the person chose. It is readable until `withdrawn` is set.
 /// This may block.
@@ -83,25 +38,6 @@ pub fn open(path: &Path, withdrawn: Arc<AtomicBool>) -> io::Result<FileData> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let data = FileData::on_disk(name.clone().into_owned(), mime(&name), file)?;
     Ok(data.given(path.to_owned(), withdrawn))
-}
-
-/// `size:u64 name:str mime:str`, which stands for a file beside its handle.
-pub(crate) fn put_file(out: &mut Vec<u8>, data: &FileData) {
-    out.extend(data.size.to_le_bytes());
-    put_str(out, &data.name);
-    put_str(out, &data.mime);
-}
-
-/// An answer that is one file, or that the page holds too many.
-pub(crate) fn file_answer(id: u64, data: FileData) -> Answer {
-    let mut body = Vec::new();
-    put_file(&mut body, &data);
-    let mut answer = Answer::last(id, FILE, body);
-    let held = Held::File(Part::whole(Arc::new(data)));
-    if answer.handles.mint(&FILES, held).is_err() {
-        return Answer::last(id, FAILED, vec![7]);
-    }
-    answer
 }
 
 /// What the person gave in one pick, drop or paste.
@@ -159,29 +95,6 @@ pub fn receive(
     record.extend(refused.to_le_bytes());
     record.append(&mut records);
     Received { record, handles }
-}
-
-/// The file that a request brings, narrowed to a part. The error is a sentence
-/// about a request that the platform should not have made.
-pub(crate) fn page_part(handles: &[u64], start: u64, len: u64) -> Result<Part, String> {
-    let &[token] = handles else {
-        return Err("a request about a file brings one handle".into());
-    };
-    page_file(token)?
-        .part(start, len)
-        .ok_or_else(|| "a request names bytes that its file does not have".into())
-}
-
-pub(crate) fn page_file(token: u64) -> Result<Part, String> {
-    let token = Token(token);
-    if token.kind() != KIND {
-        return Err("a request about a file brings a handle of another kind".into());
-    }
-    let of_page = |owner| owner == Owner::Page;
-    let part = FILES.with(token, &of_page, |held| held.file().cloned());
-    part.ok()
-        .flatten()
-        .ok_or_else(|| "a request brings a file that is closed".into())
 }
 
 /// Write a part of a file to another one, a piece at a time.
@@ -355,8 +268,8 @@ impl Service for Given {
             return Ok(());
         }
         match call.kind {
-            FILES_KIND => self.pick_files(id, &call),
-            FOLDER_KIND => {
+            PICK_FILES => self.pick_files(id, &call),
+            PICK_FOLDER => {
                 self.pick_folder(id);
                 Ok(())
             }
@@ -376,6 +289,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::access::tests::table;
     use crate::desk::{Asked, Hands};
+    use crate::page_files::{FILE, page_file};
     use crate::tests::{Page, call, text, with_handles};
     use std::rc::Rc;
 

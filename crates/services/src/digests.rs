@@ -1,7 +1,7 @@
 //! SHA-256 digests of files that the page holds.
 
-use crate::given::page_file;
 use crate::lock;
+use crate::page_files::page_file;
 use roc_gui_wire::batch::Call;
 use roc_gui_wire::reader::Reader;
 use roc_gui_workers::blocking;

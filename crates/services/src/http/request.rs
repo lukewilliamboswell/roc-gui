@@ -2,7 +2,7 @@
 
 use super::Failure;
 use crate::access::Origin;
-use crate::given::page_part;
+use crate::page_files::page_part;
 use roc_gui_wire::batch::Call;
 use roc_gui_wire::reader::Reader;
 use roc_gui_workers::files::Part;
@@ -29,13 +29,13 @@ const OF_THE_CONNECTION: [&str; 11] = [
 
 /// Where a request goes.
 #[derive(Clone, Debug)]
-pub(super) struct Target {
-    pub(super) url: Url,
-    pub(super) origin: Origin,
+pub struct Target {
+    pub url: Url,
+    pub origin: Origin,
 }
 
 impl Target {
-    pub(super) fn of(url: Url) -> Result<Self, Failure> {
+    pub fn of(url: Url) -> Result<Self, Failure> {
         let secure = match url.scheme() {
             "http" => false,
             "https" => true,
@@ -70,14 +70,14 @@ impl Target {
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum Body {
+pub enum Body {
     None,
     Text(String),
     File(Part),
 }
 
 impl Body {
-    pub(super) fn len(&self) -> u64 {
+    pub fn length(&self) -> u64 {
         match self {
             Self::None => 0,
             Self::Text(text) => text.len() as u64,
@@ -87,13 +87,13 @@ impl Body {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Request {
-    pub(super) method: String,
-    pub(super) target: Target,
-    headers: Vec<(String, String)>,
-    pub(super) body: Body,
-    pub(super) timeout: Option<Duration>,
-    pub(super) max_bytes: u64,
+pub struct Request {
+    pub method: String,
+    pub target: Target,
+    pub headers: Vec<(String, String)>,
+    pub body: Body,
+    pub timeout: Option<Duration>,
+    pub max_bytes: u64,
 }
 
 fn is_token(text: &str) -> bool {
@@ -110,7 +110,7 @@ fn is_value(text: &str) -> bool {
 impl Request {
     /// The outer error is a sentence about a request that the platform should
     /// not have made.
-    pub(super) fn decode(call: &Call) -> Result<Result<Self, Failure>, String> {
+    pub fn decode(call: &Call) -> Result<Result<Self, Failure>, String> {
         let mut bytes = Reader::new(&call.body);
         let method = bytes.str()?;
         let url = bytes.str()?;
@@ -169,7 +169,7 @@ impl Request {
     }
 
     /// Everything before the body.
-    pub(super) fn head(&self) -> Vec<u8> {
+    pub fn head(&self) -> Vec<u8> {
         let mut out = format!(
             "{} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
             self.method,
@@ -211,15 +211,15 @@ impl Request {
             );
         }
         let takes_none = ["GET", "HEAD"].contains(&self.method.as_str());
-        if self.body.len() > 0 || !takes_none {
-            line("Content-Length", &self.body.len().to_string());
+        if self.body.length() > 0 || !takes_none {
+            line("Content-Length", &self.body.length().to_string());
         }
         out.push_str("\r\n");
         out.into_bytes()
     }
 
     /// The request after a redirect to the same origin.
-    pub(super) fn redirected(&self, status: u16, target: Target) -> Self {
+    pub fn redirected(&self, status: u16, target: Target) -> Self {
         let is_post = self.method.eq_ignore_ascii_case("POST");
         let is_head = self.method.eq_ignore_ascii_case("HEAD");
         let becomes_get = match status {
