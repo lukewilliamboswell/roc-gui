@@ -340,11 +340,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn entries_say_what_they_are() {
-        use std::os::unix::ffi::OsStrExt;
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("/etc", dir.path().join("l")).unwrap();
         let piece = listing(dir.path(), false).piece().unwrap();
         assert_eq!(piece[12..], [1, 0, 0, 0, b'l', 2, 0]);
+    }
+
+    // macOS makes no file whose name isn't UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_text_is_counted_and_left_out() {
+        use std::os::unix::ffi::OsStrExt;
         let odd = tempfile::tempdir().unwrap();
         std::fs::write(odd.path().join(std::ffi::OsStr::from_bytes(b"\xff")), "").unwrap();
         let piece = listing(odd.path(), false).piece().unwrap();

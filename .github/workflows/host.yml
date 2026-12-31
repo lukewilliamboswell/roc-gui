@@ -60,7 +60,7 @@ jobs:
           restore-keys: link-inputs-${{ runner.os }}-
       - name: Test the host's crates
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 scripts/run_cargo.py test --locked --workspace --exclude roc-gui-web --exclude roc-gui-web-app
+        run: python3 scripts/run_cargo.py test --locked --no-fail-fast --workspace --exclude roc-gui-web --exclude roc-gui-web-app
       - name: Build the host with its evidence
         if: steps.cache.outputs.cache-hit != 'true'
         run: |

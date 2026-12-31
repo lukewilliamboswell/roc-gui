@@ -77,6 +77,8 @@ fn a_file_can_be_read_while_it_is_recorded_and_is_whole_at_the_end() {
         assert_eq!(number(&reader, &sql), 1, "{table}");
     }
     assert_eq!(number(&reader, "SELECT count(*) FROM recorder_health"), 1);
+    // Windows removes no file that is open.
+    drop(reader);
     std::fs::remove_file(path).unwrap();
 }
 
