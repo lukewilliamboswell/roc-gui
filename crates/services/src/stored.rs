@@ -5,7 +5,8 @@
 //! key happen in the order in which they were made.
 
 use crate::access::Access;
-use crate::desktop::{Nowhere, whereabouts};
+use crate::desktop::whereabouts;
+use crate::elsewhere::NotOpened;
 use crate::given::{self};
 use crate::lock;
 use crate::order::Order;
@@ -302,8 +303,8 @@ struct Record {
 impl Record {
     fn of(part: &Part) -> Result<Self, Failure> {
         let path = whereabouts(part).map_err(|nowhere| match nowhere {
-            Nowhere::Gone => Failure::Gone,
-            Nowhere::NotSaved => Failure::NotSaved,
+            NotOpened::NotSaved => Failure::NotSaved,
+            _ => Failure::Gone,
         })?;
         Ok(Self {
             identity: part.data.identity().ok_or(Failure::Gone)?,

@@ -2,39 +2,30 @@
 
 use crate::access::Access;
 use crate::desk::{Desk, Task};
+use crate::elsewhere::{
+    COPY_PICTURE, COPY_TEXT, Copy, NotCopied, NotOpened, OPEN_FILE, OPEN_URL, PNG, SHOW_FILE,
+    copied, file, opened, url,
+};
 use crate::lock;
-use crate::page_files::{NOT_GRANTED, page_part};
+use crate::page_files::NOT_GRANTED;
 use roc_gui_wire::batch::Call;
-use roc_gui_wire::reader::Reader;
 use roc_gui_workers::blocking;
 use roc_gui_workers::files::Part;
 use roc_gui_workers::service::{Answer, Outbox, Service};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use url::Url;
 
-pub const KINDS: [u16; 7] = [19, 64, 228, 229, 230, 232, 233];
-
-const COPIED: u16 = 265;
-const NOT_COPIED: u16 = 266;
-const OPENED: u16 = 260;
-const NOT_OPENED: u16 = 261;
-
-const MOST_TEXT: usize = 1 << 20;
-const MOST_PICTURE: u64 = 32 << 20;
-const MOST_URL: usize = 4096;
-
-/// How a PNG file starts.
-const PNG: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
-
-/// Why something is not on the clipboard, as tag 266 numbers it.
-#[derive(Clone, Copy)]
-enum NotCopied {
-    Unavailable = 1,
-    NotAPicture = 2,
-    Unreadable = 3,
-    Replaced = 6,
-}
+pub const KINDS: [u16; 7] = [
+    COPY_TEXT,
+    COPY_PICTURE,
+    OPEN_URL,
+    OPEN_FILE,
+    SHOW_FILE,
+    QUIT,
+    QUIT_NOW,
+];
+const QUIT: u16 = 232;
+const QUIT_NOW: u16 = 233;
 
 pub struct Desktop {
     access: Arc<Access>,
@@ -63,7 +54,6 @@ impl Desktop {
     }
 
     fn copy(&self, id: u64, call: &Call) -> Result<(), String> {
-        let mut body = Reader::new(&call.body);
         if !self.access.clipboard() {
             self.outbox.send(Answer::last(id, NOT_GRANTED, Vec::new()));
             return Ok(());
@@ -74,30 +64,17 @@ impl Desktop {
             *copies
         };
         let outbox = self.outbox.clone();
-        let answer = move |copied: Result<(), NotCopied>| {
-            outbox.send(match copied {
-                Ok(()) => Answer::last(id, COPIED, Vec::new()),
-                Err(why) => Answer::last(id, NOT_COPIED, vec![why as u8]),
-            });
-        };
-        if call.kind == 19 {
-            let text = body.str()?;
-            let form = body.u8()?;
-            if form != 0 || !body.done() || text.len() > MOST_TEXT {
-                return Err("a copy of a text is malformed".into());
+        let answer = move |result| outbox.send(copied(id, result));
+        let part = match Copy::decode(call)? {
+            Copy::Picture(part) => part,
+            Copy::Text(text) => {
+                let done = Box::new(move |is_done| {
+                    answer(is_done_or_unavailable(is_done));
+                });
+                self.desk.perform(Task::CopyText { text, done });
+                return Ok(());
             }
-            let done = Box::new(move |is_done| {
-                answer(is_done_or_unavailable(is_done));
-            });
-            self.desk.perform(Task::CopyText { text, done });
-            return Ok(());
-        }
-        let form = body.u8()?;
-        let (start, len) = (body.u64()?, body.u64()?);
-        if form != 1 || !body.done() || len > MOST_PICTURE {
-            return Err("a copy of a picture is malformed".into());
-        }
-        let part = page_part(&call.handles, start, len)?;
+        };
         let (desk, copies) = (self.desk.clone(), self.copies.clone());
         blocking::submit(move || {
             let png = match part.read() {
@@ -119,27 +96,21 @@ impl Desktop {
     }
 
     fn open_url(&self, id: u64, call: &Call) -> Result<(), String> {
-        let mut body = Reader::new(&call.body);
-        let text = body.str()?;
-        if !body.done() {
-            return Err("a URL to open has bytes after its end".into());
-        }
-        let answer = match web_address(&text) {
-            None => Answer::last(id, NOT_OPENED, vec![1]),
+        self.outbox.send(match url(call)? {
+            None => opened(id, Err(NotOpened::InvalidUrl)),
             Some(url) if !self.access.scheme(url.scheme()) => {
                 Answer::last(id, NOT_GRANTED, Vec::new())
             }
             Some(url) => {
                 self.desk.perform(Task::OpenUrl(url.into()));
-                Answer::last(id, OPENED, Vec::new())
+                opened(id, Ok(()))
             }
-        };
-        self.outbox.send(answer);
+        });
         Ok(())
     }
 
     fn open_file(&self, id: u64, call: &Call) -> Result<(), String> {
-        let opens = call.kind == 229;
+        let opens = call.kind == OPEN_FILE;
         let granted = if opens {
             self.access.open_files()
         } else {
@@ -149,21 +120,17 @@ impl Desktop {
             self.outbox.send(Answer::last(id, NOT_GRANTED, Vec::new()));
             return Ok(());
         }
-        let part = page_part(&call.handles, 0, 0)?;
+        let part = file(call)?;
         let (desk, outbox) = (self.desk.clone(), self.outbox.clone());
         blocking::submit(move || {
-            let answer = match whereabouts(&part) {
-                Err(why) => Answer::last(id, NOT_OPENED, vec![why as u8]),
-                Ok(path) => {
-                    desk.perform(if opens {
-                        Task::OpenFile(path)
-                    } else {
-                        Task::ShowInFolder(path)
-                    });
-                    Answer::last(id, OPENED, Vec::new())
-                }
-            };
-            outbox.send(answer);
+            let result = whereabouts(&part).map(|path| {
+                desk.perform(if opens {
+                    Task::OpenFile(path)
+                } else {
+                    Task::ShowInFolder(path)
+                });
+            });
+            outbox.send(opened(id, result));
         });
         Ok(())
     }
@@ -177,37 +144,21 @@ fn is_done_or_unavailable(is_done: bool) -> Result<(), NotCopied> {
     }
 }
 
-/// An absolute URL. One that is about a server names it.
-fn web_address(text: &str) -> Option<Url> {
-    let url = Url::parse(text).ok()?;
-    let has_host = url.host_str().is_some_and(|host| !host.is_empty());
-    let needs_host = matches!(url.scheme(), "http" | "https" | "ftp" | "ws" | "wss");
-    let is_fine = text.len() <= MOST_URL && (has_host || !needs_host) && url.scheme() != "file";
-    is_fine.then_some(url)
-}
-
-/// Why the person has no such file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Nowhere {
-    Gone = 3,
-    NotSaved = 4,
-}
-
 /// Where a file of the person is, if it is still the one that they gave. This
 /// may block.
-pub(crate) fn whereabouts(part: &Part) -> Result<PathBuf, Nowhere> {
+pub(crate) fn whereabouts(part: &Part) -> Result<PathBuf, NotOpened> {
     if part.data.is_own {
-        return Err(Nowhere::NotSaved);
+        return Err(NotOpened::NotSaved);
     }
-    part.data.path().ok_or(Nowhere::Gone)
+    part.data.path().ok_or(NotOpened::Gone)
 }
 
 impl Service for Desktop {
     fn request(&self, id: u64, call: Call) -> Result<(), String> {
         match call.kind {
-            19 | 64 => self.copy(id, &call),
-            228 => self.open_url(id, &call),
-            229 | 230 => self.open_file(id, &call),
+            COPY_TEXT | COPY_PICTURE => self.copy(id, &call),
+            OPEN_URL => self.open_url(id, &call),
+            OPEN_FILE | SHOW_FILE => self.open_file(id, &call),
             kind => Err(format!("kind {kind} is a command and not a request")),
         }
     }
@@ -217,8 +168,8 @@ impl Service for Desktop {
 
     fn command(&self, call: Call) -> Result<(), String> {
         match call.kind {
-            232 => (self.quit)(true),
-            233 => (self.quit)(false),
+            QUIT => (self.quit)(true),
+            QUIT_NOW => (self.quit)(false),
             kind => return Err(format!("kind {kind} is a request and not a command")),
         }
         Ok(())
@@ -230,8 +181,11 @@ mod tests {
     use super::*;
     use crate::access::tests::table;
     use crate::desk::Hands;
+    use crate::elsewhere::{COPIED, NOT_COPIED, NOT_OPENED, OPENED};
     use crate::given::tests::{give, given};
     use crate::tests::{Page, call, text, with_handles};
+    use roc_gui_workers::files::{FILES, Held};
+    use roc_gui_workers::handles::PageHandles;
     use std::rc::Rc;
 
     fn desktop(grants: &[(u8, Vec<u8>)]) -> (Page, Arc<Hands>) {
@@ -286,7 +240,13 @@ mod tests {
         };
         assert_eq!(open("HTTPS://a.test/x"), (OPENED, Vec::new()));
         assert_eq!(open("http://a.test"), (NOT_GRANTED, Vec::new()));
-        for bad in ["a.test", "https://", "file:///etc/passwd", "https:"] {
+        for bad in [
+            "a.test",
+            "https://",
+            "file:///etc/passwd",
+            "https:",
+            "javascript:1",
+        ] {
             assert_eq!(open(bad), (NOT_OPENED, vec![1]), "{bad}");
         }
         assert_eq!(hands.opened(), ["https://a.test/x"]);
@@ -309,6 +269,13 @@ mod tests {
         // To show it needs the other grant.
         assert_eq!(open(230, file()), (NOT_GRANTED, Vec::new()));
         assert_eq!(open(229, given("b", b"b")), (NOT_OPENED, vec![4]));
+        // A job can answer with a part of a file that it was sent.
+        let part = roc_gui_workers::files::Part::whole(Arc::new(file()));
+        let part = Held::File(part.part(1, 0).unwrap());
+        let mut handles = PageHandles::default();
+        handles.mint(&FILES, part).unwrap();
+        let (tag, _, _) = page.answer(1, with_handles(229, Vec::new(), handles.give()));
+        assert_eq!(tag, OPENED);
         let gone = file();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(open(229, gone), (NOT_OPENED, vec![3]));

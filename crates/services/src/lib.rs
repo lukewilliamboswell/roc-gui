@@ -17,12 +17,14 @@
 //! - [`environment`], [`timers`]: facts of the surroundings, and time.
 //! - [`sampled_zone`]: the time zone of a host that tells one offset at a time.
 //! - [`given`], [`folders`], [`watch`], [`digests`]: files of the person.
+//! - [`elsewhere`]: copies, links and files for other programs, on the wire.
 //! - [`desktop`]: the clipboard, and opening links and files.
 //! - [`http`]: requests to web servers.
 //! - [`sqlite`]: databases, for jobs.
 //! - [`outside`]: all of them together, for one application.
 
 pub mod access;
+pub mod elsewhere;
 pub mod http;
 pub mod media;
 pub mod page_files;
