@@ -362,7 +362,7 @@ folder_pane = |model|
 		{ style: { gap: 0, grow: Bool.True, height: Fill, width: Fill } },
 		[
 			Ui.row(
-				{ label: "Columns", style: { gap: 0, align: Center, padding_right: Px(14), border_bottom: Px(1), border_color: Look.line } },
+				{ label: "Columns", style: { gap: 0, align: Center, padding_right: Px(5), border_bottom: Px(1), border_color: Look.line } },
 				[
 					Ui.button(
 						match model.order {

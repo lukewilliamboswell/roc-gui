@@ -295,7 +295,7 @@ terminal = |which| {
 						pane.typed.signal(),
 						{
 							label: say("Command for ${name(which)}"),
-							placeholder: is_running.map(|yes| if (yes) "The next command, for when this one has ended" else "Type a command"),
+							placeholder: is_running.map(|yes| if (yes) "Type the next command" else "Type a command"),
 							ref: say(name(which)),
 							on_input: Signals.handle(|typed| [pane.typed.set(typed), pane.back.set(0), cells.active.set(which)]),
 							on_submit: Handled(Signals.handle_by(reading(pane), |now, _| run(which, now).append(cells.active.set(which)))),

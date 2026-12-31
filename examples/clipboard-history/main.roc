@@ -162,7 +162,7 @@ view =
 					on_window: Handled(Signals.handle(|window| [cells.window.set(window)])),
 					row_height: 44,
 					reveal: cells.reveal.signal(),
-					style: { grow: Bool.True, gap: 2, padding: 8 },
+					style: { grow: Bool.True, gap: 2, padding: 8, padding_right: Px(14) },
 				},
 				[Signals.each({ all: shown(), window: cells.window.signal() }.Signal.map(|{ all, window }| Signals.Rows.distinct(all.sublist({ start: window.start, len: window.count }), |entry| entry.id.to_str())), |row| entry_row(row.item()))],
 			),
