@@ -12,9 +12,9 @@
 :imagesdir: images
 
 [.lead]
-Roc GUI is a platform for applications with a graphical user interface. State makes the
-view, events change the state, and the host draws what changed. This manual goes from a
-first window to an application that is tested and measured.
+Roc GUI is a platform for graphical applications in Roc. State drives the view,
+events update state, and the host paints what changed. This manual covers
+building, testing, measuring, and publishing applications.
 
 ifdef::backend-html5[]
 link:api/index.html[Browse the generated API reference] ·
@@ -23,18 +23,20 @@ endif::[]
 
 == Choose a path
 
-New to Roc GUI:: Read <<what-you-build>>, then follow <<getting-started>> to write, run and
-test a counter.
-You write applications:: Read <<building-an-application>> for state, elements, lists, jobs
-and the choice between `Tea` and `Signals`. Read <<resource-access>> before an application
-touches the person's files, their network or their clipboard.
-You test applications:: <<testing-your-application>> teaches how, and
-<<specification-language-reference>> has every step.
-You look into performance:: Start with <<measuring-scaling>>, and find the cause with
-<<understanding-captures>>.
-You publish on the web:: Read <<web>>.
-You change the platform:: Read <<how-roc-gui-works>> and <<wire-protocol>>, then
-<<contributing>>.
+New to Roc GUI:: Read <<what-you-build>>, then follow <<getting-started>> to
+build, run, and test a counter application.
+Building an application:: Read <<building-an-application>> for state, UI
+elements, virtualized lists, worker jobs, and choosing between `Tea` and
+`Signals`. Read <<resource-access>> before accessing files, the network, or the
+clipboard.
+Testing an application:: Follow <<testing-your-application>>, and use
+<<specification-language-reference>> for every setup option, action, and
+assertion.
+Investigating performance:: Start with <<measuring-scaling>>, then inspect
+recordings with <<understanding-captures>>.
+Publishing on the web:: Read <<web>>.
+Contributing to the platform:: Read <<how-roc-gui-works>> and
+<<wire-protocol>>, then <<contributing>>.
 
 include::overview.adoc[leveloffset=+1]
 

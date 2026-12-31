@@ -8,7 +8,7 @@ principle, the principle wins and the procedure gets fixed.
 
 There is one node tree, one GPUI view, and one event route. Verification
 and measurement drive that implementation; they never reimplement it. If a test
-needs behaviour the production path does not expose, add it to the production
+needs behavior the production path does not expose, add it to the production
 path.
 
 ## Evidence is honest or it is absent
@@ -28,17 +28,17 @@ missing a feature, and that feature is the work.
 
 ## Small surface, complete features
 
-A feature is done when it has its ABI, host behaviour, semantic locators,
+A feature is done when it has its ABI, host behavior, semantic locators,
 deterministic counters, specifications, a scaling case, and its documentation.
 Half a feature is not merged. Prefer fewer complete features to many partial
 ones.
 
 ## Documentation states the ideal; the issues state the gap
 
-`docs/` is authored guidance in AsciiDoc and describes the intended, enduring
-state. It does not carry caveats, TODOs, or "currently". Gaps, defects, and
-unfinished work belong in GitHub issues. Never
-weaken a document to match a shortcoming; record the shortcoming instead.
+`docs/` is written in AsciiDoc and describes the intended, enduring state. It
+does not carry caveats, TODOs, or "currently". Gaps, defects, and unfinished
+work belong in GitHub issues. Never weaken a document to match a shortcoming;
+record the shortcoming instead.
 
 `README.md` is the landing page. It orients a newcomer and points into `docs/`.
 It does not accumulate detail.

@@ -1,10 +1,10 @@
 [#what-you-build]
 = What you build
 
-Roc GUI is a platform for applications with a graphical user interface, written in
-https://www.roc-lang.org[Roc] and drawn by https://www.gpui.rs[GPUI]. You describe the
-state of the application and how it looks. The platform owns the window, draws it, and
-tells you what a person does.
+Roc GUI is a platform for graphical applications written in
+https://www.roc-lang.org[Roc] and rendered by https://www.gpui.rs[GPUI]. Your
+code describes the application's state and view; the platform manages the
+window, paints updates, and delivers user events.
 
 [mermaid]
 ....
@@ -15,37 +15,43 @@ flowchart LR
     H -->|next state| S
 ....
 
-There is no widget to keep in step with your data: the view follows from the state. You
-write the state in one of two ways, `Tea` or `Signals`. <<building-an-application>> helps
-to choose.
+Views derive directly from state, so you never mutate widgets manually to keep
+them in sync with your data. You can manage state with `Tea` or `Signals` (see
+<<building-an-application>> to choose between them).
 
-One application runs on Linux with Wayland (x86-64), on macOS (Apple silicon), on
-Windows (x86-64) and in a browser.
+One codebase targets Linux with Wayland (x86-64), macOS (Apple silicon),
+Windows (x86-64), and web browsers.
 
-== What is there
+== Platform capabilities
 
-* Elements: layout, text, buttons, text editors, sliders, selects, tabs, menus, dialogs,
-  long lists, pictures and a canvas. All work by pointer and by keyboard, and with
-  assistive technology.
-* Services: storage, files, web requests, the clipboard, databases, connections and
-  programs. The application declares what it may reach, and the person can take that back.
-* Jobs that compute or wait beside the page.
-* Specifications, which use the application as a person does and check what they find.
-* Recordings of what an application costs, to query and compare.
+UI elements:: Layout containers, text, buttons, text editors, sliders, selects,
+tabs, menus, dialogs, virtualized lists, images, and a 2D canvas. Every element
+supports pointer, keyboard, and assistive-technology input.
+System services:: Key-value storage, file and folder access, HTTP requests,
+clipboard, SQLite databases, TCP sockets, and subprocesses. Applications
+declare required permissions in `grants`, and users can revoke them at runtime.
+Background workers:: Typed jobs that compute or wait off the UI thread.
+Specifications:: End-to-end test scripts that drive the compiled application
+with real pointer and keyboard input.
+Observatory:: SQLite performance captures that record deterministic work counts
+and timings for querying and comparison.
 
-== Words
+== Glossary
 
-Application:: Your Roc code.
-Platform:: The Roc package that the application's header names.
-Host:: The Rust code in the finished executable. It has the window, the services and the
-threads.
-Page:: The part of the application that has the window and answers events, in contrast to
-its worker jobs.
-Turn:: One call into the application for an event, and the commands that it answers.
-Tree:: The host's description of what is shown, built from those commands.
-Grant:: What an application may ask of the world outside.
-Handle:: A file, folder or connection as the application holds it. It can't be made from a
-path or an address.
-Specification:: A `.scm` file with steps and expectations.
-Capture:: The recording of a run, a SQLite file. The observatory is what records and reads
-them.
+Application:: Your Roc program.
+Platform:: The Roc package referenced in the application's `app` header.
+Host:: The compiled Rust runtime linked into the executable. It owns the
+window, system services, and worker threads.
+Page:: The UI side of the application that owns the window and handles events,
+as distinct from background worker jobs.
+Turn:: One invocation of the application to handle an event, plus the wire
+commands it returns.
+Tree:: The host's retained UI node tree, built and updated from wire commands.
+Grant:: A declared permission allowing the application to access an external
+resource such as files, HTTP origins, or subprocesses.
+Handle:: An opaque reference to an open file, folder, or connection held by the
+application. Applications cannot construct handles from raw paths or addresses.
+Specification:: A `.scm` test file containing setup declarations, actions, and
+expectations.
+Capture:: A SQLite file recording a run's counts and timings. The observatory
+records, queries, and compares captures.

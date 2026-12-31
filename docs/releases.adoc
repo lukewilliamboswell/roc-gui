@@ -1,18 +1,18 @@
 = Release notes
 
-Read the https://github.com/lukewilliamboswell/roc-gui/releases[published releases]
+See the https://github.com/lukewilliamboswell/roc-gui/releases[published releases]
 for version-specific changes and upgrade instructions.
 
 == Verify a download
 
-Every file of a release carries a build-provenance attestation. Check a file
-that you downloaded with the GitHub command line tool:
+Every release file carries a GitHub build-provenance attestation. Verify a
+downloaded file with the GitHub CLI:
 
 [source,sh]
 ----
 gh attestation verify <file> --repo lukewilliamboswell/roc-gui
 ----
 
-The bundle's file name is the hash of its contents, and Roc checks it when it
-downloads the platform. `<file>.spdx.json` and `<file>.cdx.json` list what the
-file holds.
+Each platform bundle's filename is the content hash of its bytes, which Roc
+verifies automatically on download. `<file>.spdx.json` and `<file>.cdx.json`
+record the software bill of materials for each artifact.

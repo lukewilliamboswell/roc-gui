@@ -1,8 +1,9 @@
 = roc-gui 0.3.0
 
-roc-gui is rebuilt. You write an application with `Tea` or with `Signals`, it runs on
-Linux, macOS, Windows and the web, and a `gui` tool runs, tests, records and films it.
-Applications for 0.2.0 have to be rewritten.
+roc-gui 0.3.0 is a full rewrite. Applications use either `Tea` or `Signals`,
+run on Linux, macOS, Windows, and web browsers, and ship with a `gui` CLI for
+running, testing, recording, and filming apps. Applications written for 0.2.0
+must be rewritten.
 
 == Use this release
 
@@ -11,8 +12,8 @@ Applications for 0.2.0 have to be rewritten.
 app [grants, main] { pf: platform "{platform-url}" }
 ----
 
-Download the examples ZIP for complete applications with this platform URL
-already in their headers. From an example's directory, build and run it:
+Download the examples ZIP for complete applications preconfigured with this
+platform URL. From any example directory, build and run it:
 
 [source,sh]
 ----
@@ -20,8 +21,8 @@ roc build --opt=dev --output=my-app main.roc
 ./my-app
 ----
 
-Install the `gui` tool of this release, which runs, tests and records applications. The
-URL is that of the `gui-….tar.zst` below:
+Install the matching `gui` CLI to run, test, and record applications, using the
+`gui-….tar.zst` URL from the release assets below:
 
 [source,sh]
 ----
@@ -29,44 +30,47 @@ roc install gui "<url>"
 roc run gui help
 ----
 
-`roc-gui-web-0.3.0.zip` holds the files of a web page. Unpack it, and put an
+`roc-gui-web-0.3.0.zip` contains the static web runtime. Unpack it and build an
 application into it with `gui build APP --web FOLDER`.
 
-The bundle supports Linux x86-64 with glibc, Apple silicon macOS, and
-Windows x86-64. On Linux, install Fontconfig and libxkbcommon from your
-distribution, and a Vulkan driver for your graphics.
+The bundle supports Linux x86-64 (glibc), macOS (Apple silicon), and Windows
+x86-64. On Linux, install Fontconfig, libxkbcommon, and a Vulkan driver from
+your distribution.
 
 == Upgrade
 
-The Roc API is new, and nothing of the 0.2.0 one is left. Start from the counter in
-*Getting started*, and move your model and your functions over. `Audio`, `Hid` and
-`SystemMonitor` have no successor.
+The 0.3.0 Roc API replaces the 0.2.0 API completely. Start from the counter in
+*Getting started* and port your model and handlers over. `Audio`, `Hid`, and
+`SystemMonitor` have been removed without direct replacements.
 
-== Two ways to write an application
+== Two frontends: Tea and Signals
 
-`Tea` keeps the state in one model, and `update` and `view` are functions of it. `Signals`
-keeps it in cells, and what shows a cell follows it. Both draw with the same elements and
-styles, and the examples have the same counter in each.
+`Tea` holds application state in one immutable model updated by `update` and
+rendered by `view`. `Signals` holds state in reactive cells that update only
+the elements reading them. Both use the same elements and styles, and the
+examples include identical counters in each.
 
-== The application lists what it may reach
+== Explicit resource grants
 
-An application exports `grants`: the servers, folders, programs and other things that it
-uses. What the list doesn't have is refused. An application that lists something the
-system doesn't offer, such as `Grants.tcp` on Windows or `Grants.sqlite` in a browser,
-says so and ends before its window opens.
+Every application exports `grants` to declare the origins, files, commands, and
+other system resources it may access. Anything omitted from `grants` is denied
+at runtime. If an application declares a grant unsupported on the current
+platform—such as `Grants.tcp` on Windows or `Grants.sqlite` in a browser—it
+exits with an error before opening a window.
 
-== Jobs that wait cost little
+== Lightweight waiting for worker jobs
 
-`Worker` runs a job beside the window. A job that waits for a timer, a server or a program
-holds no thread, so thousands can wait at once.
+`Worker` runs background jobs off the UI thread. Jobs waiting on a timer,
+socket, or subprocess release their OS thread until ready, so thousands of jobs
+can wait concurrently.
 
-== Tests of the application itself
+== End-to-end specifications and performance captures
 
-`gui test` takes the steps of a specification in the application that you ship, with the
-pointer and key events that a person makes. `gui observe` records a run, and says which
-part of the work grows with the data.
+`gui test` runs specification scripts against the compiled application using
+real pointer and keyboard events. `gui observe` records SQLite performance
+captures and flags work that grows with input size.
 
-== The web
+== Web browser support
 
-The same application becomes a page. *On the web* in the manual says what a browser has
-no place for.
+The same application compiles to WebAssembly and runs in a browser. See
+*Applications in a browser* in the manual for web-specific constraints.

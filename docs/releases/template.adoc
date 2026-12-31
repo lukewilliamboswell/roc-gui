@@ -1,6 +1,7 @@
 = roc-gui VERSION
 
-One or two sentences: what a reader gains, or has to do differently.
+One or two sentences summarizing what changed for users or what they must
+update.
 
 == Use this release
 
@@ -9,8 +10,8 @@ One or two sentences: what a reader gains, or has to do differently.
 app [grants, main] { pf: platform "{platform-url}" }
 ----
 
-Download the examples ZIP for complete applications with this platform URL
-already in their headers. From an example's directory, build and run it:
+Download the examples ZIP for complete applications preconfigured with this
+platform URL. From any example directory, build and run it:
 
 [source,sh]
 ----
@@ -18,8 +19,8 @@ roc build --opt=dev --output=my-app main.roc
 ./my-app
 ----
 
-Install the `gui` tool of this release, which runs, tests and records applications. The
-URL is that of the `gui-….tar.zst` below:
+Install the matching `gui` CLI to run, test, and record applications, using the
+`gui-….tar.zst` URL from the release assets below:
 
 [source,sh]
 ----
@@ -27,19 +28,19 @@ roc install gui "<url>"
 roc run gui help
 ----
 
-`roc-gui-web-VERSION.zip` holds the files of a web page. Unpack it, and put an
-application into it with `gui build APP --web FOLDER`.
+`roc-gui-web-VERSION.zip` contains the static web runtime. Unpack it and build
+an application into it with `gui build APP --web FOLDER`.
 
-The bundle supports Linux x86-64 with glibc, Apple silicon macOS, and
-Windows x86-64. On Linux, install Fontconfig and libxkbcommon from your
-distribution, and a Vulkan driver for your graphics.
+The bundle supports Linux x86-64 (glibc), macOS (Apple silicon), and Windows
+x86-64. On Linux, install Fontconfig, libxkbcommon, and a Vulkan driver from
+your distribution.
 
 == Upgrade
 
-What to change in an application that uses the previous release. Remove this
-section if there is nothing to do.
+List changes required for applications upgrading from the previous release.
+Remove this section if no migration is needed.
 
 == What changed
 
-One section for each change that a reader would look for, named after what they
-can do now or the symptom that is gone.
+Add one subsection per user-visible change, named after the new capability or
+resolved issue.
