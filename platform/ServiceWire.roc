@@ -74,12 +74,6 @@ ServiceWire := [].{
 		is_eq : _
 	}
 
-	## Cache policy carried by an HTTP request.
-	Cache : [Default, NoStore, Reload, NoCache, ForceCache]
-
-	## Credential policy carried by an HTTP request.
-	Credentials : [SameOrigin, Include]
-
 	## Append a little-endian 32-bit unsigned integer.
 	put_u32 : List(U8), U32 -> List(U8)
 	put_u32 = |bytes, value|
@@ -163,25 +157,14 @@ ServiceWire := [].{
 		headers.fold(head, |bytes, (name, value)| ServiceWire.put_str(ServiceWire.put_str(bytes, name), value))
 	}
 
-	## Append the timeout, the network policy bytes and the longest body.
-	request_policy : List(U8), { timeout : [Unlimited, Ms(Upstream.Milliseconds)], cache : Cache, credentials : Credentials, max_bytes : U64 } -> List(U8)
-	request_policy = |bytes, { timeout, cache, credentials, max_bytes }| {
+	## Append the timeout and the longest body.
+	request_policy : List(U8), { timeout : [Unlimited, Ms(Upstream.Milliseconds)], max_bytes : U64 } -> List(U8)
+	request_policy = |bytes, { timeout, max_bytes }| {
 		ms = match timeout {
 			Unlimited => 0
 			Ms(value) => value.to_u32()
 		}
-		cache_byte = match cache {
-			Default => 1
-			NoStore => 2
-			Reload => 3
-			NoCache => 4
-			ForceCache => 5
-		}
-		credentials_byte = match credentials {
-			SameOrigin => 1
-			Include => 2
-		}
-		ServiceWire.put_u64(ServiceWire.put_u32(bytes, ms).append(cache_byte).append(credentials_byte), max_bytes)
+		ServiceWire.put_u64(ServiceWire.put_u32(bytes, ms), max_bytes)
 	}
 
 	## Decode an HTTP status and ordered headers, returning the body offset.
@@ -227,7 +210,7 @@ expect {
 
 ## A timeout of 30 minutes, and the longest that the type has, reach the host as they are.
 expect {
-	policy = |timeout| ServiceWire.request_policy([], { timeout, cache: Default, credentials: SameOrigin, max_bytes: 0 }).take_first(4)
+	policy = |timeout| ServiceWire.request_policy([], { timeout, max_bytes: 0 }).take_first(4)
 	policy(Ms(1_800_000)) == [0x40, 0x77, 0x1b, 0] and policy(Ms(4_294_967_295)) == [255, 255, 255, 255] and policy(Unlimited) == [0, 0, 0, 0]
 }
 

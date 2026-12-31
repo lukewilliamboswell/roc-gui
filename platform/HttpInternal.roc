@@ -8,6 +8,7 @@ HttpInternal := [].{
 	## Why there is no response. A response with any status is no failure.
 	HttpFailure : [
 		## `Grants.http` doesn't list the server, or a redirect led to one that it doesn't list.
+		## A person can also take the grant back while the app runs.
 		NotGranted,
 
 		## The URL is not absolute, or its scheme is not `http` or `https`.
@@ -39,7 +40,7 @@ HttpInternal := [].{
 		## The body is longer than the request's `max_bytes`.
 		TooLarge,
 
-		## The disk has no room for the body, or for a copy of the file to send.
+		## The disk has no room for the body.
 		DiskFull,
 
 		## The app holds as many files as it can.
@@ -54,7 +55,8 @@ HttpInternal := [].{
 		## Too many requests are in flight.
 		Refused,
 
-		## Something else, as the system names it. Show or log it, and don't match on it.
+		## Something else, as the system names it. The domain `http` is an answer that is
+		## no HTTP. Show or log it, and don't match on it.
 		Unavailable({ domain : Str, code : I64 }),
 	]
 

@@ -53,23 +53,19 @@ App := [].{
 	## Check the default page with an empty boot sample at compile time.
 	mounts = HostProgram.mounts
 
-	## Ask the app to end, as closing its last window does. A leave guard
-	## (`Tea.guard_leave`, `Signals.guard_leave`) holds it until `continue_quit`.
+	## Ask the app to end, as closing its window does. While a leave guard
+	## (`Tea.guard_leave`, `Signals.guard_leave`) is on, the person decides first.
 	quit : () -> Effect.Command
 	quit = || ServiceWire.app_command(232)
 
-	## End the app, whether a leave guard holds it or not.
+	## End the app without asking, though a leave guard is on.
 	continue_quit : () -> Effect.Command
 	continue_quit = || ServiceWire.app_command(233)
-
-	## Cancel a held quit. This has no effect when there is no pending quit.
-	cancel_quit : () -> Effect.Command
-	cancel_quit = || ServiceWire.app_command(231)
 }
 
 ## Each lifecycle command carries its own kind, an empty handle list and an empty body.
 expect {
-	[(App.cancel_quit(), 231.U8), (App.quit(), 232), (App.continue_quit(), 233)]
+	[(App.quit(), 232.U8), (App.continue_quit(), 233)]
 		.all(
 			|(command, kind)| {
 				view = || Upstream.watch(Upstream.const({}), |_| [Effect.command(command)], Upstream.ignore({}))
