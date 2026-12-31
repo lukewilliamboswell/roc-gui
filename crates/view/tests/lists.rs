@@ -175,3 +175,21 @@ fn a_program_brings_a_row_into_view() {
     covers(&rows);
     assert!(rows.iter().any(|&(index, _)| index == 5000));
 }
+
+/// The program holds files and folders, which close when it goes.
+#[test]
+fn the_program_goes_with_its_window() {
+    let mut bench = Bench::new(&page(0, 40), rows());
+    seen(&mut bench);
+    let Bench {
+        mut cx,
+        window,
+        heard,
+        ..
+    } = bench;
+    assert_eq!(std::rc::Rc::strong_count(&heard), 2);
+    cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(std::rc::Rc::strong_count(&heard), 1);
+}
