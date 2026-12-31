@@ -108,7 +108,7 @@ a zero.
 
 [source,sh]
 ----
-gui dev examples/observatory
+gui dev observatory/viewer
 ----
 
 The viewer asks the same queries as the tool, so both show the same numbers. It

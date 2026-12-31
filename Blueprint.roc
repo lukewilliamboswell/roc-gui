@@ -29,8 +29,8 @@ tooling = { compiler: "0.1.0" }
 # are in the profile, which it reads only at the digest recorded here.
 repository_policy = {
 	schema_version: 2,
-	roots: ["platform", "examples", "benchmarks", "cli", "glue", "scripts"],
-	profiles: [{ name: "repository", path: "scripts/repository-policy.roc.txt", definition: "profile", sha256: "d667e5114cff6ac22f664b770733b041e997063f13960aee99970f9e7a469b18" }],
+	roots: ["platform", "examples", "benchmarks", "cli", "observatory", "glue", "scripts"],
+	profiles: [{ name: "repository", path: "scripts/repository-policy.roc.txt", definition: "profile", sha256: "9c59213329688658adeaabea98c11e20211f8890c4fff50d094ba032a0269e83" }],
 	rules: [{ id: "tooling/pin", kind: CompilerPin, include: ["scripts/**/*.roc"], value: tooling.compiler }],
 	overrides: [],
 }

@@ -4,7 +4,7 @@
 profile = {
 	schema_version: 2,
 	rules: [
-		{ id: "no-pin", kind: NoCompilerPin, include: ["platform/**/*.roc", "examples/**/*.roc", "benchmarks/**/*.roc", "cli/**/*.roc", "glue/**/*.roc"] },
-		{ id: "source-platform", kind: Dependency, include: ["examples/*/main.roc", "benchmarks/*/main.roc"], name: "pf", value: "../../platform/main.roc" },
+		{ id: "no-pin", kind: NoCompilerPin, include: ["platform/**/*.roc", "examples/**/*.roc", "benchmarks/**/*.roc", "cli/**/*.roc", "observatory/**/*.roc", "glue/**/*.roc"] },
+		{ id: "source-platform", kind: Dependency, include: ["examples/*/main.roc", "benchmarks/*/main.roc", "observatory/viewer/main.roc"], name: "pf", value: "../../platform/main.roc" },
 	],
 }

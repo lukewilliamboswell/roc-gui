@@ -56,7 +56,7 @@ that call no system function, so that models can test them: `crates/scheduler`,
 | The host in a browser.
 
 | `cli/`, `observatory/`
-| The `gui` tool, and the queries for recordings.
+| The `gui` tool, and the queries for recordings with their viewer.
 |===
 
 `crates/host/src/roc_platform_abi.rs` is generated from `platform/main.roc`.

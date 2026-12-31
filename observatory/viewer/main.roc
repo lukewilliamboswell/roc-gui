@@ -1,4 +1,4 @@
-app [grants, main] { observatory: "../../observatory/main.roc", pf: platform "../../platform/main.roc" }
+app [grants, main] { observatory: "../main.roc", pf: platform "../../platform/main.roc" }
 
 import pf.Clipboard
 import pf.Clock
