@@ -138,6 +138,10 @@ be used.
 `(expect-tree LOCATOR TREE)`:: The element and what is inside it are this tree.
 
 `(expect-file "PATH" "TEXT")`:: A file of the run has this text.
+`(expect-request "METHOD URL" :headers (("NAME" "VALUE") ...) :body "TEXT")`:: The
+last request that came to a server of the steps was this one. Headers and body are
+optional: only the headers named here are compared, and without `:body` the request
+had none. Wait for what the answer changes before this step.
 `(expect-clipboard "TEXT")`:: This text was copied last.
 `(expect-opened "TEXT")`:: This URL, or the file of this name, was given to another
 program last.

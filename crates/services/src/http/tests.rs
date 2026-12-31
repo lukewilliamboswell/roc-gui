@@ -629,8 +629,10 @@ fn steps_speak_for_servers_down_to_the_bytes() {
     reply(Reply::whole(404, &[("X".into(), "y".into())], b"no"));
     let got = ask().unwrap();
     assert_eq!((got.status, &got.body[..]), (404, &b"no"[..]));
-    let seen = Some(("POST https://a.test/x".to_owned(), b"b".to_vec()));
-    assert_eq!(stand_in.last(), seen);
+    let sent = stand_in.last().unwrap();
+    assert_eq!(sent.line, "POST https://a.test/x");
+    assert_eq!(sent.body, b"b");
+    assert!(sent.headers.contains(&("Host".into(), "a.test".into())));
     reply(Reply::failure("expired").unwrap());
     assert_eq!(ask(), failed(8));
     reply(Reply::Bytes(

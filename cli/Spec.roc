@@ -36,6 +36,7 @@ Spec := [].{
 		World(World),
 		ExpectFile(Str, Str),
 		ExpectClipboard(Str),
+		ExpectRequest(Str, { headers : List((Str, Str)), body : Str }),
 		ExpectOpened(Str),
 		ExpectEnded,
 		Await(Loc),
@@ -310,6 +311,10 @@ step = |sexp| {
 		("stub-http", [Text(url, _), Sym(":status", _), Int(status, _), .. as rest]) if status >= 200 and status <= 999 => World(StubHttp(url, stub(rest, { status: natural(status), headers: [], body: "" }, pos)?))
 		("fail-http", [Text(url, _), Sym(":kind", _), Text(kind, _)]) => World(FailHttp(url, kind))
 		("expect-file", [Text(path, _), Text(text, _)]) => ExpectFile(path, text)
+		("expect-request", [Text(line, _), .. as rest]) => {
+			{ headers, body, .. } = stub(rest, { status: 0, headers: [], body: "" }, pos)?
+			ExpectRequest(line, { headers, body })
+		}
 		("expect-clipboard", [Text(text, _)]) => ExpectClipboard(text)
 		("expect-opened", [Text(text, _)]) => ExpectOpened(text)
 		("expect-ended", []) => ExpectEnded
@@ -363,6 +368,7 @@ forms = [
 	"(fail-http \"URL\" :kind \"KIND\")",
 	"(await LOCATOR)",
 	"(expect-file \"PATH\" \"TEXT\")",
+	"(expect-request \"METHOD URL\" :headers ((\"NAME\" \"VALUE\") …) :body \"TEXT\")",
 	"(expect-clipboard \"TEXT\")",
 	"(expect-opened \"URL OR FILE NAME\")",
 	"(expect-ended)",
@@ -380,7 +386,7 @@ forms = [
 	"(expect-growth constant) or (expect-growth linear)",
 ]
 
-## The rest of an answer: its headers and its body, both optional.
+## The end of an answer or a request: its headers and its body, both optional.
 stub = |rest, answer, pos|
 	match rest {
 		[] => Ok(answer)
@@ -394,7 +400,7 @@ stub = |rest, answer, pos|
 			stub(more, { ..answer, headers }, pos)
 		}
 		[Sym(":body", _), Text(body, _)] => Ok({ ..answer, body })
-		_ => Err({ pos, message: "an answer has :status N, then :headers ((\"NAME\" \"VALUE\") …), then :body \"TEXT\"" })
+		_ => Err({ pos, message: "write :headers ((\"NAME\" \"VALUE\") …), then :body \"TEXT\"" })
 	}
 
 times : List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
@@ -535,6 +541,7 @@ lowered = |op, size, { shots, home }| {
 		Screenshot(name) => ["capture", "${shots}/${name}.png"]
 		World(world) => lowered_world(world, size, home)
 		ExpectFile(path, _) => ["read-file", path]
+		ExpectRequest(_, { headers, .. }) => ["request"].concat(headers.map(|(name, _)| name))
 		ExpectClipboard(_) => ["clipboard"]
 		ExpectOpened(_) => ["opened"]
 		ExpectEnded => ["ended"]
@@ -626,7 +633,8 @@ expect in_steps("(write-file \"#\" \"b\" :times size)").contains("needs (sizes S
 expect in_steps("(cancel-files)") == "cancel-files"
 expect in_steps("(stub-http \"http://a.test/\" :status 200 :headers ((\"A\" \"b\")) :body \"c\")") == "stub-http\thttp://a.test/\t200\tc\tA\tb"
 expect in_steps("(stub-http \"http://a.test/\" :status 204)") == "stub-http\thttp://a.test/\t204\t"
-expect in_steps("(stub-http \"http://a.test/\" :status 200 :body 1)").contains("an answer has :status N")
+expect in_steps("(stub-http \"http://a.test/\" :status 200 :body 1)").contains("then :body")
+expect in_steps("(expect-request \"POST http://a.test/\" :headers ((\"A\" \"b\")) :body \"c\")") == "request\tA"
 expect in_steps("(expect-file \"a\" \"b\")") == "read-file\ta"
 expect in_steps("(leave 1)").contains("write this step as (leave)")
 expect lines_of("(test \"t\" (setup (env \"NAME\" \"x\") (live-effects http)) (steps (stay)))") == ["env\tNAME\tx", "live-effects\thttp", "1:63\tstay"]

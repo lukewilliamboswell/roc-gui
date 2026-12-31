@@ -141,6 +141,9 @@ pub enum Seen {
     Clipboard,
     /// What was given to another program last: a URL, or a file by its name.
     Opened,
+    /// The last request that a server of the steps got, with the headers of
+    /// these names.
+    Request(Vec<String>),
     /// Whether the application has ended.
     Ended,
 }
@@ -185,6 +188,7 @@ impl Step {
                 Seen::File(_) => "read-file",
                 Seen::Clipboard => "clipboard",
                 Seen::Opened => "opened",
+                Seen::Request(_) => "request",
                 Seen::Ended => "ended",
             },
         }
@@ -342,6 +346,9 @@ fn step(fields: &[&str]) -> Result<Step, String> {
         ["read-file", path] => Ok(Step::Seen(Seen::File(inside(path)?))),
         ["clipboard"] => Ok(Step::Seen(Seen::Clipboard)),
         ["opened"] => Ok(Step::Seen(Seen::Opened)),
+        ["request", ref names @ ..] => Ok(Step::Seen(Seen::Request(
+            names.iter().map(|&name| name.into()).collect(),
+        ))),
         ["ended"] => Ok(Step::Seen(Seen::Ended)),
         _ => match world(fields)? {
             Some(world) => Ok(Step::World(world)),
