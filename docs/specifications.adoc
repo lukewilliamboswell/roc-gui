@@ -226,7 +226,8 @@ news. Placing one that has no news is cheap, but not free.
 | `requests-open`, `jobs-open`, `job-threads`, `job-allocations-open`
 | Requests that wait for an answer or for news, worker jobs that have not ended, the threads that serve all jobs, and
 allocations of jobs that nothing has freed. These say how much there is at the
-step, whatever the action did.
+step, whatever the action did. A run with steps starts all of these threads at once, so
+that their number does not depend on which jobs happen to meet.
 |===
 
 `(expect-growth constant)` and `(expect-growth linear)` say how all of these may

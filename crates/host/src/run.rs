@@ -23,6 +23,7 @@ use roc_gui_view::{AppView, Host, WindowRequest};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations};
 use roc_gui_wire::session::Session;
+use roc_gui_workers::blocking;
 use roc_gui_workers::counters::COUNTERS;
 use roc_gui_workers::handles;
 use roc_gui_workers::pool::Pool;
@@ -426,7 +427,9 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
     let _ = FOR_JOBS.set(outside.jobs.clone());
     let facts = outside.facts()?;
     if grants.workers {
+        let no_threads = |error| format!("can't start the threads for jobs: {error}");
         let (threads, facts) = if let Some(script) = script {
+            blocking::start_all().map_err(no_threads)?;
             let is_live = |effect: &str| script.live.iter().any(|live| live == effect);
             let facts = requests::Facts::Fixed {
                 now_ms: STEPPED_TIME as u64,
@@ -440,8 +443,7 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
             let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
             (cores.saturating_sub(1), requests::Facts::System)
         };
-        let pool = Pool::start(threads)
-            .map_err(|error| format!("can't start the threads for jobs: {error}"))?;
+        let pool = Pool::start(threads).map_err(no_threads)?;
         let entries = Box::new(jobs::Entry);
         let workers = Rc::new(Workers::new(
             Arc::new(pool),

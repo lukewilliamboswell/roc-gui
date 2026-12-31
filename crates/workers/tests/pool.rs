@@ -127,6 +127,24 @@ fn waiting_jobs_take_no_threads_and_leave_nothing() {
 }
 
 #[test]
+fn all_threads_for_blocking_calls_start_once() {
+    let _turn = turn();
+    blocking::start_all().unwrap();
+    let threads = COUNTERS.threads.get();
+    blocking::start_all().unwrap();
+    // Each call holds its thread until all have one, and none starts another.
+    let all = std::sync::Arc::new(std::sync::Barrier::new(5));
+    for _ in 0..4 {
+        let all = all.clone();
+        blocking::submit(move || {
+            all.wait();
+        });
+    }
+    all.wait();
+    assert_eq!(COUNTERS.threads.get(), threads);
+}
+
+#[test]
 fn a_wake_before_the_job_leaves_is_not_lost() {
     let _turn = turn();
     let pool = Pool::start(2).unwrap();
