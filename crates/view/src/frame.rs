@@ -275,6 +275,11 @@ pub type GripId = (Key, u32);
 pub struct Grip {
     pub id: GripId,
     pub shared: Rc<Shared>,
+    /// What a press gives the focus to. GPUI redraws the whole window at each
+    /// press on an element that can have the focus, even when it has it. With
+    /// this the press is kept from the elements inside, and only a change of
+    /// focus redraws the window.
+    pub focus: Option<FocusHandle>,
     pub cursor: Option<CursorStyle>,
     pub pressed: Pressed,
     pub child: AnyElement,
@@ -332,16 +337,23 @@ impl Element for Grip {
             over,
             clicks,
         };
-        // Listeners run from the last added to the first, so those of the
-        // child, such as the one that takes focus, still hear the press.
+        // Listeners run from the last added to the first, so without a focus
+        // of its own those of the child still hear the press.
         window.on_mouse_event({
             let (tell, shared) = (self.pressed.clone(), self.shared.clone());
-            let hitbox = hitbox.clone();
+            let (hitbox, focus) = (hitbox.clone(), self.focus.clone());
             move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && hitbox.is_hovered(window)
-                {
+                if event.button != MouseButton::Left || !hitbox.is_hovered(window) {
+                    return;
+                }
+                if phase == DispatchPhase::Capture {
+                    if focus.is_some() {
+                        window.prevent_default();
+                    }
+                } else {
+                    if let Some(focus) = &focus {
+                        window.focus(focus, cx);
+                    }
                     shared.gripped.set(Some(id));
                     cx.stop_propagation();
                     let (at, held) = (event.position, event.modifiers);

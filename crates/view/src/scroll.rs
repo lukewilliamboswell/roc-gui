@@ -225,7 +225,7 @@ impl Draw<'_> {
             .aria_min_numeric_value(number(node, "min", 0.))
             .aria_max_numeric_value(number(node, "max", 0.))
             .child(first)
-            .child(self.grip((key, 1), Some(cursor), pressed, handle))
+            .child(self.grip((key, 1), Some(focus), Some(cursor), pressed, handle))
             .child(last)
     }
 

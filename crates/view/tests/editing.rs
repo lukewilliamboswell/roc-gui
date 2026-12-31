@@ -181,3 +181,26 @@ fn a_field_that_is_read_only_can_be_copied() {
     assert_eq!(value(&mut bench), "keep");
     assert_eq!(bench.said(), []);
 }
+
+/// A program shows a field and asks for its text to be selected in one turn.
+#[test]
+fn the_text_of_a_new_field_can_be_selected() {
+    const SELECT: u8 = 3;
+    let mut bench = Bench::new(&field("gui-text-field", "", 0), |_, handler, text| {
+        let mut out = Commands::new();
+        if handler == 8 {
+            out.element(3, 1, 0, "gui-text-field")
+                .attr(3, "value", Some("before"))
+                .listen_with(3, 9, "input", TEXT, 0)
+                .refer(SELECT, 3);
+        } else {
+            out.attr(3, "value", Some(std::str::from_utf8(text).unwrap()));
+        }
+        out
+    });
+    bench.press("tab");
+    bench.press("enter");
+    assert_eq!(bench.focused(), Some(3));
+    bench.type_text("x");
+    assert_eq!(bench.attr(3, "value").unwrap(), "x");
+}

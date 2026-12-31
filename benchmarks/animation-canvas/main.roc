@@ -1,53 +1,86 @@
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../../platform/main.roc" }
 
-import pf.Gui
+import pf.App
+import pf.Color
+import pf.Grants
+import pf.Input
+import pf.Shape
+import pf.Tea
+import pf.TeaUi as Ui
 
-Shape : { id : U64, x : I32, y : I32, color : U32 }
+## A stage of layers that a person drags about.
+Model : { layers : List(Layer), held : [Nothing, Held({ id : U64, dx : I32, dy : I32 })] }
 
-Drag : [Idle, Moving({ id : U64, start_x : I32, start_y : I32, origin_x : I32, origin_y : I32 })]
+Layer : { id : U64, x : I32, y : I32 }
 
-State : { shapes : List(Shape), drag : Drag }
+Msg : [Pointed(Input.Press)]
 
-presentation : U64 -> List(Shape)
-presentation = |count| {
-	var $shapes = []
-	var $id = 1
-	var $x = 8
-	var $y = 8
-	while $id <= count {
-		$shapes = $shapes.append({ id: $id, x: $x, y: $y, color: if $id % 3 == 0 0xe07a5f else 0x81b29a })
-		$x = $x + 22
-		if $x > 850 {
-			$x = 8
-			$y = $y + 18
-		}
-		$id = $id + 1
+grants : Grants.Config
+grants = Grants.none
+
+main : Tea.Program(Model, Msg)
+main = Tea.program_boot({ storage_keys: ["shapes"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+
+init : App.Boot -> (Model, Tea.Cmd(Msg))
+init = |boot| ({ layers: stage(U64.from_str(App.boot_storage(boot, "shapes") ?? "") ?? 1000), held: Nothing }, Tea.none())
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, Pointed({ phase, x, y, target })| {
+	next = match (phase, target, model.held) {
+		(Down, Shape(key), _) =>
+			match U64.from_str(key).map_ok(|id| model.layers.get(id - 1)) {
+				Ok(Ok(layer)) => { ..model, held: Held({ id: layer.id, dx: x - layer.x, dy: y - layer.y }) }
+				_ => model
+			}
+		(Move, _, Held({ id, dx, dy })) => { ..model, layers: model.layers.update(id - 1, |layer| { ..layer, x: x - dx, y: y - dy }) ?? model.layers }
+		(Up, _, _) | (Cancel, _, _) => { ..model, held: Nothing }
+		_ => model
 	}
-	$shapes
+	(next, Tea.none())
 }
 
-pointer_state = |state, event| match event.phase {
-	Begin => match event.target {
-		None => state
-		Some(id) => match state.shapes.find_first(|shape| shape.id == id) {
-			Err(_) => state
-			Ok(shape) => { ..state, drag: Moving({ id, start_x: event.x, start_y: event.y, origin_x: shape.x, origin_y: shape.y }) }
-		}
+view : Model -> Tea.View(Msg)
+view = |{ layers, held }|
+	Ui.window(
+		{ title: "Stage", width: 940, height: 640, style: { padding: 12, gap: 8 } },
+		[
+			Ui.text(
+				match held {
+					Nothing => "${layers.len().to_str()} layers"
+					Held({ id, .. }) => "Layer ${id.to_str()} is held"
+				},
+				{},
+			),
+			Ui.canvas(
+				layers.map(figure),
+				{ label: "Stage", on_pointer: Handled(|press| Pointed(press)), style: { grow: Bool.True, bg: Color.adaptive(0xf4f4f6, 0x111114), radius: 6 } },
+			),
+		],
+	)
+
+figure : Layer -> Shape.Shape
+figure = |{ id, x, y }|
+	Shape.rect({
+		key: id.to_str(),
+		label: "Layer ${id.to_str()}",
+		x,
+		y,
+		width: 6,
+		height: 4,
+		radius: 1,
+		fill: if (id % 3 == 0) 0xe07a5f else 0x3d8b6d,
+	})
+
+## Layers in rows of 100, in the order of their numbers.
+stage : U64 -> List(Layer)
+stage = |count| {
+	var $layers = List.with_capacity(count)
+	var $at = 0.U64
+	while $at < count {
+		$layers = $layers.append({ id: $at + 1, x: ($at % 100).to_i32_wrap() * 9 + 8, y: ($at // 100).to_i32_wrap() * 5 + 24 })
+		$at = $at + 1
 	}
-	Move => match state.drag {
-		Idle => state
-		Moving(move) => { ..state, shapes: state.shapes.map(|shape| if shape.id == move.id { ..shape, x: move.origin_x + event.x - move.start_x, y: move.origin_y + event.y - move.start_y } else shape) }
-	}
-	End => { ..state, drag: Idle }
+	$layers
 }
 
-render = |state| Gui.canvas({
-	label: "Presentation stage",
-	primitives: state.shapes.map(|shape| Gui.rectangle({ key: shape.id, label: "Layer ${shape.id.to_str()}", x: shape.x, y: shape.y, width: 18, height: 14, fill: Rgb(shape.color), radius: 2 })),
-	on_pointer: |current, event| Gui.Action.update(pointer_state(current, event)),
-	width: Fill,
-	height: Fill,
-})
-
-main : Gui.Program(State)
-main = Gui.run({ init: |_access| { shapes: presentation(1000), drag: Idle }, render, window: { title: "Large animated presentation", width: 1000, height: 700 } })
+expect stage(101).last() == Ok({ id: 101, x: 8, y: 29 })

@@ -438,6 +438,16 @@ impl AppView {
         }
         shared.note(|news| news.take_in(tree, &changes));
         self.follow_dialogs(tree, &changes, window, cx);
+        // GPUI tells of a lost focus once for a focus that a frame has shown.
+        // A control can take the focus and lose it again between two frames.
+        let holds = |key: &Key| {
+            (shared.focus.borrow().get(key)).is_some_and(|handle| handle.is_focused(window))
+        };
+        let off = |key: &&Key| !semantics::enabled(tree.node(**key));
+        let unable = changes.changed.iter().filter(off);
+        if changes.removed.iter().chain(unable).any(holds) {
+            window.focus(&shared.rest, cx);
+        }
         for &key in &changes.removed {
             shared.forget(key);
         }
@@ -537,7 +547,12 @@ impl AppView {
             RefOp::FocusWithoutScroll => self.focus_key(key, window, cx),
             RefOp::FocusSelect => {
                 self.focus_key(key, window, cx);
-                let editor = self.shared.editors.borrow().get(&key).cloned();
+                let editor = {
+                    let session = self.shared.session.borrow();
+                    let node = session.tree().node(key);
+                    matches!(vocabulary::tag(node), "gui-text-field" | "gui-text-area")
+                        .then(|| self.shared.editor(key, node, cx))
+                };
                 if let Some(editor) = editor {
                     editor.update(cx, |editor, cx| editor.select_all(window, cx));
                 }
