@@ -1,1 +1,0 @@
-This ordinary file exercises the unsupported-format error without ambient I/O.
