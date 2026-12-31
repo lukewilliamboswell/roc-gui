@@ -26,6 +26,8 @@ struct Counts {
     most: Cell<usize>,
     views: Cell<usize>,
     most_views: Cell<usize>,
+    parts: Cell<usize>,
+    most_parts: Cell<usize>,
 }
 
 impl Made {
@@ -33,6 +35,7 @@ impl Made {
     pub fn begin(&self) {
         self.0.frame.borrow_mut().clear();
         self.0.views.set(0);
+        self.0.parts.set(0);
     }
 
     pub fn add(&self, tag: &'static str) {
@@ -49,6 +52,21 @@ impl Made {
             .set(self.0.most_views.get().max(self.0.views.get()));
     }
 
+    /// A view of this frame places a part inside it. The part may be replayed,
+    /// which is cheap, but the time still grows with how many there are.
+    pub fn add_part(&self) {
+        self.0.parts.set(self.0.parts.get() + 1);
+        self.0
+            .most_parts
+            .set(self.0.most_parts.get().max(self.0.parts.get()));
+    }
+
+    /// The most parts that one frame placed since the last `forget`, drawn or
+    /// replayed.
+    pub fn most_parts(&self) -> usize {
+        self.0.most_parts.get()
+    }
+
     /// The most views that one frame drew since the last `forget`: the
     /// application's own and its parts.
     pub fn most_views(&self) -> usize {
@@ -63,6 +81,7 @@ impl Made {
     pub fn forget(&self) {
         self.0.most.set(0);
         self.0.most_views.set(0);
+        self.0.most_parts.set(0);
     }
 }
 

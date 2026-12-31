@@ -352,6 +352,7 @@ impl<'a> Draw<'a> {
     }
 
     fn part(&self, key: Key, node: &Node, around: Around, cx: &mut App) -> AnyElement {
+        self.shared.made.add_part();
         let mut style = StyleRefinement::default();
         look::outer(&mut style, node, around);
         let known = self.shared.parts.borrow().get(&key).cloned();

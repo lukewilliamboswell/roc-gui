@@ -72,7 +72,7 @@ Spec := [].{
 	## The deterministic counts that a step may bound. The host prints them
 	## for `work`, and reports a name that it does not know.
 	counters : List(Str)
-	counters = ["turns", "commands", "command-bytes", "nodes-changed", "nodes-removed", "frame-elements", "frame-views", "allocations", "allocated-bytes", "jobs", "jobs-faulted", "jobs-open", "job-threads", "job-allocations-open"]
+	counters = ["turns", "commands", "command-bytes", "nodes-changed", "nodes-removed", "frame-elements", "frame-views", "frame-parts", "allocations", "allocated-bytes", "jobs", "jobs-faulted", "jobs-open", "job-threads", "job-allocations-open"]
 
 	parse : Str -> Try(Parsed, Sexp.Problem)
 	parse = |source| {

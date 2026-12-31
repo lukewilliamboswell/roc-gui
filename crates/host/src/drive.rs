@@ -414,6 +414,7 @@ impl Driver<'_> {
                 ("job-threads", Some(COUNTERS.threads.get())),
                 ("job-allocations-open", Some(COUNTERS.allocations_open())),
                 ("frame-views", Some(view.made().most_views() as u64)),
+                ("frame-parts", Some(view.made().most_parts() as u64)),
             ]
         })
     }
