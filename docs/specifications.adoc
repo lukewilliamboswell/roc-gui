@@ -16,6 +16,9 @@ Scheme programs. A `;` starts a comment.
 against. Directories are relative to the application's own.
 `(storage "KEY" "VALUE")`:: What local storage holds when the application starts.
 The application must declare the key.
+`(storage "KEY" "VALUE #" :times size)`:: The same, with the value repeated as often as
+the size of the run, or N times with `:times N`. Each `#` becomes the number of its
+repeat, from 1.
 `(env "NAME" "VALUE")`:: An environment variable that the application declares. It
 sees no variable of the machine.
 `(live-effects tcp cmd http)`:: Let worker jobs make connections or start programs,

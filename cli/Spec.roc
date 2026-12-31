@@ -90,7 +90,7 @@ Spec := [].{
 
 		## Other applications, by directory, that must behave alike.
 		peers : List(Str),
-		storage : List((Str, Str)),
+		storage : List({ key : Str, value : Str, often : [Once, Repeated(Times)] }),
 
 		## The environment variables that the application is given.
 		env : List((Str, Str)),
@@ -128,6 +128,9 @@ Spec := [].{
 			return Err({ pos, message: "(steps …) holds at least one step" })
 		}
 		sized = parsed.sizes != Once
+		if !sized and parsed.storage.any(|{ often, .. }| often == Repeated(EachSize)) {
+			return Err({ pos, message: "(storage … :times size) needs (sizes SMALL MEDIUM LARGE)" })
+		}
 		for { pos: at, op, .. } in parsed.steps {
 			match op {
 				ExpectGrowth(_) if !sized => return Err({ pos: at, message: "(expect-growth …) compares three sizes, so the setup needs (sizes SMALL MEDIUM LARGE)" })
@@ -172,14 +175,14 @@ Spec := [].{
 	lower : Parsed, { file : Str, size : [Whole, Size(U64)], shots : Str, home : Str } -> Lowered
 	lower = |parsed, { file, size, shots, home }| {
 		stored = match (parsed.sizes, size) {
-			(Each({ key: Key(key), .. }), Size(n)) => parsed.storage.append((key, n.to_str()))
-			_ => parsed.storage
+			(Each({ key: Key(key), .. }), Size(n)) => [(key, n.to_str())]
+			_ => []
 		}
 		(suffix, times) = match size {
 			Size(n) => (n.to_str(), n)
 			Whole => ("-", 1)
 		}
-		head = [fields(["spec", file, parsed.digest, suffix])].concat(stored.map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
+		head = [fields(["spec", file, parsed.digest, suffix])].concat(parsed.storage.map(|kept| (kept.key, stored_value(kept, times))).concat(stored).map(|(key, value)| fields(["storage", key, value]))).concat(parsed.env.map(|(name, value)| fields(["env", name, value]))).concat(parsed.live.map(|effect| fields(["live-effects", effect])))
 		lines = parsed.steps.map_with_index(|given, index| { line: head.len() + index + 1, step: given })
 		body = parsed.steps.map(|{ pos, op, .. }| "${pos.line.to_str()}:${pos.column.to_str()}\t${fields(lowered(op, times, { shots, home }))}")
 		{ input: Str.join_with(head.concat(body), "\n").concat("\n"), lines }
@@ -236,7 +239,10 @@ fact = |parsed, sexp|
 			} else {
 				Err({ pos, message: "(peers DIRECTORY …) comes once and names at least one application" })
 			}
-		Form([Sym("storage", _), Text(key, _), Text(value, _)], _) => Ok({ ..parsed, storage: parsed.storage.append((key, value)) })
+		Form([Sym("storage", pos), Text(key, _), Text(value, _), .. as rest], _) => {
+			often = if (rest.is_empty()) Once else Repeated(times(rest, pos)?)
+			Ok({ ..parsed, storage: parsed.storage.append({ key, value, often }) })
+		}
 		Form([Sym("env", _), Text(name, _), Text(value, _)], _) => Ok({ ..parsed, env: parsed.env.append((name, value)) })
 		Form([Sym("live-effects", pos), .. as items], _) => {
 			effects = items.map_try(
@@ -251,7 +257,7 @@ fact = |parsed, sexp|
 		}
 		Form([Sym("sizes", pos), Text(key, _), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, Key(key), small, medium, large)
 		Form([Sym("sizes", pos), Int(small, _), Int(medium, _), Int(large, _)], _) => sizes(parsed, pos, NoKey, small, medium, large)
-		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE), (env NAME VALUE), (live-effects EFFECT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
+		other => Err({ pos: Sexp.pos_of(other), message: "a setup holds (peers DIRECTORY …), (storage KEY VALUE) or (storage KEY VALUE :times N), (env NAME VALUE), (live-effects EFFECT …) and (sizes [KEY] SMALL MEDIUM LARGE)" })
 	}
 
 sizes = |parsed, pos, key, small, medium, large|
@@ -411,6 +417,18 @@ times = |rest, pos|
 		[Sym(":times", _), Int(n, _)] if n > 0 => Ok(Times(natural(n)))
 		_ => Err({ pos, message: "a step repeats with :times N, or with :times size for the size of the run" })
 	}
+
+## A stored value. One that repeats has the number of each time for its `#`.
+stored_value = |{ value, often, .. }, size| match often {
+	Once => value
+	Repeated(repeats) => {
+		var $all = []
+		while $all.len() < counted(repeats, size) {
+			$all = $all.append(value.replace_each("#", ($all.len() + 1).to_str()))
+		}
+		Str.join_with($all, "")
+	}
+}
 
 ## As `times`, for a step that makes files. More than one needs a name for each.
 numbered : Str, List(Sexp), Sexp.Pos -> Try(Spec.Times, Sexp.Problem)
@@ -648,6 +666,9 @@ expect in_steps("(expect-work (turn = 1))").contains("there is no counter \"turn
 expect in_steps("(click (button \"a\") :times size)").contains("needs (sizes SMALL MEDIUM LARGE)")
 expect in_steps("(expect-growth constant)").contains("compares three sizes")
 expect in_steps("(screenshot \"a\") (screenshot \"A\")").contains("two screenshots have one name")
+
+expect lines_of("(test \"t\" (setup (storage \"a\" \"n#;\" :times 3) (storage \"b\" \"#\")) (steps (stay)))").take_first(2) == ["storage\ta\tn1;n2;n3;", "storage\tb\t#"]
+expect lines_of("(test \"t\" (setup (storage \"a\" \"n#;\" :times size)) (steps (stay)))").first().map_ok(|line| line.contains("needs (sizes")) == Ok(Bool.True)
 
 ## A sized test runs at each size, with the size in storage.
 expect {
