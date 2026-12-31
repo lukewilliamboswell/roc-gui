@@ -24,5 +24,5 @@
     (expect-work (turns = 1) (commands <= 40) (nodes-changed = 7) (nodes-removed = 7) (frame-elements <= 80))
     (expect-growth linear)
     (click (button "Remove Errand 4"))
-    (expect-work (turns = 1) (commands = 4) (nodes-removed = 8) (frame-elements <= 80))
+    (expect-work (turns = 1) (commands = 4) (nodes-removed = 7) (frame-elements <= 80))
     (expect-growth linear)))

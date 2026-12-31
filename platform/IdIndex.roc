@@ -10,12 +10,17 @@
 ## With `n` ids given out in ascending order the path is about log2(n) forks,
 ## of 72 bytes each when a value is no larger than a pointer: box a larger one.
 ##
+## The tree is in a box, so the index has the same layout for every type of value.
+## Without it, a build that does not specialize takes all that passes through a
+## function beside an index for shared, and copies the growing command buffer of
+## a Tea turn at each row that changes.
+##
 ## Copied from roc-signals `64a1255bbd9d`, `engine/IdIndex.roc`, and owned here.
-IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
+IdIndex(a) :: { tree : Box([Empty, Filled(Node(a))]), count : U64 }.{
 
 	## Empty has no retained nodes or earlier owner data.
 	empty : () -> IdIndex(a)
-	empty = || { tree: Empty, count: 0 }
+	empty = || { tree: Box.box(Empty), count: 0 }
 
 	## Count live entries without walking the tree.
 	len : IdIndex(a) -> U64
@@ -23,7 +28,7 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 
 	## Follow at most 64 discriminating bits. A missing key is not repaired.
 	get : IdIndex(a), U64 -> Try(a, [Missing])
-	get = |index, key| match index.tree {
+	get = |index, key| match Box.unbox(index.tree) {
 		Empty => Err(Missing)
 		Filled(node) => find(node, key)
 	}
@@ -35,15 +40,26 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 	## Insert or overwrite one key. The tree shape is canonical for its key set;
 	## at most 64 old forks are reconstructed, independently of entry count.
 	insert : IdIndex(a), { key : U64, value : a } -> IdIndex(a)
-	insert = |index, entry| match index.tree {
-		Empty => { tree: Filled(Leaf(entry)), count: 1 }
+	insert = |index, entry| match Box.unbox(index.tree) {
+		Empty => { tree: Box.box(Filled(Leaf(entry))), count: 1 }
 		Filled(node) => {
 			other = nearest_key(node, entry.key)
 			if other == entry.key {
-				{ tree: Filled(replace(node, entry)), count: index.count }
+				{ tree: Box.box(Filled(replace(node, entry))), count: index.count }
 			} else {
-				{ tree: Filled(insert_new(node, { entry, bit: split_bit(entry.key, other) })), count: index.count + 1 }
+				{ tree: Box.box(Filled(insert_new(node, { entry, bit: split_bit(entry.key, other) }))), count: index.count + 1 }
 			}
+		}
+	}
+
+	## Overwrite many live keys in one walk, which makes each fork on the way
+	## once. A key that is not live is left out. The last value of a key stays.
+	replace_all : IdIndex(a), List({ key : U64, value : a }) -> IdIndex(a)
+	replace_all = |index, entries| match Box.unbox(index.tree) {
+		Empty => index
+		Filled(node) => {
+			live = in_order(entries.keep_if(|{ key, .. }| find(node, key).is_ok()))
+			{ tree: Box.box(Filled(replace_range(node, live, 0, live.len()))), count: index.count }
 		}
 	}
 
@@ -55,15 +71,15 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 		if !index.contains(key) {
 			return index
 		}
-		match index.tree {
+		match Box.unbox(index.tree) {
 			Empty => crash "internal: IdIndex.remove found a key in an empty index"
-			Filled(node) => { tree: remove_known(node, key), count: index.count - 1 }
+			Filled(node) => { tree: Box.box(remove_known(node, key)), count: index.count - 1 }
 		}
 	}
 
 	## The ids in ascending order: O(n).
 	keys : IdIndex(a) -> List(U64)
-	keys = |index| match index.tree {
+	keys = |index| match Box.unbox(index.tree) {
 		Empty => []
 		Filled(node) => add_keys(List.with_capacity(index.count), node)
 	}
@@ -71,7 +87,7 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 	## Validate branch ordering, key separation and the exact live count. This
 	## diagnostic walk costs O(Q); only expects use it.
 	is_valid : IdIndex(a) -> Bool
-	is_valid = |index| match index.tree {
+	is_valid = |index| match Box.unbox(index.tree) {
 		Empty => index.count == 0
 		Filled(node) => match validate(node, 64) {
 			Ok(report) => report.count == index.count
@@ -171,6 +187,59 @@ fork_at = |node, { entry, bit }| if has_bit(entry.key, bit) {
 	Fork(Box.box({ bit, left: Leaf(entry), right: node }))
 }
 
+## Overwrite the live keys of `entries` from `from` up to `to`, which are in
+## ascending order and all under `node`.
+replace_range : Node(a), List({ key : U64, value : a }), U64, U64 -> Node(a)
+replace_range = |node, entries, from, to| {
+	if from == to {
+		return node
+	}
+	match node {
+		Leaf(_) => Leaf(entries.get(to - 1) ?? crash "internal: IdIndex.replace_range past the entries")
+		Fork(boxed) => {
+			{ bit, left, right } = Box.unbox(boxed)
+			middle = first_with_bit(entries, bit, from, to)
+			Fork(Box.box({ bit, left: replace_range(left, entries, from, middle), right: replace_range(right, entries, middle, to) }))
+		}
+	}
+}
+
+first_with_bit : List({ key : U64, value : a }), U8, U64, U64 -> U64
+first_with_bit = |entries, bit, from, to| {
+	var $from = from
+	var $to = to
+	while $from < $to {
+		middle = $from + ($to - $from) // 2
+		{ key, .. } = entries.get(middle) ?? crash "internal: IdIndex.first_with_bit past the entries"
+		if has_bit(key, bit) {
+			$to = middle
+		} else {
+			$from = middle + 1
+		}
+	}
+	$from
+}
+
+## Entries by ascending key. Those of one key keep their order.
+in_order : List({ key : U64, value : a }) -> List({ key : U64, value : a })
+in_order = |entries| {
+	key_at = |at| match entries.get(at) {
+		Ok({ key, .. }) => key
+		Err(OutOfBounds) => crash "internal: IdIndex.in_order past the entries"
+	}
+	var $at = 1.U64
+	while $at < entries.len() and key_at($at - 1) <= key_at($at) {
+		$at = $at + 1
+	}
+	if $at >= entries.len() {
+		return entries
+	}
+	entries
+		.map_with_index(|{ key, .. }, at| { key, at })
+		.sort_with(|a, b| if (a.key < b.key or (a.key == b.key and a.at < b.at)) Before else After)
+		.map(|{ at, .. }| entries.get(at) ?? crash "internal: IdIndex.in_order past the entries")
+}
+
 remove_known : Node(a), U64 -> [Empty, Filled(Node(a))]
 remove_known = |node, key| match node {
 	Leaf(entry) => {
@@ -265,8 +334,8 @@ expect {
 			$index = $index.insert({ key, value: turn })
 			$model = $model.insert(key, turn)
 		}
-		in_order = $model.keys().sort_with(|a, b| if (a < b) Before else After)
-		if !$index.is_valid() or $index.len() != $model.len() or $index.keys() != in_order {
+		ascending = $model.keys().sort_with(|a, b| if (a < b) Before else After)
+		if !$index.is_valid() or $index.len() != $model.len() or $index.keys() != ascending {
 			crash "internal: IdIndex.expect: index structure or live count differs from finite map"
 		}
 		for probe in keys.concat([42, 0x8000000000000042]) {
@@ -276,4 +345,21 @@ expect {
 		}
 	}
 	$live_removals > 0 and $reinsertions > 0
+}
+
+## Overwriting many keys at once gives what overwriting each in turn does, for
+## keys in any order, twice or not live.
+expect {
+	keys = [0.U64, 1, 2, 3, 255, 256, 257, 0x7fffffffffffffff, 0x8000000000000000, 0xfffffffffffffffe, 0xffffffffffffffff]
+	index = keys.fold(IdIndex.empty(), |before, key| before.insert({ key, value: 0.U64 }))
+	written = [[], [3], [0, 1, 2], [257, 1, 0xffffffffffffffff, 1], [42, 256, 0x8000000000000042], keys, keys.concat(keys)]
+	written.all(
+		|some| {
+			entries = some.map_with_index(|key, at| { key, value: at + 1 })
+			after = index.replace_all(entries)
+			each = entries.fold(index, |before, entry| if (before.contains(entry.key)) before.insert(entry) else before)
+			after.is_valid() and after.len() == index.len() and keys.all(|key| after.get(key) == each.get(key))
+		},
+	)
+		and IdIndex.empty().replace_all([{ key: 1, value: 1.U64 }]).len() == 0
 }

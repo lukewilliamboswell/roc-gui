@@ -97,14 +97,17 @@ TeaRuntime := [].{
 		children : List(VNode(msg)),
 	}
 
+	## When a subtree is made again: each time, or when the word changes.
+	Memo : [Always, While(Str)]
+
 	## Declarative virtual node tree produced by a TEA `view`.
 	VNode(msg) :: [
 		Elem(ElemProps(msg)),
 		Text(Str),
 		Empty,
 		Fragment(List(VNode(msg))),
-		Lazy(Str, (() -> VNode(msg))),
-		Island({ key : Str, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg }),
+		Lazy({ key : [NoKey, Key(Str)], memo : Memo, thunk : () -> VNode(msg) }),
+		Island({ key : Str, grow : Bool, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg }),
 	]
 
 	## Side-effect command returned from `init` or `update`.
@@ -171,26 +174,39 @@ TeaRuntime := [].{
 	fragment : List(VNode(msg)) -> VNode(msg)
 	fragment = |items| VNode.Fragment(items)
 
-	## Attach a stable sibling diff key to an element or island node without adding a wrapper view.
+	## Attach a stable sibling diff key to any node, without adding a wrapper view.
+	## Only a fragment of several nodes gets one, a column, to move as one node.
 	keyed : Str, VNode(msg) -> VNode(msg)
 	keyed = |key, vnode| match vnode {
 		VNode.Elem(props) => VNode.Elem({ ..props, key: Key(key) })
 		VNode.Island(cfg) => VNode.Island({ ..cfg, key })
-		other => other
+		VNode.Lazy(cfg) => VNode.Lazy({ ..cfg, key: Key(key) })
+		other => VNode.Lazy({ key: Key(key), memo: Always, thunk: || other })
 	}
 
 	## Build a memoized subtree keyed by `key`. When the previous mounted node at
 	## the same slot is `Lazy` with an equal key, the thunk is skipped and 0 bytes are emitted.
 	lazy : Str, (() -> VNode(msg)) -> VNode(msg)
-	lazy = |key, thunk| VNode.Lazy(key, thunk)
+	lazy = |key, thunk| VNode.Lazy({ key: NoKey, memo: While(key), thunk })
 
 	## Embed a live Signals-inside-TEA island with typed `Wire.Sendable` props and emitted messages.
-	island : { key : Str, props : props, mount : Island(props, emit), on_emit : emit -> msg } -> VNode(msg)
+	IslandProps(props, emit, msg) := {
+		key : Str,
+		props : props,
+		mount : Island(props, emit),
+		on_emit : emit -> msg,
+
+		## Take the space that is left along the container's layout axis. Without
+		## it the island is as large as what it shows.
+		grow : Bool ?? Bool.False,
+	}
+	island : IslandProps(props, emit, msg) -> VNode(msg)
 		where [props.Wire.Sendable, emit.Wire.Sendable]
-	island = |{ key, props, mount: Island.(raw_mount), on_emit }| {
+	island = |{ key, props, mount: Island.(raw_mount), on_emit, grow }| {
 		encoded = encode_island_value("Tea.island", props, AsGiven)
 		VNode.Island({
 			key,
+			grow,
 			props: encoded,
 			mount: raw_mount,
 			on_emit: |bytes| on_emit(decode_island_emit(bytes)),
@@ -199,7 +215,7 @@ TeaRuntime := [].{
 
 	## Low-level raw-byte island embedder (prefer typed [island] with [island_store]).
 	island_raw : { key : Str, props : List(U8), mount : IslandMount, on_emit : List(U8) -> msg } -> VNode(msg)
-	island_raw = |cfg| VNode.Island(cfg)
+	island_raw = |{ key, props, mount, on_emit }| VNode.Island({ key, grow: Bool.False, props, mount, on_emit })
 
 	## Emit a typed `Wire.Sendable` message from inside a Signals island back to its parent TEA program.
 	emit_to_tea : emit -> Effect.Command
@@ -281,8 +297,8 @@ TeaRuntime := [].{
 		VNode.Text(s) => VNode.Text(s)
 		VNode.Empty => VNode.Empty
 		VNode.Fragment(items) => VNode.Fragment(items.map(|child| map_view(child, f)))
-		VNode.Lazy(key, thunk) => VNode.Lazy(key, || map_view(thunk(), f))
-		VNode.Island({ key, props, mount, on_emit }) => VNode.Island({ key, props, mount, on_emit: |bytes| f(on_emit(bytes)) })
+		VNode.Lazy({ key, memo, thunk }) => VNode.Lazy({ key, memo, thunk: || map_view(thunk(), f) })
+		VNode.Island({ key, grow, props, mount, on_emit }) => VNode.Island({ key, grow, props, mount, on_emit: |bytes| f(on_emit(bytes)) })
 		VNode.Elem({ tag, key, attrs, props, listeners, focus_name, children }) =>
 			VNode.Elem({
 				tag,
@@ -476,8 +492,8 @@ Mounted :: [
 	),
 	MText({ id : U32, text : Str }),
 	MEmpty({ id : U32 }),
-	MLazy({ key : Str, inner : Mounted }),
-	MIsland({ id : U32, slot : U32, key : Str, props : List(U8) }),
+	MLazy({ key : [NoKey, Key(Str)], memo : TeaRuntime.Memo, inner : Mounted }),
+	MIsland({ id : U32, slot : U32, key : Str, grow : Bool, props : List(U8) }),
 ]
 
 LiveIsland(msg) : {
@@ -561,8 +577,16 @@ DiffTx : {
 	worker_names : List(Str),
 }
 
+## The handlers in a turn. A view gives a new handler to each listener that it
+## has, changed or not. Those are kept in a list, and go into the index together
+## when the turn is done.
+Handlers(msg) : {
+	index : IdIndex(TeaRuntime.Handler(msg)),
+	renewed : List({ key : U64, value : TeaRuntime.Handler(msg) }),
+}
+
 MsgCtx(msg) : {
-	handlers : IdIndex(TeaRuntime.Handler(msg)),
+	handlers : Handlers(msg),
 	islands : IdIndex(LiveIsland(msg)),
 	emitted_msgs : List(msg),
 
@@ -897,7 +921,7 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 	}
 	start_mctx : MsgCtx(msg)
 	start_mctx = {
-		handlers: IdIndex.empty(),
+		handlers: { index: IdIndex.empty(), renewed: [] },
 		islands: IdIndex.empty(),
 		emitted_msgs: [],
 		guard_lost: Bool.False,
@@ -915,7 +939,7 @@ run_init = |spec, checked, worker_names, boot_bytes| {
 		next_handler_id: final_tx.next_handler_id,
 		next_req_id: asks.next_req_id,
 		next_island_slot: final_tx.next_island_slot,
-		handlers: final_handlers,
+		handlers: final_handlers.index.replace_all(final_handlers.renewed),
 		focus_map: final_tx.focus_map,
 		islands: final_islands,
 		pending_island_bytes: [],
@@ -1061,7 +1085,7 @@ apply_turn = |spec, checked, worker_names, state, st_counters, buf, wbuf, initia
 	}
 	diff_mctx : MsgCtx(msg)
 	diff_mctx = {
-		handlers: st_handlers,
+		handlers: { index: st_handlers, renewed: [] },
 		islands: st_islands,
 		emitted_msgs: [],
 		guard_lost: Bool.False,
@@ -1078,7 +1102,7 @@ apply_turn = |spec, checked, worker_names, state, st_counters, buf, wbuf, initia
 		next_handler_id: tx2.next_handler_id,
 		next_req_id: asks.next_req_id,
 		next_island_slot: tx2.next_island_slot,
-		handlers: next_handlers,
+		handlers: next_handlers.index.replace_all(next_handlers.renewed),
 		focus_map: tx2.focus_map,
 		islands: next_islands,
 		pending_island_bytes: [],
@@ -1233,7 +1257,7 @@ run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 	}
 	diff_mctx : MsgCtx(msg)
 	diff_mctx = {
-		handlers: st_handlers,
+		handlers: { index: st_handlers, renewed: [] },
 		islands: st_islands,
 		emitted_msgs: [],
 		guard_lost: Bool.False,
@@ -1250,7 +1274,7 @@ run_settle = |spec, checked, worker_names, state, buf, wbuf| {
 		next_handler_id: tx2.next_handler_id,
 		next_req_id: asks.next_req_id,
 		next_island_slot: tx2.next_island_slot,
-		handlers: next_handlers,
+		handlers: next_handlers.index.replace_all(next_handlers.renewed),
 		focus_map: tx2.focus_map,
 		islands: next_islands,
 		pending_island_bytes: [],
@@ -1351,14 +1375,16 @@ mounted_key : Mounted -> [NoKey, Key(Str)]
 mounted_key = |m| match m {
 	MElem({ key, .. }) => key
 	MIsland({ key, .. }) => Key(key)
-	MLazy(_) | MText(_) | MEmpty(_) => NoKey
+	MLazy({ key, .. }) => key
+	MText(_) | MEmpty(_) => NoKey
 }
 
 vnode_key : TeaRuntime.VNode(msg) -> [NoKey, Key(Str)]
 vnode_key = |v| match v {
 	TeaRuntime.VNode.Elem({ key, .. }) => key
 	TeaRuntime.VNode.Island({ key, .. }) => Key(key)
-	TeaRuntime.VNode.Lazy(_, _) | TeaRuntime.VNode.Text(_) | TeaRuntime.VNode.Empty | TeaRuntime.VNode.Fragment(_) => NoKey
+	TeaRuntime.VNode.Lazy({ key, .. }) => key
+	TeaRuntime.VNode.Text(_) | TeaRuntime.VNode.Empty | TeaRuntime.VNode.Fragment(_) => NoKey
 }
 
 flatten_children : List(TeaRuntime.VNode(msg)) -> List(TeaRuntime.VNode(msg))
@@ -1398,7 +1424,7 @@ same_node_kind = |m, v| match (m, v) {
 	(MText(_), TeaRuntime.VNode.Text(_)) => Bool.True
 	(MEmpty(_), TeaRuntime.VNode.Empty) => Bool.True
 	(MElem(o), TeaRuntime.VNode.Elem(n)) => o.tag == n.tag
-	(MLazy(_), TeaRuntime.VNode.Lazy(_, _)) => Bool.True
+	(MLazy(_), TeaRuntime.VNode.Lazy(_)) => Bool.True
 	(MIsland(o), TeaRuntime.VNode.Island(n)) => o.key == n.key
 	_ => Bool.False
 }
@@ -1458,7 +1484,7 @@ listener_shapes = |listeners| listeners.map(|l| { event: l.event, kind: l.kind, 
 insert_mounted_handlers : MsgCtx(msg), U32, List(MountedListener), List(TeaRuntime.Listener(msg)) -> MsgCtx(msg)
 insert_mounted_handlers = |mctx, id, mounted_listeners, listeners| {
 	{ handlers, islands, emitted_msgs, guard_lost } = mctx
-	var $h = handlers
+	var $h = handlers.index
 	var $i = 0.U64
 	while $i < mounted_listeners.len() {
 		ml = mounted_listeners.get($i) ?? crash "internal: insert_mounted_handlers ml"
@@ -1466,7 +1492,7 @@ insert_mounted_handlers = |mctx, id, mounted_listeners, listeners| {
 		$h = $h.insert({ key: pack_handler_key(id, ml.handler_id), value: l.handler })
 		$i = $i + 1
 	}
-	{ handlers: $h, islands, emitted_msgs, guard_lost }
+	{ handlers: { index: $h, renewed: handlers.renewed }, islands, emitted_msgs, guard_lost }
 }
 
 # TODO(dict-remove-retains-values)
@@ -1488,23 +1514,39 @@ name_node = |focus_map, name, node| {
 	}
 }
 
+## The new handlers of listeners that stay.
+renew_handlers : MsgCtx(msg), U32, List(MountedListener), List(TeaRuntime.Listener(msg)) -> MsgCtx(msg)
+renew_handlers = |mctx, id, mounted_listeners, listeners| {
+	{ handlers: { index, renewed }, islands, emitted_msgs, guard_lost } = mctx
+	var $renewed = renewed
+	var $i = 0.U64
+	while $i < mounted_listeners.len() {
+		ml = mounted_listeners.get($i) ?? crash "internal: renew_handlers ml"
+		l = listeners.get($i) ?? crash "internal: renew_handlers l"
+		$renewed = $renewed.append({ key: pack_handler_key(id, ml.handler_id), value: l.handler })
+		$i = $i + 1
+	}
+	{ handlers: { index, renewed: $renewed }, islands, emitted_msgs, guard_lost }
+}
+
 remove_mounted_handlers : MsgCtx(msg), U32, List(MountedListener) -> MsgCtx(msg)
 remove_mounted_handlers = |mctx, id, listeners| {
 	{ handlers, islands, emitted_msgs, guard_lost } = mctx
-	var $h = handlers
+	var $h = handlers.index
 	var $i = 0.U64
 	while $i < listeners.len() {
 		l = listeners.get($i) ?? crash "internal: remove_mounted_handlers l"
 		$h = $h.remove(pack_handler_key(id, l.handler_id))
 		$i = $i + 1
 	}
-	{ handlers: $h, islands, emitted_msgs, guard_lost }
+	{ handlers: { index: $h, renewed: handlers.renewed }, islands, emitted_msgs, guard_lost }
 }
 
 replace_mounted_handlers : MsgCtx(msg), U32, List(MountedListener), List(MountedListener), List(TeaRuntime.Listener(msg)) -> MsgCtx(msg)
 replace_mounted_handlers = |mctx, id, old_listeners, new_mounted, new_listeners| {
 	{ handlers, islands, emitted_msgs, guard_lost } = mctx
-	var $h = handlers
+	var $h = handlers.index
+	var $renewed = handlers.renewed
 	var $oi = 0.U64
 	while $oi < old_listeners.len() {
 		old_l = old_listeners.get($oi) ?? crash "internal: replace_mounted_handlers old"
@@ -1515,10 +1557,15 @@ replace_mounted_handlers = |mctx, id, old_listeners, new_mounted, new_listeners|
 	while $i < new_mounted.len() {
 		ml = new_mounted.get($i) ?? crash "internal: replace_mounted_handlers ml"
 		nl = new_listeners.get($i) ?? crash "internal: replace_mounted_handlers nl"
-		$h = $h.insert({ key: pack_handler_key(id, ml.handler_id), value: nl.handler })
+		entry = { key: pack_handler_key(id, ml.handler_id), value: nl.handler }
+		if old_listeners.any(|old_l| old_l.handler_id == ml.handler_id) {
+			$renewed = $renewed.append(entry)
+		} else {
+			$h = $h.insert(entry)
+		}
 		$i = $i + 1
 	}
-	{ handlers: $h, islands, emitted_msgs, guard_lost }
+	{ handlers: { index: $h, renewed: $renewed }, islands, emitted_msgs, guard_lost }
 }
 
 ## Monomorphic `DiffTx` operations (zero open type parameters) with direct
@@ -1565,14 +1612,19 @@ tx_mount_elem_head = |bytes, { counters, next_node_id: id, next_handler_id, next
 	)
 }
 
-tx_mount_island_head : List(U8), DiffTx, U32, U32 -> (U32, U32, List(U8), DiffTx)
-tx_mount_island_head = |bytes, { counters, next_node_id: id, next_handler_id, next_island_slot: slot, focus_map, island_bytes, has_emitted, media, worker_names }, parent_id, before_id| {
-	b1 = emit_elem_bytes(bytes, id, parent_id, before_id, "gui-column")
-		|> emit_attr_set_bytes(id, "align", "stretch")
-		|> emit_attr_set_bytes(id, "width", "fill")
-		|> emit_attr_set_bytes(id, "height", "fill")
-	(id, slot, b1, { counters: { ..counters, elems: counters.elems + 1, attrs: counters.attrs + 3 }, next_node_id: id + 1, next_handler_id, next_island_slot: slot + 1, focus_map, island_bytes, has_emitted, media, worker_names })
+## An island is in a column of its own, which is as large as any other.
+tx_mount_island_head : List(U8), DiffTx, U32, U32, Bool -> (U32, U32, List(U8), DiffTx)
+tx_mount_island_head = |bytes, { counters, next_node_id: id, next_handler_id, next_island_slot: slot, focus_map, island_bytes, has_emitted, media, worker_names }, parent_id, before_id, grow| {
+	b0 = emit_elem_bytes(bytes, id, parent_id, before_id, "gui-column")
+	b1 = if (grow) emit_attr_set_bytes(b0, id, "grow", "true") else b0
+	(id, slot, b1, { counters: { ..counters, elems: counters.elems + 1, attrs: counters.attrs + (if (grow) 1 else 0) }, next_node_id: id + 1, next_handler_id, next_island_slot: slot + 1, focus_map, island_bytes, has_emitted, media, worker_names })
 }
+
+tx_island_grow : List(U8), DiffTx, U32, Bool -> (List(U8), DiffTx)
+tx_island_grow = |bytes, { counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, id, grow| (
+	emit_attr_set_bytes(bytes, id, "grow", if (grow) "true" else "false"),
+	{ counters: { ..counters, attrs: counters.attrs + 1 }, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names },
+)
 
 tx_merge_island_bytes : DiffTx, List(U8), Bool -> DiffTx
 tx_merge_island_bytes = |{ counters, next_node_id, next_handler_id, next_island_slot, focus_map, island_bytes, has_emitted, media, worker_names }, step_bytes, emitted_any| {
@@ -1694,9 +1746,9 @@ mount_node = |bytes, tx, mctx, parent_id, before_id, vnode| match vnode {
 		[single] => mount_node(bytes, tx, mctx, parent_id, before_id, single)
 		many => mount_node(bytes, tx, mctx, parent_id, before_id, TeaRuntime.VNode.Elem({ tag: "gui-column", key: NoKey, attrs: [], props: [], listeners: [], focus_name: Unnamed, children: many }))
 	}
-	TeaRuntime.VNode.Lazy(key, thunk) => {
+	TeaRuntime.VNode.Lazy({ key, memo, thunk }) => {
 		(inner, b1, tx1, mctx1) = mount_node(bytes, tx, mctx, parent_id, before_id, thunk())
-		(MLazy({ key, inner }), b1, tx1, mctx1)
+		(MLazy({ key, memo, inner }), b1, tx1, mctx1)
 	}
 	TeaRuntime.VNode.Island(cfg) => mount_island(bytes, tx, mctx, parent_id, before_id, cfg)
 	TeaRuntime.VNode.Elem({ tag, key, attrs, props, listeners, focus_name, children }) => {
@@ -1736,9 +1788,9 @@ mount_node = |bytes, tx, mctx, parent_id, before_id, vnode| match vnode {
 	}
 }
 
-mount_island : List(U8), DiffTx, MsgCtx(msg), U32, U32, { key : Str, props : List(U8), mount : TeaRuntime.IslandMount, on_emit : List(U8) -> msg } -> (Mounted, List(U8), DiffTx, MsgCtx(msg))
-mount_island = |bytes, tx, mctx, parent_id, before_id, { key, props, mount, on_emit }| {
-	(id, slot, b1, tx1) = tx_mount_island_head(bytes, tx, parent_id, before_id)
+mount_island : List(U8), DiffTx, MsgCtx(msg), U32, U32, { key : Str, grow : Bool, props : List(U8), mount : TeaRuntime.IslandMount, on_emit : List(U8) -> msg } -> (Mounted, List(U8), DiffTx, MsgCtx(msg))
+mount_island = |bytes, tx, mctx, parent_id, before_id, { key, grow, props, mount, on_emit }| {
+	(id, slot, b1, tx1) = tx_mount_island_head(bytes, tx, parent_id, before_id, grow)
 	offsets : StreamRemap.Offsets
 	offsets = {
 		parent_node_id: id,
@@ -1760,7 +1812,7 @@ mount_island = |bytes, tx, mctx, parent_id, before_id, { key, props, mount, on_e
 		guard_lost,
 	}
 	(
-		MIsland({ id, slot, key, props }),
+		MIsland({ id, slot, key, grow, props }),
 		b1,
 		tx_merge_island_bytes(tx1, step.bytes, !new_msgs.is_empty()),
 		next_mctx,
@@ -1841,13 +1893,13 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 			(MText({ id, text: new_text }), b1, tx1, mctx)
 		}
 	(MEmpty(_), TeaRuntime.VNode.Empty) => (old_node, bytes, tx, mctx)
-	(MLazy({ key: old_key, inner: old_inner }), TeaRuntime.VNode.Lazy(new_key, new_thunk)) =>
-		if old_key == new_key {
+	(MLazy({ memo: old_memo, inner: old_inner, .. }), TeaRuntime.VNode.Lazy({ key, memo, thunk })) =>
+		if memo != Always and old_memo == memo {
 			# O(1) memoized skip: thunk is NOT called and 0 bytes are emitted.
 			(old_node, bytes, tx, mctx)
 		} else {
-			(next_inner, b1, tx1, mctx1) = diff_node(bytes, tx, mctx, parent_id, next_sibling_id, old_inner, new_thunk())
-			(MLazy({ key: new_key, inner: next_inner }), b1, tx1, mctx1)
+			(next_inner, b1, tx1, mctx1) = diff_node(bytes, tx, mctx, parent_id, next_sibling_id, old_inner, thunk())
+			(MLazy({ key, memo, inner: next_inner }), b1, tx1, mctx1)
 		}
 	(MIsland(old), TeaRuntime.VNode.Island(new)) if old.key == new.key => {
 		{ handlers, islands, emitted_msgs, guard_lost } = mctx
@@ -1857,15 +1909,16 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 				mount_node(b1, tx1, mctx1, parent_id, next_sibling_id, new_node)
 			}
 			Ok(isl) => {
+				(b1, tx1) = if (old.grow == new.grow) (bytes, tx) else tx_island_grow(bytes, tx, old.id, new.grow)
 				if old.props == new.props {
-					(old_node, bytes, tx, { handlers, islands: islands.insert({ key: old.slot.to_u64(), value: { ..isl, on_emit: new.on_emit } }), emitted_msgs, guard_lost })
+					(MIsland({ ..old, grow: new.grow }), b1, tx1, { handlers, islands: islands.insert({ key: old.slot.to_u64(), value: { ..isl, on_emit: new.on_emit } }), emitted_msgs, guard_lost })
 				} else {
 					step = (isl.runner.push_props)(new.props)
 					new_msgs = step.emitted.map(new.on_emit)
 					(
-						MIsland({ ..old, props: new.props }),
-						bytes,
-						tx_merge_island_bytes(tx, step.bytes, !new_msgs.is_empty()),
+						MIsland({ ..old, grow: new.grow, props: new.props }),
+						b1,
+						tx_merge_island_bytes(tx1, step.bytes, !new_msgs.is_empty()),
 						{
 							handlers,
 							islands: islands.insert({ key: old.slot.to_u64(), value: { ..isl, runner: step.next, on_emit: new.on_emit } }),
@@ -1885,7 +1938,7 @@ diff_node = |bytes, tx, mctx, parent_id, next_sibling_id, old_node, new_node| ma
 				(ml, b0, t1, mctx)
 			} else if listeners_same_shape(old.listeners, new.listeners) {
 				(ml, b0, t1) = tx_diff_elem_head(bytes, tx, id, old.attrs, new.attrs, old.props, new.props, old.focus_name, new.focus_name, old.listeners, SameShape)
-				(ml, b0, t1, insert_mounted_handlers(mctx, id, old.listeners, new.listeners))
+				(ml, b0, t1, renew_handlers(mctx, id, old.listeners, new.listeners))
 			} else {
 				(ml, b0, t1) = tx_diff_elem_head(bytes, tx, id, old.attrs, new.attrs, old.props, new.props, old.focus_name, new.focus_name, old.listeners, Changed(listener_shapes(new.listeners)))
 				(ml, b0, t1, replace_mounted_handlers(mctx, id, old.listeners, ml, new.listeners))
@@ -4540,4 +4593,104 @@ expect {
 	# Click the island's button (slot 1 -> node 1_048_576 + 2 = 1_048_578, handler 0).
 	(s2, _b2, _w2) = (d.event)(s1, b1, w1, island_node_stride + 2, 0, [0, 0])
 	Box.unbox(s2.model).heard == "items:5,678"
+}
+
+## A key counts on every kind of view, and a lazy view keeps its own word beside
+## it. So a row that goes is one REMOVE, one that moves is one MOVE, and no other
+## row is made again.
+expect {
+	batches = |row| {
+		prog = TeaRuntime.program({
+			props: {},
+			init: |_| (["a", "b", "c", "d"], TeaRuntime.none()),
+			update: |_, keys| (keys, TeaRuntime.none()),
+			view: |keys| t_elem(
+				"gui-column",
+				NoKey,
+				[],
+				[],
+				[["a", "c", "d"], ["d", "a", "c"]].map(|next| { event: "e${next.len().to_str()}${next.first() ?? ""}", kind: 0, policies: 0, handler: Tap(next) }),
+				Unnamed,
+				keys.map(|key| TeaRuntime.keyed(key, row(key))),
+			),
+			subscriptions: |_| TeaRuntime.no_sub(),
+		})
+		d = Program.driver(prog)
+		(s0, b0, w0) = (d.init)([])
+		(s1, b1, w1) = (d.event)(s0, b0, w0, 1, 1, [])
+		(_, b2, _) = (d.event)(s1, b1, w1, 1, 2, [])
+		[b1, b2]
+	}
+	# The rows are the nodes 2 to 5.
+	expected = [ServiceWire.put_u32([0, 5], 3), ServiceWire.put_u32(ServiceWire.put_u32([0, 4], 5), 2)]
+	batches(|key| TeaRuntime.lazy("same", || TeaRuntime.text(key))) == expected
+		and batches(|key| TeaRuntime.text(key)) == expected
+		and batches(|_| TeaRuntime.empty()) == expected
+}
+
+## Listeners that stay get their new handlers, also when the rows have changed
+## places and when a turn compares the view twice.
+expect {
+	prog = TeaRuntime.program({
+		props: {},
+		init: |_| ({ rows: [1.U64, 2, 3], turn: 0.U64, heard: [] }, TeaRuntime.none()),
+		update: |m, msg| match msg {
+			Turn => ({ ..m, rows: [3, 1], turn: m.turn + 1 }, TeaRuntime.send(Effect.again({}), |_| Again))
+			Again => ({ ..m, turn: m.turn + 1 }, TeaRuntime.none())
+			Row(said) => ({ ..m, heard: m.heard.append(said) }, TeaRuntime.none())
+		},
+		view: |m| t_elem(
+			"gui-column",
+			NoKey,
+			[],
+			[],
+			[{ event: "turn", kind: 0, policies: 0, handler: Tap(Turn) }],
+			Unnamed,
+			m.rows.map(|row| t_elem("gui-row", Key(row.to_str()), [], [], [{ event: "row", kind: 0, policies: 0, handler: Tap(Row((row, m.turn))) }], Unnamed, [])),
+		),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	d = Program.driver(prog)
+	(s0, b0, w0) = (d.init)([])
+	(s1, b1, w1) = (d.event)(s0, b0, w0, 1, 1, [])
+	# The rows are the nodes 2 to 4, and their listeners come after the page's.
+	(s2, b2, w2) = [(2, 2), (3, 3), (4, 4)].fold((s1, b1, w1), |(s, b, w), (node, id)| (d.event)(s, b, w, node, id, []))
+	_ = (b2, w2)
+	Box.unbox(s2.model).heard == [(1, 2), (3, 2)] and s2.handlers.len() == 3
+}
+
+## The column of an island has no size of its own, unless the island grows. That
+## can change while the island lives.
+expect {
+	part = TeaRuntime.program({
+		props: {},
+		init: |_| ({}, TeaRuntime.none()),
+		update: |{}, {}| ({}, TeaRuntime.none()),
+		view: |{}| TeaRuntime.text("part"),
+		subscriptions: |_| TeaRuntime.no_sub(),
+	})
+	mount = TeaRuntime.island_from_program(part)
+	shown = |grow| TeaRuntime.island({ key: "part", props: {}, mount, on_emit: |{}| Bool.True, grow })
+	batches = |first, second| {
+		d = Program.driver(
+			TeaRuntime.program({
+				props: {},
+				init: |_| (first, TeaRuntime.none()),
+				update: |_, _| (second, TeaRuntime.none()),
+				view: |grow| t_elem("gui-column", NoKey, [], [], [{ event: "next", kind: 0, policies: 0, handler: Tap(Bool.True) }], Unnamed, [shown(grow)]),
+				subscriptions: |_| TeaRuntime.no_sub(),
+			}),
+		)
+		(s0, b0, w0) = (d.init)([])
+		(_, b1, _) = (d.event)(s0, b0, w0, 1, 1, [])
+		(b0, b1)
+	}
+	set = |word| emit_attr_set_bytes([], 2, "grow", word)
+	(plain, grown) = batches(Bool.False, Bool.True)
+	(growing, still) = batches(Bool.True, Bool.True)
+	!["grow", "fill", "stretch"].any(|word| Str.from_utf8_lossy(plain).contains(word))
+		and grown == [0].concat(set("true"))
+		and has_opcode_bytes(growing, set("true"))
+		and still.is_empty()
+		and batches(Bool.True, Bool.False).1 == [0].concat(set("false"))
 }

@@ -126,7 +126,10 @@ Tea := [].{
 	exec : Effect.Command -> Cmd(msg)
 	exec = TeaRuntime.exec
 
-	## Move keyboard focus to the element carrying `focus_name = Named(name)`.
+	## Move keyboard focus to the element whose `ref` is `name`. The names inside an
+	## [island] are its own, so this doesn't reach them, and neither do `blur`
+	## and `select_text`. Let the island do it: give it a prop that changes, and
+	## run `Focus` inside when it does.
 	focus : Str -> Cmd(msg)
 	focus = |name| TeaRuntime.exec(Focus(name))
 
@@ -179,12 +182,16 @@ Tea := [].{
 	fragment : List(View(msg)) -> View(msg)
 	fragment = TeaRuntime.fragment
 
-	## Attach a stable sibling diff key to an element or island view without adding a wrapper view.
+	## Give a view a key among its siblings, so that it stays the same one when they
+	## move, come or go. It works for every view, `lazy` too. A `fragment` of
+	## several views gets a column to move in.
 	keyed : Str, View(msg) -> View(msg)
 	keyed = TeaRuntime.keyed
 
 	## Memoize a subtree under `key`. When the previous mounted node at the same
 	## slot is `lazy` with an equal key, the thunk is skipped and 0 bytes are emitted.
+	## This key says when to make the view again. What it is among its siblings is
+	## said by `keyed`: `Tea.keyed(id, Tea.lazy(content, || row))`.
 	lazy : Str, (() -> View(msg)) -> View(msg)
 	lazy = TeaRuntime.lazy
 
@@ -192,9 +199,13 @@ Tea := [].{
 	map_view : View(a), (a -> b) -> View(b)
 	map_view = TeaRuntime.map_view
 
+	## The options of [island]. `grow` makes it take the space that is left. Without
+	## it, an island is as large as what it shows.
+	IslandProps(props, emit, msg) : TeaRuntime.IslandProps(props, emit, msg)
+
 	## Embed a live Signals-inside-TEA island mounted inside a container node.
 	## Props and emitted messages are encoded and decoded automatically via `Wire.Sendable`.
-	island : { key : Str, props : props, mount : Island(props, emit), on_emit : emit -> msg } -> View(msg)
+	island : IslandProps(props, emit, msg) -> View(msg)
 		where [props.Wire.Sendable, emit.Wire.Sendable]
 	island = TeaRuntime.island
 
