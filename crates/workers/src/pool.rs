@@ -8,6 +8,7 @@ use crate::clock;
 use crate::counters::COUNTERS;
 use crate::job::{Ended, Failure, Frame, Job, Spent, Step, Stop, Work, set_current};
 use crate::lock;
+use crate::preempt::Clock;
 use crate::reactor::Reactor;
 use crate::stack::{self, Stack};
 use corosensei::{Coroutine, CoroutineResult};
@@ -48,6 +49,7 @@ pub(crate) struct Shared {
     /// One for each thread: it has something to do.
     work: Vec<Condvar>,
     slice_over: Vec<Arc<AtomicBool>>,
+    clocks: Vec<Clock>,
     /// No job is left.
     empty: Condvar,
     pub(crate) reactor: Reactor,
@@ -89,6 +91,7 @@ impl Pool {
             }),
             work: (0..threads).map(|_| Condvar::new()).collect(),
             slice_over: (0..threads).map(|_| Arc::default()).collect(),
+            clocks: (0..threads).map(|_| Clock::default()).collect(),
             empty: Condvar::new(),
             reactor: Reactor::new()?,
         });
@@ -340,14 +343,17 @@ impl Shared {
         let now = Instant::now();
         state.ticking = false;
         for (thread, slice_over) in self.slice_over.iter().enumerate() {
-            if state.scheduler.running_on(thread).is_none() {
+            let Some(running) = state.scheduler.running_on(thread) else {
                 continue;
-            }
+            };
             state.ticking = true;
-            if state.scheduler.should_preempt_slice(thread, now)
+            let is_stopped = state.jobs[&running].job.stopped().is_some();
+            if is_stopped
+                || state.scheduler.should_preempt_slice(thread, now)
                 || state.scheduler.should_give_slot(thread, now)
             {
                 slice_over.store(true, Ordering::Relaxed);
+                self.clocks[thread].interrupt();
             }
         }
         Some(state.ticking)
@@ -371,6 +377,7 @@ struct Started {
 
 /// One thread of the pool.
 fn run(shared: &Arc<Shared>, thread: usize) {
+    shared.clocks[thread].begin();
     let mut started: HashMap<u32, Started> = HashMap::new();
     let mut state = shared.lock();
     loop {

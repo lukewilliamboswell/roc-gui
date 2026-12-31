@@ -13,6 +13,8 @@ mod observing;
 mod roc_platform_abi;
 mod run;
 
+use roc_gui_workers::job;
+
 /// A specification's expectation did not hold.
 pub const EXIT_FAILED: i32 = 1;
 /// The arguments, the steps or the recording's name can't be used.
@@ -22,8 +24,11 @@ pub const EXIT_FAULT: i32 = 70;
 
 /// Tell a developer something that does not end the program.
 fn report(kind: &'static str, text: &str) {
-    observing::log(kind, text);
-    eprintln!("[{kind}] {text}");
+    // A job must not lose its thread while it has a lock.
+    job::whole(|| {
+        observing::log(kind, text);
+        eprintln!("[{kind}] {text}");
+    });
 }
 
 /// End the process on a crash in the application.

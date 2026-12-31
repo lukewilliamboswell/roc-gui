@@ -20,7 +20,7 @@ use std::any::Any;
 use std::cell::Cell;
 use std::ptr::{NonNull, null};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering, compiler_fence};
 use std::time::Duration;
 
 pub use roc_gui_reactor::wait::WakeCause;
@@ -191,8 +191,9 @@ pub(crate) struct Frame {
     /// Set by the thread when the slice of its job is over.
     pub(crate) slice_over: Arc<AtomicBool>,
     pub(crate) yielder: Cell<*const Yielder<(), Step>>,
-    /// Hosted calls that the job is inside of.
-    inside: Cell<u32>,
+    /// Above zero while the job runs the host's code, not Roc's. A clock may
+    /// interrupt the job only at zero.
+    inside: AtomicU32,
     seq: Cell<u32>,
 }
 
@@ -218,15 +219,18 @@ impl Frame {
             job,
             slice_over,
             yielder: Cell::new(null()),
-            inside: Cell::new(0),
+            inside: AtomicU32::new(1),
             seq: Cell::new(0),
         }
     }
 
     fn leave(&self, step: Step) {
+        // No clock may interrupt a change of stacks.
+        self.enter();
         // SAFETY: the job's first frame set the yielder, and that frame lives
         // as long as the job runs.
         unsafe { (*self.yielder.get()).suspend(step) };
+        self.exit();
     }
 
     fn end(&self, step: Step) -> ! {
@@ -234,7 +238,24 @@ impl Frame {
         unreachable!("a job that has ended was resumed")
     }
 
-    /// Between two steps of Roc's code: end the job if it must end, and let
+    /// Whether this was Roc's code until now.
+    fn enter(&self) -> bool {
+        // Only this thread, or a signal on it, reads the number. So it needs
+        // no more than its place in the program's order.
+        let inside = self.inside.load(Ordering::Relaxed);
+        self.inside.store(inside + 1, Ordering::Relaxed);
+        compiler_fence(Ordering::SeqCst);
+        inside == 0
+    }
+
+    fn exit(&self) {
+        compiler_fence(Ordering::SeqCst);
+        let inside = self.inside.load(Ordering::Relaxed);
+        self.inside.store(inside - 1, Ordering::Relaxed);
+    }
+
+    /// Between two steps of Roc's code, but in the host's: end the job if it
+    /// must end, and let
     /// others run if its slice is over.
     fn between(&self) {
         loop {
@@ -261,17 +282,19 @@ pub fn is_running() -> bool {
 /// one of the places where a job gives way.
 pub fn alloc(size: usize, alignment: usize) -> Option<NonNull<u8>> {
     let frame = current()?;
+    let was_roc = frame.enter();
     let address = frame.job.work.heap().alloc(size, alignment);
-    allocated(frame, address)
+    allocated(frame, was_roc, address)
 }
 
-fn allocated(frame: &Frame, address: Option<NonNull<u8>>) -> Option<NonNull<u8>> {
+fn allocated(frame: &Frame, was_roc: bool, address: Option<NonNull<u8>>) -> Option<NonNull<u8>> {
     if address.is_none() {
         frame.end(Step::Failed(Failure::OutOfMemory));
     }
-    if frame.inside.get() == 0 {
+    if was_roc {
         frame.between();
     }
+    frame.exit();
     address
 }
 
@@ -283,8 +306,10 @@ pub unsafe fn free(address: NonNull<u8>) -> bool {
     let Some(frame) = current() else {
         return false;
     };
+    frame.enter();
     // SAFETY: the caller's promise.
     unsafe { frame.job.work.heap().free(address) };
+    frame.exit();
     true
 }
 
@@ -294,9 +319,10 @@ pub unsafe fn free(address: NonNull<u8>) -> bool {
 /// As for [`free`].
 pub unsafe fn realloc(address: NonNull<u8>, size: usize, alignment: usize) -> Option<NonNull<u8>> {
     let frame = current()?;
+    let was_roc = frame.enter();
     // SAFETY: the caller's promise.
     let address = unsafe { frame.job.work.heap().grow_to(address, size, alignment) };
-    allocated(frame, address)
+    allocated(frame, was_roc, address)
 }
 
 /// Do the host's part of a call that Roc made, or answer `None` when no job
@@ -304,16 +330,53 @@ pub unsafe fn realloc(address: NonNull<u8>, size: usize, alignment: usize) -> Op
 /// must need no drop.
 pub fn call<R>(f: impl FnOnce(&Job) -> Result<R, Stopped>) -> Option<R> {
     let frame = current()?;
-    frame.inside.set(frame.inside.get() + 1);
-    let result = f(&frame.job);
-    frame.inside.set(frame.inside.get() - 1);
-    match result {
-        Ok(result) => {
-            frame.between();
-            Some(result)
+    frame.enter();
+    let Ok(result) = f(&frame.job) else {
+        frame.end(Step::Stopped);
+    };
+    frame.between();
+    frame.exit();
+    Some(result)
+}
+
+/// Do a small step that must be whole, in a job or outside of one. It must not
+/// wait.
+pub fn whole<R>(f: impl FnOnce() -> R) -> R {
+    let Some(frame) = current() else {
+        return f();
+    };
+    frame.enter();
+    let result = f();
+    frame.exit();
+    result
+}
+
+/// Run Roc's code in the running job. From here on the job may end at any
+/// point, so nothing below may need a drop.
+pub fn in_roc<R>(f: impl FnOnce() -> R) -> R {
+    let Some(frame) = current() else {
+        return f();
+    };
+    frame.exit();
+    let result = f();
+    frame.enter();
+    result
+}
+
+/// A clock interrupted the thread at an instruction of the program itself. If
+/// that was Roc's code, the job gives way or ends there.
+#[cfg(target_os = "linux")]
+pub(crate) fn interrupted() {
+    let Some(frame) = current() else {
+        return;
+    };
+    if frame.enter() {
+        if frame.slice_over.load(Ordering::Relaxed) {
+            crate::counters::COUNTERS.preempted.add(1);
         }
-        Err(Stopped) => frame.end(Step::Stopped),
+        frame.between();
     }
+    frame.exit();
 }
 
 /// End the running job, or return when no job runs.

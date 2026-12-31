@@ -21,7 +21,7 @@ pub fn alloc(size: usize, alignment: usize) -> Option<NonNull<u8>> {
 pub unsafe fn free(address: NonNull<u8>) -> bool {
     let number = address.addr().get();
     if handles::is_box(number) {
-        handles::drop_box(number);
+        job::whole(|| handles::drop_box(number));
         return true;
     }
     // SAFETY: Roc frees in a job what the job allocated.
@@ -65,13 +65,17 @@ fn tokens_of(handles: &[Token]) -> Handles {
 
 impl Entries for Entry {
     fn work(&self, payload: &[u8], handles: &[Token]) -> Vec<u8> {
+        let (payload, handles) = (list(payload), tokens_of(handles));
         // SAFETY: both lists are fresh and move into Roc. The answer is ours.
-        take(unsafe { glue::roc_engine_work(list(payload), tokens_of(handles)) })
+        take(job::in_roc(|| unsafe {
+            glue::roc_engine_work(payload, handles)
+        }))
     }
 
     fn prepare(&self, payload: &[u8], handles: &[Token]) -> (bool, *mut c_void) {
+        let (payload, handles) = (list(payload), tokens_of(handles));
         // SAFETY: as for `work`.
-        let made = unsafe { glue::roc_engine_prepare(list(payload), tokens_of(handles)) };
+        let made = job::in_roc(|| unsafe { glue::roc_engine_prepare(payload, handles) });
         (made.failed, made.held.cast())
     }
 
@@ -81,10 +85,11 @@ impl Entries for Entry {
         payload: &[u8],
         handles: &[Token],
     ) -> (*mut c_void, Vec<u8>) {
+        let (payload, handles) = (list(payload), tokens_of(handles));
         // SAFETY: as for `work`. The caller gives the state, which moves in
         // and out again.
         let answered =
-            unsafe { glue::roc_engine_ask(state.cast(), list(payload), tokens_of(handles)) };
+            job::in_roc(|| unsafe { glue::roc_engine_ask(state.cast(), payload, handles) });
         (answered.held.cast(), take(answered.out))
     }
 }

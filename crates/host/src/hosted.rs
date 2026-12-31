@@ -46,7 +46,9 @@ macro_rules! missing {
     ($($name:ident($($arg:ty),*) -> $answer:ty;)*) => {$(
         #[unsafe(no_mangle)]
         extern "C" fn $name($(_: $arg),*) -> $answer {
-            eprintln!("roc-gui: this host has no service for {}", stringify!($name));
+            job::whole(|| {
+                eprintln!("roc-gui: this host has no service for {}", stringify!($name));
+            });
             job::fail(Failure::Unavailable);
             outside_a_job(stringify!($name))
         }

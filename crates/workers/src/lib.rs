@@ -30,6 +30,7 @@ pub mod handles;
 pub mod heap;
 pub mod job;
 pub mod pool;
+mod preempt;
 pub mod reactor;
 pub mod requests;
 pub mod service;

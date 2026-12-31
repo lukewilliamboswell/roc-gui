@@ -160,11 +160,13 @@ fn a_stop_ends_jobs_in_every_state() {
             if index % 2 == 0 {
                 sleep(60_000);
             } else {
-                loop {
-                    let kept = job::alloc(16, 8).unwrap();
-                    // SAFETY: freed once, by the job that has it.
-                    unsafe { job::free(kept) };
-                }
+                job::in_roc(|| {
+                    loop {
+                        let kept = job::alloc(16, 8).unwrap();
+                        // SAFETY: freed once, by the job that has it.
+                        unsafe { job::free(kept) };
+                    }
+                });
             }
             past.fetch_add(1, Ordering::Relaxed);
         });
@@ -240,9 +242,12 @@ fn a_fault_ends_only_its_job() {
         job::fail(Failure::Crash);
     });
     let (greedy, greedy_ends) = task(|| {
-        loop {
-            let _ = job::alloc(1 << 10, 8);
-        }
+        job::in_roc(|| {
+            // Far more than its limit, but not all that the machine has.
+            for _ in 0..1 << 16 {
+                let _ = job::alloc(1 << 10, 8);
+            }
+        });
     });
     // SAFETY: the job has not begun.
     unsafe { greedy.heap.begin(Some(1 << 20)) };
@@ -328,4 +333,96 @@ fn a_job_waits_for_a_pipe_and_for_a_blocking_call() {
     assert_eq!(next(&ends), Ended::Returned);
     assert_eq!(*read.lock().unwrap(), b"hello");
     pool.close();
+}
+
+/// Work with every kind of register, which never calls the host. Answers a
+/// number that a lost register would change.
+#[cfg(target_os = "linux")]
+fn compute(rounds: u64, seed: u64) -> u64 {
+    let mut whole = seed;
+    let mut real = [seed as f64, 1.5, 2.5, 3.5];
+    for round in 0..rounds {
+        whole = whole.rotate_left(7).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ round;
+        for (index, value) in real.iter_mut().enumerate() {
+            *value = (*value * 1.000_001 + index as f64) % 1_000_003.0;
+        }
+    }
+    real.iter().fold(whole, |sum, value| sum ^ value.to_bits())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_clock_takes_turns_among_jobs_that_only_compute() {
+    let _turn = turn();
+    let preempted = COUNTERS.preempted.get();
+    let pool = Pool::start(1).unwrap();
+    let rounds = 6_000_000;
+    let mut all = Vec::new();
+    for seed in 1..=4 {
+        let right = Arc::new(AtomicBool::new(false));
+        let result = right.clone();
+        let expected = compute(rounds, seed);
+        let (work, ends) = task(move || {
+            let computed = job::in_roc(|| compute(rounds, seed));
+            result.store(computed == expected, Ordering::Relaxed);
+        });
+        pool.ask(Terms::default(), work);
+        all.push((right, ends));
+    }
+    let (work, quick) = task(|| (0..5).for_each(|_| sleep(1)));
+    pool.ask(Terms::default(), work);
+    assert_eq!(next(&quick), Ended::Returned);
+    for (right, ends) in all {
+        assert_eq!(next(&ends), Ended::Returned);
+        assert!(right.load(Ordering::Relaxed), "a register was lost");
+    }
+    assert!(COUNTERS.preempted.get() > preempted);
+    pool.close();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stop_ends_a_job_that_only_computes() {
+    let _turn = turn();
+    let pool = Pool::start(1).unwrap();
+    let (work, ends) = task(|| {
+        job::in_roc(|| compute(u64::MAX, 1));
+    });
+    let id = pool.ask(Terms::default(), work);
+    std::thread::sleep(Duration::from_millis(20));
+    pool.cancel(id);
+    assert_eq!(next(&ends), Ended::Cancelled);
+    pool.close();
+}
+
+/// The clock interrupts the job at every kind of place: in Roc's code, in the
+/// host's allocator and lists, and in the C library.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_clock_leaves_the_host_whole() {
+    let _turn = turn();
+    let live = COUNTERS.allocations.get() - COUNTERS.frees.get();
+    let pool = Pool::start(2).unwrap();
+    let mut all = Vec::new();
+    for seed in 0..8 {
+        let (work, ends) = task(move || {
+            job::in_roc(|| {
+                for round in 0..150_000_usize {
+                    let size = 16 + (round * 37 + seed) % 5_000;
+                    let room = job::alloc(size, 8).unwrap();
+                    // SAFETY: the room is ours and freed once.
+                    unsafe {
+                        room.write_bytes(seed as u8, size);
+                        assert_eq!(room.add(size - 1).read(), seed as u8);
+                        job::free(room);
+                    }
+                }
+            });
+        });
+        pool.ask(Terms::default(), work);
+        all.push(ends);
+    }
+    assert!(all.iter().all(|ends| next(ends) == Ended::Returned));
+    pool.close();
+    assert_eq!(COUNTERS.allocations.get() - COUNTERS.frees.get(), live);
 }
