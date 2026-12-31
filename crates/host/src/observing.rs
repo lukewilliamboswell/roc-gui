@@ -1,17 +1,10 @@
 //! This process's recording. Faults and crashes reach it from anywhere, so
 //! that a run which stops on a defect still leaves a readable capture.
 
-use roc_gui_observe::{self as observe, Absent, Full, Log, Recorder};
+use roc_gui_observe::{self as observe, Absent, Full};
+pub use roc_gui_observe::{current as recorder, log};
 use roc_gui_view::steps::Spec;
 use std::path::Path;
-use std::sync::OnceLock;
-
-static RECORDER: OnceLock<Recorder> = OnceLock::new();
-
-/// The recorder of this run, which is off unless `start` was called.
-pub fn recorder() -> Recorder {
-    RECORDER.get().cloned().unwrap_or_default()
-}
 
 /// How a run is driven, for its recording.
 pub struct Run<'a> {
@@ -65,21 +58,8 @@ pub fn start(path: &Path, run: &Run<'_>) -> Result<(), String> {
     // A run of steps is judged by its counts, so it waits rather than lose one.
     let full = if run.stepped { Full::Wait } else { Full::Omit };
     let recorder = observe::record_file(path, full, metadata, absent)?;
-    let _ = RECORDER.set(recorder);
+    observe::set_current(recorder);
     Ok(())
-}
-
-/// Say something to the developer, and keep that it was said.
-pub fn log(kind: &'static str, text: &str) {
-    let recorder = recorder();
-    if let Some(at_ns) = recorder.now() {
-        recorder.write(|| Log {
-            id: recorder.id(),
-            at_ns,
-            kind,
-            bytes: text.len() as u64,
-        });
-    }
 }
 
 /// End the recording. Answers whether it was written.

@@ -4,7 +4,7 @@
 use crate::Result;
 use crate::batch::{self, Applied, Effect, NAMES, OPCODES, Stage};
 use crate::event;
-use crate::tree::{Changes, EDITED_POLICY, Key, Kind, Tree};
+use crate::tree::{Changes, EDITED_POLICY, Key, Tree};
 use roc_gui_observe::{self as observe, Recorder};
 use std::collections::VecDeque;
 
@@ -88,8 +88,8 @@ struct Call<'a> {
     /// The node and handler of an event.
     target: Option<(u32, u32)>,
     payload_bytes: usize,
-    /// The requests that it answers.
-    answers: &'a [(u64, usize)],
+    /// The requests that it answers, whether for the last time, and the bytes.
+    answers: &'a [(u64, bool, usize)],
 }
 
 impl Session {
@@ -279,12 +279,12 @@ impl Session {
         }
         let delivered: Vec<_> = answers
             .iter()
-            .map(|(id, record, _)| (*id, record.len()))
+            .map(|(id, record, _)| (*id, event::is_last(record), record.len()))
             .collect();
         let call = Call {
             kind: "answers",
             target: None,
-            payload_bytes: delivered.iter().map(|(_, bytes)| bytes).sum(),
+            payload_bytes: delivered.iter().map(|(_, _, bytes)| bytes).sum(),
             answers: &delivered,
         };
         self.turn(call, |program| {
@@ -321,17 +321,14 @@ impl Session {
     ) -> Result<()> {
         self.healthy()?;
         let measured = self.recorder.now().map(|start_ns| {
+            let target = call.target;
+            let target = target.and_then(|(node, handler)| self.tree.listening(node, handler));
+            let (element, event) = target.unzip();
             let id = self.recorder.id();
             let tick = *self
                 .tick
                 .get_or_insert_with(|| (self.recorder.id(), call.kind, start_ns));
-            (
-                id,
-                tick.0,
-                start_ns,
-                self.element(&call),
-                self.allocations(),
-            )
+            (id, tick.0, start_ns, element, event, self.allocations())
         });
         let batch = run(&mut *self.program);
         let ran = self.recorder.now();
@@ -355,7 +352,8 @@ impl Session {
             }
         };
         self.count(&applied);
-        if let (Some((id, tick_id, start_ns, element, before)), Some(ran)) = (measured, ran) {
+        if let (Some((id, tick_id, start_ns, element, event, before)), Some(ran)) = (measured, ran)
+        {
             let end_ns = self.recorder.now().unwrap_or(ran);
             let used = self
                 .allocations()
@@ -371,6 +369,7 @@ impl Session {
                 tick_id,
                 kind: call.kind,
                 element,
+                event,
                 node: call.target.map(|(node, _)| node.into()),
                 handler: call.target.map(|(_, handler)| handler.into()),
                 start_ns,
@@ -440,15 +439,6 @@ impl Session {
         Ok(())
     }
 
-    /// The kind of element that a call is about.
-    fn element(&self, call: &Call<'_>) -> Option<String> {
-        let key = self.tree.key(call.target?.0)?;
-        match &self.tree.node(key).kind {
-            Kind::Element(tag) => Some(tag.clone()),
-            _ => None,
-        }
-    }
-
     /// Record a turn's commands, the answers it took and what it asked for.
     fn record_batch(&self, turn_id: u64, at_ns: u64, call: &Call<'_>, applied: &Applied) {
         for (opcode, &count) in applied.by_opcode.iter().enumerate() {
@@ -470,11 +460,13 @@ impl Session {
                 request,
                 ticket,
                 kind: asked.map(|(kind, _)| kind.into()),
+                service: asked.map(|(kind, _)| batch::service(kind)),
                 bytes: asked.map(|(_, len)| len).or(bytes).map(|len| len as u64),
             });
         };
-        for &(id, len) in call.answers {
-            write("delivered", Some(id), None, None, Some(len));
+        for &(id, last, len) in call.answers {
+            let event = if last { "delivered" } else { "updated" };
+            write(event, Some(id), None, None, Some(len));
         }
         let asked = |call: &batch::Call| Some((call.kind, call.body.len()));
         for effect in &applied.effects {
@@ -567,9 +559,11 @@ mod tests {
             Vec::new(),
             Vec::new(),
         );
-        let program = Prepared(VecDeque::from([request(9), Vec::new()]));
+        let program = Prepared(VecDeque::from([request(9), Vec::new(), Vec::new()]));
         let mut session = Session::mount_recorded(Box::new(program), &[1, 2], recorder).unwrap();
-        session.answers([(9, &[5_u8, 6][..], &[][..])]).unwrap();
+        let answer = |last| event::answer(last, 5, 0, &[]);
+        session.answers([(9, &answer(false)[..], &[][..])]).unwrap();
+        session.answers([(9, &answer(true)[..], &[][..])]).unwrap();
         let start = session.recorder().now();
         let changes = session.take_changes();
         session.taken_in(start, &changes);
@@ -580,14 +574,26 @@ mod tests {
                 .map(|row| row.values[column].clone())
                 .collect()
         };
-        let text = |words: [&str; 2]| words.map(|word| Value::Text(word.into()));
-        assert_eq!(of(Family::Effect, 3), text(["requested", "delivered"]));
-        assert_eq!(of(Family::Effect, 4), [Value::Int(9), Value::Int(9)]);
-        assert_eq!(of(Family::Effect, 7), [Value::Int(3), Value::Int(2)]);
-        assert_eq!(of(Family::Turn, 2), text(["mount", "answers"]));
+        let text = |words: [&str; 3]| words.map(|word| Value::Text(word.into()));
+        assert_eq!(
+            of(Family::Effect, 3),
+            text(["requested", "updated", "delivered"])
+        );
+        assert_eq!(
+            of(Family::Effect, 4),
+            [Value::Int(9), Value::Int(9), Value::Int(9)]
+        );
+        assert_eq!(
+            of(Family::Effect, 8),
+            [Value::Int(3), Value::Int(12), Value::Int(12)]
+        );
+        assert_eq!(of(Family::Turn, 2), text(["mount", "answers", "answers"]));
         // This program does not know what it allocates.
-        assert_eq!(of(Family::Turn, 13), [Value::Null, Value::Null]);
-        // Both turns came before the view took anything in: one tick.
+        assert_eq!(
+            of(Family::Turn, 14),
+            [Value::Null, Value::Null, Value::Null]
+        );
+        // All turns came before the view took anything in: one tick.
         assert_eq!(of(Family::Tick, 1), [Value::Text("mount".into())]);
         assert_eq!(of(Family::Command, 2), [Value::Text("SERVICE_FX".into())]);
     }
@@ -789,7 +795,7 @@ mod tests {
         assert!(session.tree().is_empty() && session.tree().key(1).is_none());
         // A view may still ask for a key that it has drawn.
         let gone = session.tree().node(row);
-        assert!(matches!(gone.kind, Kind::Comment) && gone.children.is_empty());
+        assert!(matches!(gone.kind, crate::tree::Kind::Comment) && gone.children.is_empty());
         assert_eq!(session.tree().caption(row), "");
         assert!(session.take_effects().is_empty());
         assert_eq!(session.take_changes(), Changes::default());

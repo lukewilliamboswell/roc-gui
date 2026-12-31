@@ -817,6 +817,24 @@ impl Tree {
         Some((route, listener))
     }
 
+    /// The kind of element that listens with this handler, and for what. The
+    /// node of an event can be a row around it.
+    pub fn listening(&self, node: u32, handler: u32) -> Option<(String, String)> {
+        let mut inside = vec![self.key(node)?];
+        while let Some(key) = inside.pop() {
+            let node = self.node(key);
+            let mut listeners = node.listeners.iter();
+            let heard = listeners.find(|(_, listener)| listener.handler == handler);
+            if let (Some((event, _)), Kind::Element(tag)) = (heard, &node.kind) {
+                return Some((tag.clone(), event.clone()));
+            }
+            // What has an id of its own is a target of its own.
+            let children = node.children.iter().rev();
+            inside.extend(children.filter(|&&key| self.node(key).id.is_none()));
+        }
+        None
+    }
+
     /// Take `value` as what the program knows the attribute to be. It is no
     /// change for the view, which shows the value already.
     pub(crate) fn assume_attr(&mut self, key: Key, name: &str, value: &str) {

@@ -142,3 +142,29 @@ impl Outside {
         self.order.settle(patience)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use roc_gui_wire::batch;
+    use roc_gui_workers::requests;
+
+    #[test]
+    fn a_recording_names_every_service() {
+        let known = [
+            &storage::KINDS[..],
+            &timers::KINDS,
+            &environment::KINDS,
+            &http::KINDS,
+            &desktop::KINDS,
+            &given::KINDS,
+            &stored::KINDS,
+            &digests::KINDS,
+            &watch::KINDS,
+            &requests::KINDS,
+        ];
+        for &kind in known.concat().iter() {
+            assert_ne!(batch::service(kind), "unnamed", "{kind}");
+        }
+    }
+}

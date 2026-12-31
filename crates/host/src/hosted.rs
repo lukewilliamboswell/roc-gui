@@ -53,7 +53,7 @@ macro_rules! missing {
         #[unsafe(no_mangle)]
         extern "C" fn $name($(_: $arg),*) -> $answer {
             job::whole(|| {
-                eprintln!("roc-gui: this host has no service for {}", stringify!($name));
+                roc_gui_observe::notice(concat!("this host has no service for ", stringify!($name)));
             });
             job::fail(Failure::Unavailable);
             outside_a_job(stringify!($name))
@@ -175,7 +175,7 @@ macro_rules! asked {
                 Ok(match call.$method(&request)? {
                     Ok(answer) => Ok(list(&answer)),
                     Err(sentence) => {
-                        eprintln!("roc-gui: {sentence}");
+                        roc_gui_observe::notice(&sentence);
                         Err(Failure::Contract)
                     }
                 })
