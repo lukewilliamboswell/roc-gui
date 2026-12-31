@@ -1,7 +1,8 @@
 = Specification language reference
 
-A specification is one form in a `.scm` file. The files hold data and are not
-Scheme programs. A `;` starts a comment.
+A specification is a single S-expression form in a `.scm` file. Specifications
+are declarative data, not Scheme programs. Semicolons (`;`) start line
+comments.
 
 [source,scheme]
 ----
@@ -12,178 +13,182 @@ Scheme programs. A `;` starts a comment.
 
 == Setup
 
-`(peers "DIRECTORY" ...)`:: Other applications that the specification also runs
-against. Directories are relative to the application's own.
-`(storage "KEY" "VALUE")`:: What local storage holds when the application starts.
-The application must declare the key.
-`(storage "KEY" "VALUE #" :times size)`:: The same, with the value repeated as often as
-the size of the run, or N times with `:times N`. Each `#` becomes the number of its
-repeat, from 1.
-`(env "NAME" "VALUE")`:: An environment variable that the application declares. It
-sees no variable of the machine.
-`(window WIDTH HEIGHT)`:: How large the window is when it opens, in place of what the
-application asks for.
-`(live-effects tcp cmd http)`:: Let worker jobs make connections or start programs,
-or let requests go to real servers. Name those that the run needs. Without them
-`Tcp` and `Cmd` answer `Unavailable(NoFixture)`, and HTTP requests get the answers
-that the steps give.
-`(recording "NAME" "APPLICATION" "SPECIFICATION")`:: Record that specification of
-another application before the test, for an application that reads captures. The
-steps know the capture by its name. `:size N` picks the size of a specification that
-has sizes, and `:size size` takes the size of the run. `:stopped` leaves the end out,
-as if the run had been stopped by force.
-`(server "HOST:PORT" "FILE" ARGUMENT …)`:: Let a Python program of the application's
-directory answer in place of that server, also without `live-effects`. An argument is
-text, or `size` for the size of the run. The grant is
-checked for the address that the application asks for. The program listens on
-`127.0.0.1` at a port that the system chooses, prints the number as its first line, and
-runs until the specification ends. Its input ends then too.
-`(sizes SMALL MEDIUM LARGE)`:: Run three times, to see how costs grow. See
-<<measuring-scaling>>.
-`(sizes "KEY" SMALL MEDIUM LARGE)`:: The same, with the size in local storage
-under a key that the application declares.
+`(peers "DIRECTORY" ...)`:: Additional application directories to run the same
+specification against, resolved relative to the primary application directory.
+`(storage "KEY" "VALUE")`:: Seeds a declared local-storage key before startup.
+`(storage "KEY" "VALUE #" :times size)`:: Repeats the value `size` times (or
+`N` times with `:times N`), replacing `#` with the 1-based iteration index.
+`(env "NAME" "VALUE")`:: Sets a declared environment variable. Applications
+never see host machine environment variables during specification runs.
+`(window WIDTH HEIGHT)`:: Overrides the application's initial window
+dimensions.
+`(live-effects tcp cmd http)`:: Permits worker jobs to open real TCP
+connections or spawn real subprocesses, or permits live HTTP requests. List
+only the services the test needs. Without this declaration, `Tcp` and `Cmd`
+return `Unavailable(NoFixture)`, and HTTP requests use `stub-http` fixtures.
+`(recording "NAME" "APPLICATION" "SPECIFICATION")`:: Pre-records another
+application's specification before starting this test (for apps that inspect
+captures). Reference the capture by `NAME` in later steps. Use `:size N` or
+`:size size` to choose a scaling size, and `:stopped` to simulate a forced stop
+with an incomplete capture.
+`(server "HOST:PORT" "FILE" ARGUMENT …)`:: Runs a Python script from the
+application directory as a mock server for `HOST:PORT` without enabling
+`live-effects`. Arguments may be strings or `size`. Grant checks still validate
+the requested `HOST:PORT`. The script must bind `127.0.0.1` on an ephemeral
+port, print that port number on its first stdout line, and stay alive until
+stdin closes at the end of the specification.
+`(sizes SMALL MEDIUM LARGE)`:: Runs the specification at three sizes to verify
+scaling bounds (see <<measuring-scaling>>).
+`(sizes "KEY" SMALL MEDIUM LARGE)`:: Same as above, injecting each size into
+the declared local-storage key `"KEY"`.
 
 == Locators
 
-A locator says which element is meant.
+Locators identify elements in the rendered UI tree.
 
 [cols="2,3",options="header"]
 |===
-| Locator | Finds
+| Locator | Matches
 
 | `(button)`
-| The elements with a role.
+| All elements with the given role.
 
 | `(button "Save")`
-| Those with a role and a name.
+| Elements with the given role and exact accessible name.
 
 | `(button "Save" 2)`, `(button 2)`
-| The second of them, in document order.
+| The 1-based nth match in document order.
 
 | `(within (group "Bottom") (button "Save"))`
-| Those inside the one element that the first locator finds.
+| Matches inside the single container matched by the outer locator.
 |===
 
-The roles are those of the elements: `button`, `group`, `shortcut`, `text`,
-`window` and so on. A role that no element has is an error which lists them all.
-Rows and columns are groups.
+Roles correspond to element types (`button`, `group`, `shortcut`, `text`,
+`window`, and so on). Rows and columns have role `group`. Using an unknown role
+fails with an error listing all valid roles.
 
-An element's name is its `label`, or the text inside it when it has none. The
-name is matched whole and exactly.
+An element's accessible name is its `label` if set, or its visible text
+otherwise. Name matching is exact and whole-string.
 
-Steps that act on or describe an element need a locator that finds exactly one.
-When it finds none, the report suggests the nearest names.
+Actions and single-element assertions require a locator that matches exactly
+one element. If nothing matches, the error lists the closest candidate names.
 
 == Actions
 
-Every action ends when its result has been drawn.
+Every action waits until its resulting frame has painted before moving on.
 
-`(click LOCATOR)`:: Press and release the pointer in the middle of the visible
-part of the element. The event goes to whatever is there, as a person's would. It
-fails when the element is outside the window or scrolled out of sight.
-`(hover LOCATOR)`:: Move the pointer there.
-`(press "KEYS")`:: Press and release a key: one character, `F1` to `F24`, or
-`ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Enter`, `Escape`, `Tab`,
-`Space`, `Backspace`, `Delete`, `Home`, `End`, `PageUp` or `PageDown`. Put
-modifiers before it, as in `"ctrl+shift+ArrowUp"`. They are `ctrl`, `alt`,
-`shift`, `cmd` and `primary`, which is `cmd` on a Mac and `ctrl` elsewhere.
-`(type "TEXT")`:: Type into the text field that has the focus, a letter at a
-time. It fails when no text field has it. `(type "TEXT" size)` types the size of the
-run after the text.
-`(scroll LOCATOR ACROSS DOWN)`:: Turn the wheel over the element, by this many
-pixels. Negative numbers go left and up.
-`(drag LOCATOR ACROSS DOWN)`:: Press on the element, move this many pixels and
-let go. A split is taken by its divider.
-`(appearance dark)`:: Be dark, or with `light` be light, whatever the system
-says.
-`(screenshot "NAME")`:: Write what is drawn to `NAME.png`.
+`(click LOCATOR)`:: Clicks the center of the visible portion of the element.
+Events hit-test normally against whatever is rendered at that point, and the
+step fails if the element is outside the window or scrolled out of view.
+`(hover LOCATOR)`:: Moves the pointer over the element.
+`(press "KEYS")`:: Presses and releases a key: a single character, `F1`–`F24`,
+or `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Enter`, `Escape`, `Tab`,
+`Space`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, or `PageDown`. Prefix
+modifiers with `+` (for example, `"ctrl+shift+ArrowUp"`): `ctrl`, `alt`,
+`shift`, `cmd`, or `primary` (`cmd` on macOS, `ctrl` elsewhere).
+`(type "TEXT")`:: Types into the focused text field one character at a time.
+Fails if no text field has focus. `(type "TEXT" size)` appends the current run
+size after `"TEXT"`.
+`(scroll LOCATOR ACROSS DOWN)`:: Dispatches a scroll-wheel gesture over the
+element by the given pixel deltas (negative scrolls left or up).
+`(drag LOCATOR ACROSS DOWN)`:: Presses on the element, drags by the given pixel
+deltas, and releases. For a `split`, this drags its divider.
+`(appearance dark)`:: Switches window appearance to `dark` or `light`,
+overriding the system theme.
+`(screenshot "NAME")`:: Renders the current view offscreen to `NAME.png`.
+`(await LOCATOR)`:: Waits up to 60 seconds for the locator to match an element.
+Use this after triggering an async service or worker job. Because `await` is
+not an action, subsequent work assertions include the preceding action plus all
+async deliveries since.
+`(await-jobs)`:: Waits up to 60 seconds until all requested worker jobs finish
+and their results paint, including follow-up jobs and cancelled jobs. During
+shutdown, it waits for `on_quit: Finish` jobs to complete. Like `await`, it is
+not an action; use it before `expect-work` when no visible UI change signals
+job completion. Do not call it while an unbounded stream is active.
 
-`(await LOCATOR)`:: Wait until the locator finds something, for up to a minute.
-Use it for what a worker job or another service answers. It is not an action, so
-the costs that follow it are those of the action before and of every answer since.
-`(await-jobs)`:: Wait until every worker job that the page asked for has ended and its
-answer is drawn, for up to a minute. Jobs that an answer asks for count too, and so do
-cancelled ones. While the application waits for jobs before it ends, this waits for the
-end. It is not an action either. Use it before a step that judges costs, when
-nothing in sight says that the last answer came. A stream without an end never lets it
-go on.
+`click` and `press` accept `:times N` or `:times size` to repeat the input. All
+repetitions count as a single action for work bounds.
 
-=== The world outside
+=== Environment and fixture steps
 
-A run has a person's desktop, disk, clock and servers of its own. These steps move
-them, and nothing else does. The application's requests take the way that they take
-on a person's machine, up to the last call of the system.
+Specification runs execute against an isolated desktop, temporary filesystem,
+virtual clock, and stubbed network. The application's requests pass through the
+full production service layer up to the OS boundary.
 
-Paths are inside a folder that is made for the run and removed after it.
+All file paths are relative to a temporary directory created for the run and
+deleted afterward.
 
-`(advance-time MILLISECONDS)`:: Move the page's clock on, through each timer that is
-due. The clock starts at 1 January 1970.
-`(write-file "PATH" "TEXT")`:: Write a file, and the folders that it needs.
-`(write-file "PATH/#.txt" "TEXT" :times N)`:: Write several, or `:times size` as many as
-the size of the run. The `#` becomes the number of each, from 1.
-`(copy-file "FILE" "PATH")`:: Copy a file of the application's directory there, such as
-a picture or a database. It takes `#` and `:times` too.
-`(copy-recording "NAME" "PATH")`:: Copy a recording of the setup there.
-`(remove-file "PATH")`:: Remove a file or a folder.
-`(files "PATH" ...)`:: Choose files in the dialog that is open.
-`(folder "PATH")`:: Choose a folder there.
-`(save-file-at "PATH")`:: Choose the place for a file there.
-`(drop-files LOCATOR "PATH" ...)`:: Hold files or folders of the run over the middle of
-an element, and let them go there.
-`(paste-files "PATH" ...)`:: Press the keys that paste, after files or folders of the run
-were copied in another program.
-`(cancel-files)`, `(cancel-save-file)`:: Close the dialog for files or a folder, or the
-one for a place, without a choice.
-`(stub-http "URL" :status N :headers (("NAME" "VALUE") ...) :body "TEXT")`:: What a
-server answers at this URL from now on. Headers and body are optional. A request
-to a URL without an answer waits until a step gives one.
-`(stub-http "URL" :raw "BYTES")`:: The same, with everything that the server sends
-before it closes the connection. Use it for answers that are broken.
-`(fail-http "URL" :kind "KIND")`:: No answer comes, because of `offline`,
-`name-not-found`, `unreachable`, `connection-lost`, `unknown-issuer`, `expired` or
-`handshake-failed`.
-`(close-window)`:: Close the window as its button does.
-`(leave)`, `(stay)`:: Answer the question whether to leave what is not saved, or what a
-job still saves. To stay is then to wait for the job.
-
-`click` and `press` take `:times N` to repeat, or `:times size` to repeat as often
-as the size of the run. The repeats count as one action when costs are measured.
+`(advance-time MILLISECONDS)`:: Advances the virtual clock, firing every due
+timer in order. The clock starts at 1970-01-01T00:00:00Z.
+`(write-file "PATH" "TEXT")`:: Writes a file, creating parent directories as
+needed.
+`(write-file "PATH/#.txt" "TEXT" :times N)`:: Writes `N` files (or `size` files
+with `:times size`), replacing `#` with the 1-based index.
+`(copy-file "FILE" "PATH")`:: Copies a fixture file from the application
+directory into the run directory. Also supports `#` and `:times`.
+`(copy-recording "NAME" "PATH")`:: Copies a capture created by `(recording ...)`
+in `setup` into the run directory.
+`(remove-file "PATH")`:: Deletes a file or directory from the run directory.
+`(files "PATH" ...)`:: Selects one or more files in an open file dialog.
+`(folder "PATH")`:: Selects a directory in an open folder dialog.
+`(save-file-at "PATH")`:: Selects a destination path in an open save dialog.
+`(drop-files LOCATOR "PATH" ...)`:: Drops files or folders from the run
+directory onto the center of the element.
+`(paste-files "PATH" ...)`:: Pastes files or folders copied from the run
+directory.
+`(cancel-files)`, `(cancel-save-file)`:: Dismisses the open file/folder picker
+or save dialog without selecting anything.
+`(stub-http "URL" :status N :headers (("NAME" "VALUE") ...) :body "TEXT")`::
+Configures the HTTP response returned for `"URL"`. `:headers` and `:body` are
+optional. Requests to unstubbed URLs wait until a step stubs them.
+`(stub-http "URL" :raw "BYTES")`:: Sends raw wire bytes and closes the
+connection; use this to test malformed HTTP responses.
+`(fail-http "URL" :kind "KIND")`:: Fails requests to `"URL"` with one of:
+`offline`, `name-not-found`, `unreachable`, `connection-lost`,
+`unknown-issuer`, `expired`, or `handshake-failed`.
+`(close-window)`:: Triggers a window close as if the user clicked the close
+button.
+`(leave)`, `(stay)`:: Responds to the leave-guard or shutdown-save prompt.
+Choosing `(stay)` keeps the window open while finishing jobs complete.
 
 == Expectations
 
-`(expect-visible LOCATOR)`:: One element is found, and part of it is inside the
-window.
-`(expect-absent LOCATOR)`:: Nothing is found.
-`(expect-count LOCATOR N)`:: Exactly N are found.
-`(expect-text LOCATOR "TEXT")`:: The element shows this text.
-`(expect-value LOCATOR "TEXT")`:: The control is set to this: its text, its
-number, its choice, or `true` or `false` for one that is on or off.
-`(expect-expanded LOCATOR true)`:: The select, menu or popover is open, or with
-`false` is closed.
-`(expect-disabled LOCATOR true)`:: The element is disabled, or with `false` can
-be used.
-`(expect-focused LOCATOR)`:: The element has the keyboard focus.
-`(expect-dump TREE)`:: Everything that is shown is this tree.
-`(expect-tree LOCATOR TREE)`:: The element and what is inside it are this tree.
-
-`(expect-query LOCATOR "QUERY" "RECORDING" ...)`:: The texts in the element are the
-answer of `gui observe query` for that recording: the title, note, columns and cells
-of each table, in order. `compare` takes two recordings and `growth` three.
+`(expect-visible LOCATOR)`:: Matches one element that intersects the window
+viewport.
+`(expect-absent LOCATOR)`:: Matches zero elements.
+`(expect-count LOCATOR N)`:: Matches exactly `N` elements.
+`(expect-text LOCATOR "TEXT")`:: Asserts the element's displayed text.
+`(expect-value LOCATOR "TEXT")`:: Asserts a control's current value (text,
+number, selected option, or `"true"` / `"false"` for toggles).
+`(expect-expanded LOCATOR true)`:: Asserts whether a select, menu, or popover
+is open (`true`) or closed (`false`).
+`(expect-disabled LOCATOR true)`:: Asserts whether an element is disabled
+(`true`) or enabled (`false`).
+`(expect-focused LOCATOR)`:: Asserts that the element holds keyboard focus.
+`(expect-dump TREE)`:: Asserts the entire rendered UI tree.
+`(expect-tree LOCATOR TREE)`:: Asserts the subtree rooted at the matched
+element.
+`(expect-query LOCATOR "QUERY" "RECORDING" ...)`:: Asserts that the text nodes
+inside `LOCATOR` match the output of `gui observe query` for the given
+recording(s): title, note, headers, and cells in order (`compare` takes two
+recordings; `growth` takes three).
 +
-`:id "SQL"` finds the tick or the frame that such a query is about. `:part N` is for a
-list that draws only what is in sight: N texts or more, without a gap, from anywhere in the answer.
+Use `:id "SQL"` to select a specific tick or frame ID, and `:part N` for
+virtualized lists to assert at least `N` contiguous matching text items from
+anywhere in the query output.
+`(expect-file "PATH" "TEXT")`:: Asserts the contents of a file in the run
+directory.
+`(expect-request "METHOD URL" :headers (("NAME" "VALUE") ...) :body "TEXT")`::
+Asserts the most recent stubbed HTTP request. Only listed headers are checked;
+omitting `:body` asserts an empty body. Wait for the UI update triggered by the
+response before calling this step.
+`(expect-clipboard "TEXT")`:: Asserts the most recent text copied to the
+clipboard.
+`(expect-opened "TEXT")`:: Asserts the most recent URL or filename passed to an
+external application via `Workspace`.
+`(expect-ended)`:: Asserts that the application process has exited.
 
-`(expect-file "PATH" "TEXT")`:: A file of the run has this text.
-`(expect-request "METHOD URL" :headers (("NAME" "VALUE") ...) :body "TEXT")`:: The
-last request that came to a server of the steps was this one. Headers and body are
-optional: only the headers named here are compared, and without `:body` the request
-had none. Wait for what the answer changes before this step.
-`(expect-clipboard "TEXT")`:: This text was copied last.
-`(expect-opened "TEXT")`:: This URL, or the file of this name, was given to another
-program last.
-`(expect-ended)`:: The application has ended.
-
-=== Trees
+=== Tree matching syntax
 
 [source,scheme]
 ----
@@ -194,15 +199,14 @@ program last.
     _))
 ----
 
-An element is its kind, its attributes, `:on` for each event it listens for, and
-its children. Everything it has must be there, and `_` stands for any one value or
-element. `gui test --update` replaces each tree that does not match with
-what the application shows.
+Each node specifies its kind, attributes, `:on` event listeners, and children.
+Trees match strictly; `_` matches any single attribute value or child node. Run
+`gui test --update` to replace mismatched trees with the actual rendered tree.
 
-== Costs
+== Work bounds and scaling counters
 
-`expect-work` bounds what the action before it did, or what starting did when
-there was no action:
+`expect-work` asserts deterministic work counters for the preceding action (or
+for startup if placed before any action):
 
 [source,scheme]
 ----
@@ -210,49 +214,50 @@ there was no action:
 (expect-work (turns = 1) (nodes-changed <= 2))
 ----
 
-A bound uses `\<=`, `=` or `>=`. These counts repeat exactly for one build, except that answers which arrive
-together share one turn:
+Each bound uses `\<=`, `=`, or `>=`. Counters are exact and repeatable for a
+given build, except that concurrent async responses arriving together coalesce
+into one turn.
 
 [cols="1,3",options="header"]
 |===
-| Counter | Counts
+| Counter | Measures
 
 | `turns`
-| Calls into the application.
+| Calls into the Roc application.
 
 | `commands`, `command-bytes`
-| What it sent back.
+| Wire commands and total bytes emitted by the application.
 
 | `nodes-changed`, `nodes-removed`
-| Nodes that the view updated and dropped.
+| Nodes modified and removed in the host UI tree.
 
 | `frame-elements`
-| The most elements that one frame made.
+| Peak GPUI elements constructed in a single frame.
 
 | `frame-views`
-| The most views that one frame drew. A view that has no news is not drawn.
+| Peak GPUI views painted in a single frame (unchanged views are skipped).
 
 | `frame-parts`
-| The most views that one frame placed inside those it drew, with or without
-news. Placing one that has no news is cheap, but not free.
+| Peak child view boundaries placed inside painted views. Placing an unchanged
+part is cheap, though not zero-cost.
 
 | `allocations`, `allocated-bytes`
-| What Roc allocated on the page's thread.
+| Roc heap allocations on the UI thread.
 
 | `requests`
-| What the page asked of services, worker jobs included.
+| Service requests (including worker jobs) issued by the page.
 
 | `jobs`, `jobs-faulted`
-| Worker jobs that the action asked for, and jobs that crashed or failed.
+| Worker jobs started by the action, and jobs that crashed or failed.
 
 | `requests-open`, `jobs-open`, `job-threads`, `job-allocations-open`
-| Requests that wait for an answer or for news, worker jobs that have not ended, the threads that serve all jobs, and
-allocations of jobs that nothing has freed. These say how much there is at the
-step, whatever the action did. The step first waits until each job that was stopped has ended. A run with steps starts all of these threads at once, so
-that their number does not depend on which jobs happen to meet.
+| Point-in-time counts at this step: in-flight requests/subscriptions, live
+worker jobs, active worker pool threads, and live worker heap allocations. The
+step waits for cancelled jobs to exit first. Specification runs pre-spawn the
+worker thread pool so `job-threads` does not depend on scheduling races.
 |===
 
-`(expect-growth constant)` and `(expect-growth linear)` say how all of these may
-grow over the sizes of the run, except `job-allocations-open`, which depends on how far
-the jobs have come. No step judges time, because time depends on the
-machine.
+`(expect-growth constant)` and `(expect-growth linear)` check how all counters
+above (except `job-allocations-open`, which depends on mid-flight job progress)
+scale across the run's `(sizes ...)`. Specifications never assert on wall-clock
+time because timing varies by hardware and load.

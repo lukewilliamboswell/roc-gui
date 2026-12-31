@@ -1,37 +1,37 @@
 = Understanding captures
 
-The observatory records what an application costs while it runs. A capture is a
-SQLite file. It holds counts, times and causes, from the call into the
-application to the frame that shows its result.
+The observatory records runtime costs into a SQLite database (a *capture*),
+tracing work from an input event through Roc turns, tree updates, and GPUI
+frames.
 
-== Record
-
-[source,sh]
-----
-gui observe record my-app                    # you drive it
-gui observe record my-app --spec counting    # a specification drives it
-gui observe record my-app --all              # every specification does
-----
-
-Captures go to `.gui/captures`, and the tool prints each path. An application that
-is already built records with `--record FILE`.
-
-A capture can be read while it is being recorded, and is kept when the
-application crashes. Without `--record` nothing is recorded: no clock is read and
-no record is made.
-
-== Read
+== Recording a capture
 
 [source,sh]
 ----
-gui observe query CAPTURE            # whether to trust it, and an overview
-gui observe query CAPTURE frames     # one query
+gui observe record my-app                    # interactive run
+gui observe record my-app --spec counting    # single specification
+gui observe record my-app --all              # all specifications
+----
+
+Captures are written under `.gui/captures`, and the CLI prints each file path.
+Any compiled Roc GUI executable also accepts `--record FILE` directly.
+
+Captures can be queried while recording is still in progress and remain intact
+if the application crashes. When `--record` is omitted, recording is completely
+disabled: no clocks are read and no rows are created.
+
+== Querying captures
+
+[source,sh]
+----
+gui observe query CAPTURE            # health check and summary
+gui observe query CAPTURE frames     # run one named query
 gui observe compare BEFORE AFTER
 gui observe growth SMALL MEDIUM LARGE
 ----
 
-The queries are the files in `observatory/queries`. The `sqlite3` program runs them
-too:
+Built-in queries live in `observatory/queries/` and can also be run directly
+with `sqlite3`:
 
 [source,sh]
 ----
@@ -40,229 +40,230 @@ sqlite3 -header -column CAPTURE < observatory/queries/frames.sql
 
 [cols="1,3",options="header"]
 |===
-| Query | Answers
+| Query | Shows
 
 | `health`
-| Is the capture whole, what is missing from it and why, and what did recording
-cost?
+| Whether the capture is complete, which measurements are missing and why, and
+recording overhead.
 
 | `summary`
-| How long does each kind of work take, and how much is there?
+| Total count and duration for each category of work.
 
 | `ticks`
-| Which stretches of work took longest, and where did their time go?
+| Longest UI-thread ticks and where their time was spent.
 
 | `turns`
-| What does each kind of event cost the application?
+| Per-event-type Roc execution and command-apply costs.
 
 | `commands`
-| Which commands does the application send?
+| Breakdown of wire opcodes emitted by the application.
 
 | `syncs`
-| What does the view take in?
+| Tree mutations applied by the view.
 
 | `frames`
-| What do frames cost, what caused them, and what are they made of?
+| Frame durations, triggering syncs, and element/view counts.
 
 | `input_latency`
-| How long from an event to its painted result?
+| Elapsed time from input event delivery to painted frame.
 
 | `effects`
-| What did the application ask of services, and how long did answers take?
+| Service requests issued by the app and their response latencies.
 
 | `jobs`
-| How long did worker jobs wait for a thread, run and wait, and how did they end?
+| Worker job queue wait, execution, suspension time, and outcomes.
 
 | `allocations`
-| Which turns allocate most?
+| Turns with the highest Roc heap allocation counts and bytes.
 
 | `resources`
-| How much memory and processor time did the process use?
+| Periodic process memory and CPU samples.
 
 | `spec_steps`
-| What did each step of the specification take and cost?
+| Duration and work counters for each specification step.
 
 | `logs`
-| When did the application or the host say something?
+| Timestamps and byte sizes of application and host log entries.
 
 | `timeline`
-| When was there much work?
+| Time buckets highlighting bursts of activity.
 
 | `moments`
-| What happened, and when?
+| Chronological list of notable events.
 
 | `tick`, `frame`
-| What is one tick or one frame made of, what caused it and what came of it? These
-take its number: `gui observe query CAPTURE tick 12`.
+| Full drill-down for a single tick or frame ID (for example,
+`gui observe query CAPTURE tick 12`).
 
 | `counts`, `growth`
-| How much work was there? `compare` and `growth` set the answers for several
-captures side by side.
+| Deterministic work totals; `compare` and `growth` align these across multiple
+captures.
 |===
 
-A `-` in an answer is a value that was not measured or does not apply. It is never
-a zero.
+A `-` cell means the value was not measured or does not apply—never zero.
 
 [#viewer]
-== Look around in a window
+== Exploring captures in the GUI viewer
 
 [source,sh]
 ----
 gui dev observatory/viewer
 ----
 
-The viewer asks the same queries as the tool, so both show the same numbers. It
-opens captures read-only.
+The Observatory viewer runs the same SQL queries as `gui observe` and opens
+captures read-only.
 
 [cols="1,3",options="header"]
 |===
-| Page | Answers
+| Page | Purpose
 
 | Overview
-| Whether to trust the capture, what is missing from it, what ran, and how long
-each kind of work took.
+| Capture health, missing measurements, run metadata, and work summary.
 
 | Timeline
-| When there was much work. Press a bar or a moment to see what it is made of. A
-frame leads to the ticks that caused it, and a tick to its turns, commands,
-requests, jobs, allocations and frame.
+| Activity over time. Click any bar or moment to inspect it: frames link to the
+ticks that triggered them, and ticks link to their turns, commands, effects,
+jobs, allocations, and resulting frame.
 
 | Queries
-| Any other query. The number of a tick or a frame opens it on the timeline.
+| Run any named query. Clicking a tick or frame ID jumps to it on the timeline.
 
 | Compare
-| What changed between the current capture and another one.
+| Side-by-side diff between the active capture and another capture.
 
 | Growth
-| How counts grow over three sizes of one specification.
+| Scaling analysis across three sizes of one specification.
 |===
 
-Open several captures at once, or one after the other, to compare them or to see
-growth. A capture that is still being recorded is read again every second.
+Open multiple captures together (or add more later) to enable Compare and
+Growth views. Live captures still being written refresh every second.
 
 [cols="1,3",options="header"]
 |===
-| Keys | Do
+| Shortcut | Action
 
-| `Ctrl+O`
-| Open captures. On a Mac these use `Cmd`.
+| `Ctrl+O` (`Cmd+O` on macOS)
+| Open capture files.
 
-| `Ctrl+C`
-| Copy the tables in sight as text with tabs, without the name of the file.
+| `Ctrl+C` (`Cmd+C` on macOS)
+| Copy visible tables as tab-separated text (excluding filenames).
 
-| `Alt+1` to `Alt+5`
-| Go to a page.
+| `Alt+1`–`Alt+5`
+| Switch pages.
 
 | `Alt+Down`, `Alt+Up`
-| Go to the next moment of the timeline, or to the one before.
+| Step to the next or previous timeline moment.
 
 | `Alt+Left`
-| Go back to where a tick or a frame was opened from.
+| Navigate back to the previous view before opening a tick or frame.
 
 | `Alt+Z`, `Alt+W`
-| Show a quarter of the time in sight, around the chosen moment, or the whole run.
+| Zoom to a quarter of the visible time range around the selected moment, or
+reset to the full run.
 |===
 
-== How the work is divided
+== Execution model in captures
 
-A *tick* is one stretch of work on the page's thread: what caused it, the *turns*
-it needed, and the *sync* that ends it. A turn is one call into the application and
-the commands it answered. A sync is the view taking in what changed. The next
-*frame* draws it.
+A *tick* is one unit of work on the UI thread: its trigger, the *turns* it
+executed, and the *sync* that finalized it. Each *turn* is one call into Roc
+plus the wire batch it returned. A *sync* commits tree changes into GPUI, and
+the next *frame* paints them.
 
 [source]
 ----
 event -> tick [ turn (application, commands) ... sync ] -> frame (build, layout, prepaint, paint)
 ----
 
-Each row points at its cause: a frame at the syncs that it was the first to draw,
-a sync at its tick, and a turn at its tick. A frame without a sync was asked for by
-the window, for example because the pointer moved over a button.
+Tables link causally: frames reference the syncs they first painted, syncs
+reference their tick, and turns reference their tick. A frame with no linked
+sync was triggered directly by the window (for example, pointer hover over a
+button).
 
-== Tables
+== Schema reference
 
-Times are nanoseconds since recording began.
+All timestamps are nanoseconds since recording started.
 
 [cols="1,3",options="header"]
 |===
-| Table | A row is
+| Table | One row per
 
 | `metadata`
-| A fact about the run, by `key`: the schema version, the system and processor,
-the program's hash, how it was displayed and driven, the specification's file
-name, digest and size, and `final_state`.
+| Key-value run fact: schema version, OS and CPU architecture, binary hash,
+display/driver mode, specification filename, digest, size, and `final_state`.
 
 | `measurement_status`
-| A table and whether it is whole, or a measurement that this run does not have.
+| Table completeness status or reason a measurement is unavailable.
 
 | `recorder_health`
-| What recording cost.
+| Overhead of the recording thread itself.
 
 | `ticks`
-| A tick, with its cause and span. A turn that is cut short ends its tick, which then
-has no sync.
+| UI-thread tick with its cause and span. An aborted turn ends its tick without
+a sync.
 
 | `turns`
-| A turn, with its kind, the element, event, node and handler it was for, `roc_ns` in the
-application, `apply_ns` on its commands, their number and size, and allocations. Its
-`outcome` is `complete`, `crashed` when the application crashed in it, or `faulted` when
-its commands were refused. A turn that is cut short has no counts of commands, and one
-that crashed has no `apply_ns`.
+| Roc invocation with its kind, element/event/node/handler metadata, `roc_ns`,
+`apply_ns`, command count and byte size, and heap allocations. `outcome` is
+`complete`, `crashed` (Roc panicked; no `apply_ns`), or `faulted` (wire batch
+rejected; no command counts).
 
 | `commands`
-| How often a turn used one opcode.
+| Count of each wire opcode used during a turn.
 
 | `syncs`, `sync_work`
-| A sync, and how many nodes it updated, moved, relisted or removed.
+| View sync and counts of updated, moved, reordered, and removed nodes.
 
 | `frames`, `frame_elements`, `frame_syncs`
-| A frame and its stages, how many views it drew and placed, how many elements of each kind it made, and the syncs that
-it was the first to draw.
+| Frame stage timings, painted views and child parts, element counts by kind,
+and the syncs painted for the first time.
 
 | `effects`
-| An event in the life of a service request: `requested`, `commanded`, `waiting`,
-`sent`, `dropped`, `cancelled`, `updated` or `delivered`. An answer that has more to
-come is `updated`, and the last one is `delivered`. `service` names what was asked,
-and `request` joins the events.
+| Lifecycle event for a service request: `requested`, `commanded`, `waiting`,
+`sent`, `dropped`, `cancelled`, `updated` (intermediate stream/progress update),
+or `delivered` (final response). Joined by `request` ID and tagged with
+`service`.
 
 | `jobs`
-| A worker job or stream: when it was asked for, had its first thread and ended, how often it
-waited or gave way, and its outcome. `request` joins it to its effects.
+| Worker job or stream: request time, first thread dispatch, completion time,
+yield/wait counts, and outcome. Joined to `effects` via `request`.
 
 | `samples`
-| Memory and processor time, four times a second.
+| Process memory and CPU usage, sampled 4 times per second.
 
 | `spec_steps`, `spec_work`
-| A step with its place in the specification, and the counts of the action before a
-step that judged them.
+| Specification step location and captured work counters for `expect-work` /
+`expect-growth`.
 
 | `logs`
-| That the application or the host said something, its kind and its size.
+| Application or host log event (kind and byte length only).
 |===
 
-== What to trust
+== Interpreting capture completeness
 
-`final_state` is `complete` when the run ended normally. A capture without it is
-still being recorded, or was stopped by force; its rows are right as far as they go.
+`final_state` is `complete` when the process exited cleanly. Captures missing
+`final_state` are either still recording or were killed forcefully; all rows
+flushed so far remain valid.
 
-Someone who reads a capture does not stop its recording. When a reader has it open
-as the run ends, some of it can stay in the file beside it that ends in `-wal`. Keep
-the two together.
+Reading a capture does not interrupt recording. If a reader keeps a capture
+open while the app exits, SQLite may leave recent rows in the companion `-wal`
+file—keep both files together when copying.
 
-`measurement_status` says for each table whether it is `complete`. It is `partial`
-when the writer fell behind, with the number of rows it left out. A specification's
-run waits for the writer instead, so its counts are always whole.
+`measurement_status` marks each table `complete` or `partial` (recording the
+dropped row count if the background writer fell behind). Specification runs
+back-pressure on the writer so their counters are always complete.
 
-Two stages of a frame have no owner that can time them, and are `unavailable`:
-solving the layout, which GPUI does between two calls to the application's element,
-and presenting the frame after it is painted. `input_latency` starts when the
-application's handler hears of an event and ends when the frame is painted.
+Two frame phases are marked `unavailable` because no component owns a clean
+boundary around them: GPUI's internal layout solver between element callbacks,
+and post-paint frame presentation. `input_latency` measures from event delivery
+in the application handler to completion of frame paint.
 
-Times describe one machine at one moment. Counts repeat exactly for one build and
-one specification, and only they decide whether a test passes.
+Timings apply only to a single machine and run. Deterministic counters repeat
+identically for a given build and specification, and only counters gate test
+results.
 
 == Privacy
 
-A capture holds only what a comparison needs. It has no user or host name, path,
-environment value, command line, text of the application or identifier of the
-machine. Log messages are kept as their size alone.
+Captures store only comparison-relevant, non-secret telemetry. They never
+record usernames, hostnames, filesystem paths, environment values, command
+lines, application text, or machine identifiers. Log entries record only their
+byte length.

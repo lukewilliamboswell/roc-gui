@@ -1,63 +1,69 @@
 [#building-an-application]
 = Building an application
 
-This chapter explains how the parts of an application fit together. The
-link:api/index.html[API reference] has every function, type and property with its
-limits, and is made from the platform's source.
+This chapter explains how the pieces of a Roc GUI application fit together. For
+exact signatures, defaults, and limits, see the generated
+link:api/index.html[API reference].
 
-The samples leave out their imports. `Ui` is `TeaUi`, or `SignalsUi` where a sample
-uses `Signals`, as with `import pf.TeaUi as Ui`.
+Code snippets in this chapter omit imports. `Ui` refers to `TeaUi`, or to
+`SignalsUi` in snippets using `Signals` (for example, `import pf.TeaUi as Ui`).
 
-== What an application exports
+== Application entry point
 
-`main.roc` exports two values. `grants` says what the application may reach outside
-of itself; see <<resource-access>>. `main` is a program, made by `Tea` or by
-`Signals`.
+Every `main.roc` exports two values:
 
-The outermost element of a view is a `window`. Its `title` follows the state, and its
-`width` and `height` are the size in which it opens.
+`grants`:: Declares which external resources the application may request; see
+<<resource-access>>.
+`main`:: The program definition, built with either `Tea` or `Signals`.
 
-== Choose Tea or Signals
+The root element of every view is `Ui.window`. Its `title` updates with state,
+and `width` and `height` set the initial window dimensions.
 
-The two are ways to write the same application. They have the same elements, styles,
-services and workers, and the host can't tell them apart.
+== Choosing between Tea and Signals
+
+`Tea` and `Signals` are two frontends for the same platform. They share
+identical UI elements, styles, services, and workers, and emit the same wire
+commands to the host.
 
 [cols="1,3,3",options="header"]
 |===
-| Question | `Tea` | `Signals`
+| Aspect | `Tea` | `Signals`
 
 | State
-| One value, the model.
-| Cells in a store. Each holds one part of the state.
+| A single immutable value (`Model`).
+| Independent reactive cells inside a store.
 
-| Change
-| An event is a message. `update` takes the model and the message, and answers the next
-model.
-| An event runs a handler, which lists the cells to write.
+| Updates
+| Events produce messages. `update` takes the current model and message and
+returns the next model and command.
+| Events invoke handlers that return a list of cell writes.
 
 | View
-| A function from the model to elements. It runs after each message, and the
-platform sends the host what differs from the last time.
-| Built once. Each place that shows state follows a signal, and a write wakes only the
-places that read the cell.
+| A function from model to elements. It runs after each message, and the
+runtime diffs the result to send only changes.
+| Built once. Elements bind directly to signals, so writing a cell updates only
+the nodes that read it.
 
-| Suits
-| State whose parts change together, such as a document with undo or a request with
-its answer.
-| Many independent parts, such as settings, or many rows that change alone.
+| Best fit
+| Coupled state that changes together, such as a document with undo history or
+a request lifecycle.
+| Many independent values, such as preferences panels or large tables where
+individual rows change in isolation.
 |===
 
-Start with `Tea` when you are not sure: there is less to learn. A part that needs to
-be cheap can be a `Signals` <<islands,island>> later.
+Start with `Tea` if you are unsure—it has a smaller API surface. You can drop a
+`Signals` <<islands,island>> into a `Tea` view later for any subtree that
+updates at high frequency.
 
 [#tea]
 == Tea
 
-A program has a first model, an `update` and a `view`. <<getting-started>> shows a whole
-one. `init` and `update` also answer a command, which asks for something to
-happen: `Tea.none()`, one command, or several in `Tea.batch`.
+A `Tea` program defines an initial model, an `update` function, and a `view`
+function (see <<getting-started>> for a complete example). `init` and `update`
+return a `(Model, Tea.Cmd(Msg))` tuple. Use `Tea.none()` when no side effect is
+needed, or combine multiple commands with `Tea.batch`.
 
-`Tea.send` makes a request and says which message its answer becomes:
+`Tea.send` issues a service request and maps its result into a message:
 
 [source,roc]
 ----
@@ -75,30 +81,32 @@ update = |model, msg| match msg {
 
 [cols="1,2",options="header"]
 |===
-| Command | Use it when
+| Command | Use when
 
 | `Tea.send`
-| Every answer counts.
+| Every response matters.
 
 | `Tea.latest`
-| Only the newest counts, as in a search. It takes a key, and cancels the request that was
-made with the same key before. `Tea.cancel` ends it without a new one.
+| Only the most recent request matters, such as live search. It takes a key and
+cancels any in-flight request with the same key. `Tea.cancel` cancels it
+without starting a new request.
 
 | `Tea.send_with_progress`, `Tea.latest_with_progress`
-| The person should see how far a long request is.
+| You want incremental progress updates for a long transfer or job.
 
 | `Tea.exec`
-| There is no answer, as when a value is stored.
+| The effect produces no response, such as writing to storage.
 
 | `Tea.focus`, `Tea.blur`, `Tea.select_text`
-| The keyboard should go somewhere. See <<focus>>.
+| You need to move keyboard focus or text selection. See <<focus>>.
 |===
 
 === Subscriptions
 
-What goes on for a while is a subscription. `subscriptions` answers those that the
-model wants now, each with a key. The platform starts one when its key appears and stops
-it when the key goes. Pass it with `Tea.program_with`:
+Use subscriptions for ongoing streams such as timers or system theme changes.
+Pass a `subscriptions` function to `Tea.program_with`; it returns the currently
+active subscriptions, each identified by a string key. The runtime starts a
+subscription when its key appears and stops it when its key disappears:
 
 [source,roc]
 ----
@@ -114,20 +122,21 @@ subscriptions = |model| Tea.subs([
 ])
 ----
 
-While `Tea.guard_leave` is `True`, closing the window first asks the person whether to
-leave what is not saved.
+While `Tea.guard_leave` is `True`, closing the window prompts the user before
+discarding unsaved work.
 
-=== Parts of a view
+=== Composing and optimizing views
 
-Write a part of a view as a function that answers `Tea.View(msg)`. `Tea.map_view` and
-`Tea.map_cmd` turn a part's messages into those of the whole.
+Split views into functions returning `Tea.View(msg)`. Use `Tea.map_view` and
+`Tea.map_cmd` to lift a child component's messages into the parent message type.
 
-`Tea.keyed` gives an element a name among its neighbors, and it stays the same element
-when they move, come or go. It then keeps its focus, its scroll position and its
-cursor. Key every row of a list whose order can change.
+`Tea.keyed` gives an element a stable identity among its siblings so it keeps
+its focus, scroll offset, and text cursor when siblings are reordered,
+inserted, or removed. Key every row in a list whose order can change.
 
-`Tea.lazy` skips a part. As long as its first argument is the same text, the part is not
-made again. The text must name everything that the part shows:
+`Tea.lazy` memoizes a subtree: as long as its string key matches the previous
+render, the thunk does not run. Include every value the subtree renders in that
+key:
 
 [source,roc]
 ----
@@ -146,8 +155,8 @@ row = |todo| Tea.keyed(
 [#signals]
 == Signals
 
-A store describes the cells and what they start with. `store.cells()` answers the cells,
-in a record of the same shape:
+A `Signals` store declares reactive cells and their initial values. Calling
+`store.cells()` returns handles to those cells in a matching record shape:
 
 [source,roc]
 ----
@@ -178,35 +187,36 @@ notes = Ui.column(
 )
 ----
 
-* `cell.signal()` is the cell's value as it changes. `map` makes another signal from it,
-  and a record of signals followed by `.Signal.map` makes one from several.
-  `Signals.const` is a value that never changes.
-* `Signals.handle` makes a handler from a function that gets what the event says and
-  answers writes. `Signals.handle_by` also reads a signal at that moment. A write
-  is `cell.set(value)`, or `cell.update(change)` when it depends on the old value.
-* The program is `Signals.program_store({}, start, view)`. `start` answers the store, with
-  `store.with_initial(cell, value)` for what is known only at the start.
+Reading state:: `cell.signal()` returns a reactive signal for a cell. Call
+`.map` to derive a new signal, or combine a record of signals with
+`.Signals.Signal.map`. Wrap static values with `Signals.const`.
+Writing state:: `Signals.handle` builds an event handler returning a list of
+writes (`cell.set(value)` or `cell.update(fn)`). `Signals.handle_by` also
+snapshots a signal at the time the event fires.
+Starting the program:: Pass startup and view callbacks to
+`Signals.program_store({}, start, view)`. Inside `start`, call
+`store.with_initial(cell, value)` for values loaded from boot data.
 
-=== Elements that come and go
+=== Dynamic views
 
 [cols="1,2",options="header"]
 |===
-| Function | Builds
+| Function | Behavior
 
 | `Signals.when`
-| One of two parts, as a signal is `True` or `False`.
+| Mounts one of two branches depending on a `Bool` signal.
 
 | `Signals.switch`
-| One part for each case of a signal, such as the page that is open.
+| Mounts a branch for each variant of a signal, such as the active tab or page.
 
 | `Signals.each`
-| An element for each row of a list that has keys.
+| Renders a keyed list of rows from a collection signal.
 
 | `Signals.ordered_view`, `Signals.table_view`
-| The same for rows in a table cell. A write of one row costs that row and not the list.
+| Renders rows backed by a table cell so updating one row touches only that row.
 
 | `Signals.state`
-| A part with state of its own, which lives as long as the part.
+| Attaches local state to a subtree; the state lives until the subtree unmounts.
 |===
 
 [source,roc]
@@ -233,14 +243,15 @@ items = {
 }
 ----
 
-The template of `each` is built once and stands for every row, so it reads its row through
-`row.item()` and `row.key()`. `Signals.keyed` tells the rows which of them is
-chosen, and a new choice wakes two rows.
+`Signals.each` instantiates its template once and binds each row through
+`row.item()` and `row.key()`. `Signals.keyed` maps a selected key to per-row
+signals so changing selection wakes only the previously selected row and the
+newly selected row.
 
-=== Requests
+=== Requests and effects
 
-What a person asks for is posted to an outbox of the store, beside the writes of the same
-handler. `sending` says what becomes of a post:
+For user-triggered effects, post a payload to an outbox cell in the event
+handler and attach an effect handler with `store.sending`:
 
 [source,roc]
 ----
@@ -264,63 +275,64 @@ copy : Signals.HandlerOf(Signals.StoreRoot(_), Input.Click)
 copy = Signals.does([cells.copies.post("roc-gui"), cells.said.set("")])
 ----
 
-A request that follows from the state, and not from a press, is an element of the view.
-`Signals.watch` makes one when it appears and at each change of a signal.
-`Signals.watch_latest` also cancels the one before. Both show nothing, and stop when their
-part of the view goes. `Signals.command` turns something without an answer into a
-request.
+For effects driven by state changes rather than button clicks, mount
+`Signals.watch` or `Signals.watch_latest` in the view. Both render nothing,
+fire on mount and whenever their input signal changes, and cancel when
+unmounted (`watch_latest` also cancels the previous in-flight request). Wrap
+fire-and-forget commands with `Signals.command`.
 
 == Elements
 
 [cols="1,3",options="header"]
 |===
-| For | Elements
+| Category | Elements
 
 | Layout
 | `column`, `row`, `stack`, `scroll`, `split`, `spacer`, `divider`
 
-| Reading
+| Content
 | `text`, `rich_text`, `image`
 
-| Acting
+| Actions
 | `button`, `content_button`, `menu` with `menu_item`, `shortcut`
 
-| Choosing
+| Selection
 | `checkbox`, `switch`, `slider`, `select`, `tabs`
 
-| Writing
+| Text input
 | `text_field`, `text_area`
 
-| Many rows
+| Virtualized lists
 | `list`
 
-| On top
+| Overlays
 | `popover`, `dialog`
 
-| Drawing
+| 2D drawing
 | `canvas`
 
-| Taking files
+| File input
 | `drop_zone`, `paste_files`
 |===
 
-A control takes its subject first and its properties second. A container takes its
-properties first and its children last. What you leave out has a default.
-`examples/gallery-tea` and `examples/gallery-signals` show every element.
+Controls take their primary value or caption first and their property record
+second. Containers take their property record first and their child list last.
+Omitted properties use defaults. See `examples/gallery-tea` and
+`examples/gallery-signals` for every element in use.
 
-*A control shows what the application gives it.* A press on a checkbox is a question: the
-handler hears the value that the person wants, and the box changes when the application
-shows it. A text field shows typing at once, and the application may answer with another
-text. So validate in the handler, and there is never a second copy of the state.
-
-*Everything has a name.* `label` is what assistive technology and specifications call an
-element. An element with a clear text needs none. A field, a slider, a list and a canvas
-always need one, and so does a button whose caption is a symbol. Give rows names that
-differ, such as `"Remove Milk"`.
-
-*A panel is part of the view.* A `dialog` is open while the view has it. It keeps the
-keyboard inside it, and gives the focus back when it goes. `on_close` hears Escape and a
-press outside.
+Controlled values:: Controls display the state your application passes them.
+Clicking a checkbox emits the requested value to your handler; the checkbox
+changes only when your state updates. Text fields echo keystrokes immediately
+for responsiveness, and if your handler returns a modified string the field
+adopts it while preserving the cursor. Validate in the handler so there is a
+single source of truth.
+Accessible names:: `label` sets the accessible name used by screen readers and
+test locators. Elements with descriptive visible text do not need one. Text
+fields, sliders, lists, canvases, and icon-only buttons always need a `label`.
+Give repeated controls distinct labels such as `"Remove Milk"`.
+Declarative overlays:: A `dialog` stays open for as long as it appears in the
+view. While open, it traps keyboard focus and restores focus when removed.
+`on_close` fires on Escape or an outside click.
 
 [source,roc]
 ----
@@ -334,50 +346,50 @@ question = |name| Ui.dialog(
 )
 ----
 
-== Size and place
+== Layout and sizing
 
-Children are laid out as in a CSS flexbox. `gap` is the space between them, 8 pixels unless
-you say otherwise, and `padding` is the space around them.
+Containers lay out children using flexbox rules. `gap` sets spacing between
+children (default: 8 px), and `padding` sets inner inset.
 
 [cols="1,3",options="header"]
 |===
-| Style | Meaning
+| Property | Behavior
 
 | `width: Px(240)`
-| This many pixels. It keeps the size when space is short.
+| Fixed pixel size. Does not shrink when space is tight.
 
 | `width: Fill`
-| All the space that the container has.
+| Fills the available space along that axis.
 
 | `grow: Bool.True`
-| The space that is left in the direction of the container. It may become smaller
-than its content.
+| Expands into remaining space along the parent's main axis and may shrink below
+its content size.
 
-| neither
-| As large as its content.
+| Default (`Auto`)
+| Sizes to fit its content.
 
 | `align`
-| Where children are across the direction of the container.
+| Aligns children along the cross axis.
 
 | `justify`
-| How children are spread along it.
+| Distributes children along the main axis.
 
 | `wrap: Bool.True`
-| Children that do not fit go on in a further line.
+| Wraps overflowing children onto additional lines.
 |===
 
-Content that can be larger than its place belongs in a `scroll`, a `list` or a `split`, with
-a size or `grow`. A container whose size follows from its style and not from its
-content is drawn apart from its neighbors, so a change inside it costs no more
-than itself.
+Place overflowing content inside a `scroll`, `list`, or `split` with an
+explicit size or `grow: Bool.True`. When a container's dimensions come from its
+style rather than its children, the host isolates it as a separate repaint
+boundary so updates inside it do not relayout or repaint siblings.
 
-`on_size` tells the application how large a box or canvas has become, for what
-depends on it, such as the number of columns.
+Attach `on_size` to a container or canvas to receive pixel dimensions whenever
+its layout box changes—useful for responsive column counts or canvas drawing.
 
-== Style and theme
+== Styling and themes
 
-`Style` has the same properties for every element. Keep the ones that you use often as
-values, and extend them with a record update:
+Every element accepts the same `Style` record. Define reusable base styles as
+top-level values and specialize them with record updates:
 
 [source,roc]
 ----
@@ -391,70 +403,75 @@ notice : Str -> Tea.View(_)
 notice = |words| Ui.row({ style: { ..card, align: Center } }, [Ui.text(words, { style: { font_weight: 600 } })])
 ----
 
-A color is `0xrrggbb`, or `Color.adaptive(light, dark)` for both looks of a window. The
-host chooses between the two as it draws, so a change of look needs no turn. What you do
-not color has the look of the system's theme.
+Specify colors as `0xrrggbb` literals or `Color.adaptive(light, dark)` pairs.
+The host resolves adaptive colors at paint time, so switching between light and
+dark appearance repaints without running a Roc turn. Unspecified colors inherit
+from the system theme.
 
-A window is light or dark as the system is. Set its `appearance` to `Light` or
-`Dark` when the person chooses in the application.
+By default, windows follow the system's light or dark preference. Set the
+window's `appearance` property to `Light` or `Dark` to override it.
 
-A button, a select or a text field has a face of the system's: a border, a background and
-room inside. `plain: Bool.True` takes it off, so that only your own style is left. A button
-that looks like a link is a plain one. It still shows the focus.
+Interactive controls (`button`, `select`, `text_field`) come with default
+system styling (padding, border, background, and hover states). Set
+`plain: Bool.True` to strip default chrome and render only your own style—for
+example, to style a button as a text link. Plain buttons still show keyboard
+focus rings.
 
-`hover_bg`, `active_bg`, `disabled_bg`, `disabled_fg` and `focus_color` apply while an
-element is in that state. In `Signals`, `style` is fixed and `restyle: Follows(signal)`
-follows the state.
+Use `hover_bg`, `active_bg`, `disabled_bg`, `disabled_fg`, and `focus_color`
+for interaction states. In `Signals`, `style` is static and `restyle: Follows(signal)`
+updates style properties reactively.
 
 == Events
 
 [cols="1,1,3",options="header"]
 |===
-| Property | On | Hears
+| Property | Elements | Payload
 
 | `on_press`
 | `button`, `menu_item`
-| A press, by pointer or by keyboard.
+| Activation via pointer or keyboard.
 
 | `on_input`, `on_submit`
 | `text_field`, `text_area`
-| The whole text after an edit. A field also hears Enter.
+| Full text after each edit. `text_field` also fires `on_submit` on Enter.
 
 | `on_change`
 | Controls
-| The value that the person asks for.
+| The new value requested by the user.
 
 | `on_pointer`
-| Boxes, `canvas`
-| A press as it goes down, moves and ends. Whoever hears `Down` hears the rest, also
-outside of the element.
+| Containers, `canvas`
+| Pointer down, move, up, and cancel events. Capturing `Down` delivers
+subsequent move/up events even outside element bounds.
 
 | `on_hover`
-| Boxes, `canvas`
-| That the pointer is inside, and on a canvas where it is.
+| Containers, `canvas`
+| Pointer enter/leave state, plus coordinates on a `canvas`.
 
 | `on_wheel`
 | `canvas`
-| The wheel, which then scrolls nothing else.
+| Scroll wheel deltas (consumes the wheel event so parent scroll views do not
+scroll).
 
 | `on_size`
-| Boxes, `canvas`
-| The size, at first and when it changes.
+| Containers, `canvas`
+| Element pixel dimensions on initial layout and resize.
 |===
 
-`Input` has the types of what they say. An event that an application may leave alone is
-`Ignored` unless you give it `Handled(f)`.
+`Input` defines the payload types. Optional event properties default to
+`Ignored`; wrap a handler in `Handled(fn)` to subscribe.
 
 [#focus]
-== Focus and shortcuts
+== Focus and keyboard shortcuts
 
-Tab goes through the controls in reading order, and each one works by keyboard without
-further work. `ref` names an element, so that a command can move the keyboard to it:
-`Tea.focus("search")`, or `Signals.command(Focus("search"))`. `ScrollIntoView` and
-`ScrollTo` take the same names.
+Tab traverses controls in reading order, and every built-in control supports
+keyboard operation out of the box. Assign `ref: "search"` to target an element
+with focus or scroll commands: `Tea.focus("search")` in `Tea`, or
+`Signals.command(Focus("search"))` in `Signals`. `ScrollIntoView` and
+`ScrollTo` use the same `ref` names.
 
-A `shortcut` is an element without a look. It works while it is in the view, wherever the
-focus is:
+`Ui.shortcut` registers a window-wide keybinding with no visual representation.
+It remains active while mounted in the view, regardless of focus:
 
 [source,roc]
 ----
@@ -466,18 +483,21 @@ keys = |editing| [
 ]
 ----
 
-`Input.primary` is Command on a Mac and Control elsewhere. `with_shift`, `with_alt`,
-`with_ctrl` and `with_meta` add to a chord. A single letter goes to a text field that
-has the focus. While a dialog is open, only the shortcuts inside it work.
+`Input.primary` maps to Command on macOS and Control on Linux and Windows. Add
+modifiers with `with_shift`, `with_alt`, `with_ctrl`, and `with_meta`.
+Unmodified single-character keys pass through to focused text fields. While a
+`dialog` is open, only shortcuts inside the dialog fire.
 
-== Long lists
+== Virtualized lists
 
-`list` draws only the rows in sight, so ten thousand rows cost as much as the window
-shows. Rows may differ in height. Give each a key: with `key` or `Tea.keyed` in `Tea`, and
-by making them with `Signals.each` in `Signals`.
+`Ui.list` mounts only visible rows (plus a small buffer), so rendering ten
+thousand rows costs the same as rendering one screenful. Rows may have variable
+heights. Give every row a stable key using `key` or `Tea.keyed` in `Tea`, or
+`Signals.each` in `Signals`.
 
-When making the rows is itself too much, give the list one page of them. It says which
-rows it needs next:
+When building the full row list in Roc is itself expensive, supply a windowed
+slice using `page` and `on_window`. The host notifies your application whenever
+scrolling approaches the edge of the loaded range:
 
 [source,roc]
 ----
@@ -504,13 +524,14 @@ rows_from = |start, count| List.repeat({}, count).map_with_index(
 )
 ----
 
-Start with a page of a few rows, such as `{ start: 0, count: 40 }`. `reveal` scrolls to a
-row each time that it changes.
+Initialize `page` to a small window such as `{ start: 0, count: 40 }`. Changing
+`reveal` scrolls that row into view.
 
 == Canvas
 
-A canvas shows a list of shapes, in whole pixels from its top left. Later shapes cover
-earlier ones. Give it a size in its style.
+`Ui.canvas` paints a list of shapes in integer pixel coordinates relative to
+its top-left corner, in list order (later shapes draw on top). Always set an
+explicit width and height in `style`:
 
 [source,roc]
 ----
@@ -533,24 +554,27 @@ chart = |values| Ui.canvas(
 )
 ----
 
-A press says which shape is under it, by its `key`. That stays its `target` until the
-press ends, so a drag needs no search for the shape. Only shapes that change are sent to
-the host. `Shape.path` draws lines and curves, and `Shape.text` one line of text.
+Pointer press events include the `key` of the hit shape in `target`, and keep
+that `target` for the full drag gesture so you do not need manual hit-testing
+on move. Only modified shapes cross the wire. Use `Shape.path` for lines and
+curves and `Shape.text` for single-line labels.
 
-== Pictures and shipped files
+== Images and bundled assets
 
-`Image.from_bytes` makes a picture from a file's bytes. Small pictures can be part of the
-program, through `import "logo.svg" as logo : List(U8)`. Make a picture once, as a
-top-level value or in the model, and not in the view.
+Build images from raw bytes with `Image.from_bytes`. Small assets such as icons
+can be embedded at compile time with `import "logo.svg" as logo : List(U8)`.
+Decode images once at top level or in your model rather than inside `view`.
 
-Larger files go in a folder `assets` beside `main.roc`. `Files.asset("words.txt")` opens one.
-A finished application looks for `assets` beside its executable, or where `--assets` says.
+Place larger files in an `assets/` directory beside `main.roc` and open them
+with `Files.asset("words.txt")`. Compiled executables look for `assets/` next
+to the binary, or at the path passed to `--assets`.
 
-== Files from other programs
+== Drag-and-drop and pasted files
 
-A `drop_zone` holds other elements and takes files that a person drops on it. A
-`paste_files` shows nothing, and hears of files that were copied in another program. Both
-need `Grants.files`, and give the application the same handles as the file dialog.
+`Ui.drop_zone` wraps child elements and accepts files dropped onto them.
+`Ui.paste_files` has no visual output and receives files copied in another
+program. Both require `Grants.files` and return the same `Files.File` handles
+as the native file picker:
 
 [source,roc]
 ----
@@ -569,13 +593,15 @@ summary : Files.Received -> Str
 summary = |received| "${received.files.len().to_str()} pictures, and ${received.refused.to_str()} other files"
 ----
 
-`refused` counts what the application does not take, and folders unless you say
-`folders: Take`. Dropping needs a pointer, so offer a button that opens the dialog too.
+`refused` counts files rejected by `filters`, plus any folders unless
+`folders: Take` is set. Because drag-and-drop requires a pointer, pair a drop
+zone with a standard file-picker button for keyboard users.
 
-== The start
+== Boot data
 
-`Tea.program_boot` and `Signals.program_store` give the application facts before it
-draws for the first time. It declares what it wants to know:
+`Tea.program_boot` and `Signals.program_store` pass an `App.Boot` record before
+the first render. Declare which storage keys, media queries, and environment
+variables to read up front:
 
 [source,roc]
 ----
@@ -590,56 +616,58 @@ first = |boot| {
 }
 ----
 
-The time zone, the languages, the region's forms of numbers and dates, and a seed for
-random numbers are always there. `Format` writes numbers, dates and sizes in the
-region's form.
+Time zone, preferred languages, locale formatting rules, and a random seed are
+always included. Use `Format` to format numbers, dates, and byte sizes using
+the user's locale.
 
 == Services
 
-A service is what the application asks of the world outside. A request is an
-`Effect.Ask`, which `Tea.send` and the plans of `Signals` take alike. A command is an
-`Effect.Command`, which has no answer. Every way to fail is a tag of the answer.
+Services handle all interaction outside the UI tree. Requests return
+`Effect.Ask` (used with `Tea.send` or `Signals` outboxes/watchers); commands
+without responses return `Effect.Command`. Every failure mode is an explicit
+error tag.
 
 [cols="1,3,1",options="header"]
 |===
-| Module | Does | Grant
+| Module | Purpose | Required grant
 
 | `Clock`
-| Waits once or again and again, and tells the time.
-| none
+| One-shot timers, repeating intervals, and wall-clock timestamps.
+| None
 
 | `Storage`
-| Keeps short texts under declared keys, until the next launch or for this run.
-| none
+| Persistent local storage and per-session key-value storage for declared keys.
+| None
 
 | `Files`
-| Lets the person choose files, folders and places to save. Keeps files between
-launches, and hears of changes.
-| `files` for the person's
+| File/folder pickers, save dialogs, app-private stored files, bookmarks, and
+file watching.
+| `Grants.files` (for user files)
 
 | `Http`
-| Sends requests and files to web servers.
-| `http`
+| HTTP requests and file uploads to declared origins.
+| `Grants.http`
 
 | `Clipboard`
-| Copies text and pictures.
-| `clipboard`
+| Write text and PNG images to the system clipboard.
+| `Grants.clipboard`
 
 | `Workspace`
-| Opens links and files in other programs, and shows a file in its folder.
-| `open_urls`, `open_files`, `files`
+| Open URLs or files in default apps, and reveal files in the file manager.
+| `Grants.open_urls`, `Grants.open_files`, `Grants.files`
 
 | `App`
-| Hears changes of the surroundings, and quits.
-| none
+| Media-query subscriptions, environment snapshots, and exiting the app.
+| None
 
 | `Worker`
-| Runs jobs beside the page. Only jobs use `Sqlite`, `Tcp`, `Cmd` and `System`.
-| `workers`, and `sqlite`, `tcp`, `cmd`
+| Background jobs; only workers can call `Sqlite`, `Tcp`, `Cmd`, and `System`.
+| `Grants.workers`, plus `sqlite`, `tcp`, or `cmd`
 |===
 
-<<resource-access>> explains the grants. `examples/service-check` uses every service that a browser has too, and
-`examples/desktop-check` and `examples/system-check` those of a desktop.
+See <<resource-access>> for grant rules. `examples/service-check` exercises
+every service available on both desktop and web, while `examples/desktop-check`
+and `examples/system-check` cover desktop-only services.
 
 [source,roc]
 ----
@@ -652,19 +680,20 @@ search : Str -> Tea.Cmd(Msg)
 search = |word| Tea.latest("search", Http.http({ url: "https://api.example.com/find/${word}", timeout: Ms(5000) }), |answer| Fetched(answer))
 ----
 
-An application that stores anything says what it is called among all applications, with
-`.with_id("com.example.notes")` after its `program`. Its values, files and databases are
-kept under that name, so it stays the same from one release to the next.
+Any application that persists data must declare a stable reverse-DNS identifier
+with `.with_id("com.example.notes")`. Storage keys, saved files, and SQLite
+databases live under that ID, so keep it unchanged across releases.
 
-The body of an answer is a file. A worker job reads it, so a large one never holds
-up the page.
+HTTP response bodies arrive as `Files.File` handles rather than in-memory byte
+lists. Read response bodies in a worker job so large payloads never stall the
+UI thread.
 
 [#workers]
 == Workers
 
-The page answers events one at a time, so it must never compute for long or wait. A
-worker task does that beside the page. Its input and output are ordinary values,
-which may hold files:
+The UI thread processes events sequentially and must not block on heavy
+computation or I/O. Move that work into a `Worker.Task`. Inputs and outputs can
+be any `Wire.Sendable` value, including `Files.File` handles:
 
 [source,roc]
 ----
@@ -683,32 +712,34 @@ count : Files.File -> Tea.Cmd(Msg)
 count = |file| Tea.latest("count", count_lines.ask(file), |answer| Counted(answer))
 ----
 
-* List the task on the program: `main = Tea.program({ .. }).with_workers([count_lines.registration()])`,
-  and `Grants.workers` in the grants.
-* A job that waits, for a timer, a server or a file, holds no thread. Thousands can wait
-  at once. `max_inflight` in the program's declarations says how many requests may be
-  open, 32 unless you raise it. One more is answered `Refused` and does not start.
-  Subscriptions are counted apart, up to the same number. In `Signals`, a request that a
-  cell's `sent_by` makes waits for its turn instead.
-* A job that is cancelled stops at once. `on_cancel` and `on_quit` let it finish.
-* A job that crashes ends alone, and the page gets `Lost`.
+Registration:: Pass every task to `.with_workers([count_lines.registration()])`
+on your program and include `Grants.workers` in `grants`.
+Concurrency limits:: Waiting jobs park without holding an OS thread, so
+thousands can wait simultaneously. The page defaults to `max_inflight: 32`
+concurrent requests (and 32 active subscriptions separately); exceeding the
+limit returns `Refused` immediately. In `Signals`, outbox requests sent through
+`sent_by` queue instead of failing with `Refused`.
+Cancellation and shutdown:: Cancelled jobs stop immediately unless configured
+with `on_cancel: Finish`. Set `on_quit: Finish` for jobs that must finish
+saving before the window closes.
+Fault isolation:: A crash inside a worker terminates only that job and delivers
+`Lost` to the page.
 
-`Worker.stream` makes a task that sends updates while it runs, such as the lines of a
-program. `Worker.preparation` keeps something expensive, such as a parsed document,
-for the questions that follow. In `Signals`, `Worker.resource` shows a job's answer for a
-signal, and asks again when the signal changes. <<how-worker-jobs-run>> says how jobs are
-run.
+Use `Worker.stream` for jobs that emit incremental updates (such as subprocess
+stdout lines), `Worker.preparation` to reuse expensive parsed state across
+queries, and `Worker.resource` in `Signals` to bind a job result directly to a
+signal. See <<how-worker-jobs-run>> for scheduling details.
 
 [#islands]
 == Islands
 
-An island is a part of a `Tea` view that is written with `Signals`. It keeps state of
-its own, so what happens inside costs no turn of the application. Use it for a part that
-changes far more often than what is around it, such as an editor that tells the
-application only of finished text.
+An island embeds a `Signals` subtree inside a `Tea` view. It owns its own
+reactive state, so interactions inside the island update directly without
+running a `Tea` turn. Use an island for high-frequency controls—such as a text
+composer—that only notify the outer `Tea` model on commit.
 
-An application gives the island `props` and hears what it emits. Both can hold
-whatever a worker's input can:
+The parent passes typed `props` down and receives emitted messages back (both
+must satisfy `Wire.Sendable`):
 
 [source,roc]
 ----
@@ -747,5 +778,7 @@ place : Str -> Tea.View([Search(Str)])
 place = |hint| Tea.island({ key: "search", props: { hint }, mount: search, on_emit: |Find(text)| Search(text) })
 ----
 
-The names of `ref` are the island's own. To move the keyboard into it, give it a prop that
-changes, and let a `Signals.watch_latest` inside send `Focus`. `examples/todos` does so.
+Element `ref` names are scoped to the island. To move focus into an island from
+`Tea`, pass a changing prop (such as a focus counter) and trigger `Focus` from
+a `Signals.watch_latest` inside the island; see `examples/todos` for a working
+pattern.

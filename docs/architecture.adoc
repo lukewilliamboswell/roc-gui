@@ -1,9 +1,9 @@
 [#how-roc-gui-works]
 = How Roc GUI works
 
-This chapter is for contributors, and for anyone who wants to know what happens below
-an application. It says which parts there are, what each one owns and on which thread it
-runs.
+This chapter outlines the platform's architecture for contributors and anyone
+curious about what runs beneath a Roc GUI application: how responsibilities are
+split across modules and crates, and how threads interact.
 
 [mermaid]
 ....
@@ -20,170 +20,190 @@ flowchart TB
     X -.-> O
 ....
 
-== The parts
+== Repository layout
 
 [cols="1,3",options="header"]
 |===
-| Part | Owns
+| Component | Responsibility
 
 | `platform/`
-| What an application imports: the two frontends, the elements, styles and
-services. Each frontend ends in a `Program`, which turns events into commands.
+| Public Roc API: both frontends (`Tea` and `Signals`), UI elements, styles,
+and services. Both frontends compile to the same `Program` type that converts
+events into wire commands.
 
 | `crates/wire`
-| The bytes between the application and the host, and the tree that they describe. It
-knows no user interface library.
+| Wire protocol decoding and the retained UI node tree. Independent of any UI
+rendering library.
 
 | `crates/view`
-| Drawing the tree with GPUI, input, focus, the text editor, accessibility, and the
-steps that specifications take.
+| GPUI rendering, pointer/keyboard input, focus management, text editing,
+accessibility bridges, and specification step execution.
 
 | `crates/services`
-| What the page asks of the world outside, and the grants.
+| System service implementations (files, HTTP, storage, clipboard, workspace)
+and grant enforcement.
 
 | `crates/workers`
-| Worker jobs: their stacks, threads, waiting and end. Its rules are in three crates
-that call no system function, so that models can test them: `crates/scheduler`,
-`crates/reactor` and `crates/handles`.
+| Background worker runtime: fiber stacks, thread pool, reactor, and teardown.
+Core scheduling, reactor, and handle-table invariants live in three OS-free
+crates (`crates/scheduler`, `crates/reactor`, `crates/handles`) so they can be
+model-checked directly.
 
 | `crates/observe`
-| Writing a recording.
+| Asynchronous SQLite capture writer and process sampler.
 
 | `crates/host`
-| The native host. Roc links it into the application.
+| Native desktop host linked into compiled Roc executables.
 
 | `crates/web`, `web/`
-| The host in a browser.
+| Browser WebAssembly host, Wasm bridge, Web Worker runtime, and DOM
+accessibility mirror.
 
 | `cli/`, `observatory/`
-| The `gui` tool, and the queries for recordings with their viewer.
+| The `gui` CLI, SQL capture queries, and the Observatory GUI viewer.
 |===
 
-`crates/host/src/roc_platform_abi.rs` is generated from `platform/main.roc`.
-<<generated-bindings>> says how.
+`crates/host/src/roc_platform_abi.rs` is generated from `platform/main.roc`
+(see <<generated-bindings>>).
 
-== One tree
+== Single UI tree
 
-There is one description of the user interface in the host: the tree in `crates/wire`. A
-batch of commands changes it, and tells which nodes changed. The window, a run without a
-window, assistive technology, specifications and recordings all start from this tree. What a
-system needs in another form, such as for a screen reader, is made from it and follows it.
+The host maintains one authoritative description of the UI: the retained node
+tree in `crates/wire`. Each command batch mutates this tree and reports which
+nodes changed. Windowed rendering, headless execution, screen-reader bridges,
+specifications, and performance captures all operate on this single tree.
 
-Each node has a key that is never used twice. What the host remembers for a person,
-such as focus, scroll position and the cursor of a text, belongs to a key. It
-stays when the node changes or moves, and goes with the node. So a frontend that keeps
-nodes also keeps what a person was doing.
+Every node receives a unique, never-reused key on creation. Host-managed state—
+keyboard focus, scroll offsets, and text cursor/selection—binds to that key so
+it survives attribute updates and reordering and cleans up automatically when
+the node is removed.
 
-The application's state is in Roc. The host holds it between two turns and never looks into
-it.
+Application state lives strictly in Roc. The host holds an opaque handle to it
+between turns without inspecting its contents.
 
-== A turn
+== Turn execution
 
-One event makes one turn: the host calls the application, applies the commands that it
-answers, and performs its requests. <<wire-protocol>> describes the bytes. Two rules hold
-throughout:
+Each event triggers a single turn: the host invokes Roc, decodes and applies
+the returned command batch, and dispatches any requested effects (see
+<<wire-protocol>> for the binary format). Two invariants hold across all turns:
 
-* Turns run on one thread, one after the other. No code of the application ever sees
-two events at the same time.
-* All answers that wait are given in one turn, however many there are.
+* Turns execute sequentially on the UI thread; application code never observes
+  concurrent events.
+* All async service responses waiting in the outbox coalesce into a single
+  turn.
 
-A command that the host does not understand ends the application with a sentence. A
-part that ignored it would show a person something that the application did not say.
+Any unrecognized command or invalid attribute aborts the application with an
+error message. Silently ignoring malformed commands would leave the screen out
+of sync with application state.
 
-== Work follows the change
+== Incremental updates
 
-A turn should cost what it changes, not what the window holds. Each layer does its part:
+Work should scale with what changed, not with total window complexity. Four
+layers cooperate to keep updates localized:
 
-. `Tea` makes the view again and compares it with the last one. It sends only the
-difference, and `Tea.lazy` skips parts. `Signals` runs only what reads a cell that was written.
-. The host applies commands to the nodes that they name, and hands on those keys.
-. GPUI repeats what a view drew last time when it has no news. A container whose size does
-not depend on its content is a view of its own, called a part. A change inside it draws that
-part, and nothing around it moves.
-. A `list` makes elements for the rows in sight.
+. *Frontend:* `Tea` diffs the new view against the previous one and skips
+  memoized `Tea.lazy` subtrees; `Signals` re-evaluates only subscriptions
+  reading modified cells.
+. *Wire tree:* The host updates only nodes named in the command batch and
+  propagates the set of dirty node keys to the view.
+. *GPUI view:* Unchanged views reuse their cached output. Any container whose
+  size is determined by its style rather than its children becomes an isolated
+  view boundary (*part*), so internal changes re-layout and repaint only that
+  part.
+. *Virtualized lists:* `Ui.list` instantiates GPUI elements only for visible
+  rows and a small overscan buffer.
 
-Each layer counts its work, and specifications bound the counts. See
-<<measuring-scaling>>.
+Each layer emits deterministic counters bounded by scaling specifications (see
+<<measuring-scaling>>).
 
-== Threads
+== Threading model
 
 [cols="1,3",options="header"]
 |===
-| Thread | Does
+| Thread(s) | Work
 
-| The page's
-| Turns, layout, drawing, input and the start of requests. It never waits.
+| UI thread (1)
+| Roc turns, layout, painting, input handling, and dispatching service calls.
+Never blocks.
 
-| Threads for jobs
-| Worker jobs, on all processors but one. A job that waits leaves its thread.
+| Worker pool (CPU count − 1)
+| Runs worker jobs. Waiting jobs park off their thread so another ready job can
+run.
 
-| The reactor
-| Ends waits of jobs for time and connections.
+| Reactor thread (1)
+| Drives OS timers and non-blocking socket/pipe readiness for waiting jobs.
 
-| Up to four for blocking calls
-| Files, databases and names on the network.
+| Blocking pool (up to 4)
+| Runs OS calls that lack non-blocking APIs (filesystem I/O, SQLite, DNS
+lookups).
 
-| Those of services
-| Timers, web requests and changes to files.
+| Service threads
+| Host-side timers, HTTP client connections, and file watchers.
 
-| Two for a recording
-| One writes rows, and one samples memory and processor time.
+| Observatory threads (2)
+| One SQLite writer thread and one process memory/CPU sampler thread.
 |===
 
-Only bytes and handles cross between threads. A handle is a counted number for a file, a
-connection or a database that the host holds. When Roc drops the last copy, the host
-closes what it stands for. <<how-worker-jobs-run>> says more about jobs.
+Only byte buffers and reference-counted handles cross thread boundaries. A
+handle represents a host-owned file, socket, or database; when Roc drops its
+last copy, the host closes the underlying OS resource. See
+<<how-worker-jobs-run>> for worker scheduling details.
 
-== Requests and services
+== Services and testability
 
-A request leaves the application as a command and comes back as an answer. The service for
-its kind asks the sealed grants, starts the work and returns at once. Later it puts the answer in the outbox from any thread, and the
-page takes it in the next turn.
+Service requests leave Roc as wire commands and return asynchronously. Each
+service checks the sealed grants, launches the operation, and returns
+immediately. When work completes on any thread, the result goes into the outbox
+and is delivered on the next UI turn.
 
-What reaches the system is at the edge of each service. A run with steps replaces only that
-edge: the dialogs, the disk, the clock and the network. The service in front of it is the
-one that a person uses. See <<resource-access>>.
+OS interactions sit behind narrow boundary traits at the edge of
+`crates/services`. Specification runs substitute only those boundary traits
+(dialogs, temp filesystem, virtual clock, stubbed network), exercising the
+exact same validation, grant checks, and wire decoding as production (see
+<<resource-access>>).
 
-== The same code for a test
+== Unified production and test path
 
-A window, a run without a display and a captured picture open the same view on the same
-tree. A step finds an element as assistive technology does, takes the place where it was drawn
-and sends the events of the platform there. There is no other way in, so what a
-specification does a person can do.
+Windowed runs, headless specification runs, and offscreen screenshots all mount
+the same `crates/view` on the same `crates/wire` tree. Specification actions
+resolve elements via accessibility role and name, compute the visible hit
+point, and inject real platform input events. Because there is no alternate
+test API, specifications can only perform actions a real user can perform.
 
-== Observing
+== Performance observation
 
-Whoever does a piece of work counts and times it, and gives a row to the recorder. An
-event, the turns that it caused, the change of the tree and the frame that showed it point
-at each other. A recorder that is off reads no clock and builds no row. What nobody can
-measure is written down as unavailable. See <<understanding-captures>>.
+Every component that owns a unit of work records its own counters and timings
+directly to the recorder. Events, turns, tree syncs, and painted frames carry
+explicit causal links. When recording is off, no clocks are read and no records
+are allocated. Stages without a single owning boundary are recorded explicitly
+as `unavailable` (see <<understanding-captures>>).
 
-== Two hosts
+== Native vs. browser hosts
 
 [cols="1,2,2",options="header"]
 |===
-| Part | Native | Browser
+| Subsystem | Native desktop | Web browser
 
-| Application
-| Linked with the host into one executable.
-| A WebAssembly module beside the host's, with a memory of its own.
+| Application code
+| Statically linked with the host into one executable.
+| Separate WebAssembly module (`app.wasm`) with its own linear memory.
 
-| Window
-| GPUI's, on Wayland, macOS or Windows.
-| GPUI on a canvas that fills the page.
+| Rendering
+| Native GPUI window on Wayland, macOS, or Windows.
+| GPUI on a viewport-filling HTML canvas (WebGPU / WebGL 2).
 
-| Jobs
-| Stacks that are switched on shared threads.
-| One web worker for each job.
+| Workers
+| Stackful fibers multiplexed onto a shared OS thread pool.
+| Dedicated Web Worker per running job.
 
 | Accessibility
-| AccessKit.
-| Transparent HTML elements that follow the tree.
+| AccessKit native tree.
+| Transparent DOM overlay synced from dirty nodes.
 
-| Recording
-| A SQLite file.
-| None.
+| Captures
+| SQLite files written asynchronously.
+| Not supported.
 |===
 
-Both use the same `crates/wire`, `crates/view` and grants, so an application does not know
-where it runs. <<web>> has the details.
+Both hosts share `crates/wire`, `crates/view`, and the same grant rules, so
+application code runs unchanged on both targets (see <<web>>).

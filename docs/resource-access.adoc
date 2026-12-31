@@ -2,31 +2,31 @@
 = Resource access
 
 [.lead]
-An application can only do what it has been given.
+An application can access only the external resources declared in its `grants`.
 
-That is the whole rule. This chapter says how an application asks for something
-that belongs to the person who uses it, such as their files, their network or
-their clipboard, and what the host does with the question.
+This chapter covers what every application gets by default, how to declare
+grants for user files, network origins, and system resources, and how users
+inspect or revoke those grants at runtime.
 
-== What needs no grant
+== Built-in capabilities (no grant required)
 
-Every application has these from the start:
+Every application has access to the following without declaring any grant:
 
-* its window, its input, timers and the time;
-* the files that it ships in `assets/`;
-* storage of its own: declared keys, stored files and, for this session,
-  drafts;
-* facts about the person's system that it declares: media queries, languages, the
-  region, the time zone and named environment variables.
+* its own window, user input, timers, and wall clock;
+* read-only assets shipped in its `assets/` directory;
+* private app storage: declared local-storage keys, app-stored files, and
+  per-session drafts;
+* declared environment queries: media queries, preferred languages, locale
+  settings, time zone, and explicitly named environment variables.
 
-They hold nobody's data but the application's, or say little about the person. An
-environment variable can hold a secret, so the application names each one that it
-reads, and gets no other.
+None of these expose another application's data. Because environment variables
+can hold secrets, the application must list every variable name it reads and
+cannot inspect any others.
 
-== Declare the rest
+== Declaring grants
 
-`main.roc` exports a value beside the program. It lists everything that the
-application may ever ask for:
+Export `grants` from `main.roc` listing every external capability the
+application may request:
 
 [source,roc]
 ----
@@ -41,42 +41,43 @@ grants = Grants.use([
 
 [cols="1,3",options="header"]
 |===
-| Grant | Allows
+| Grant | Permits
 
 | `Grants.http`
-| Requests to the listed origins: scheme, host and port together.
+| HTTP requests to the listed origins (exact scheme, host, and port).
 
 | `Grants.files`
-| Asking the person for files, folders and places to save, watching what they chose,
-showing it in their file manager, and remembering it.
+| Opening native file, folder, and save dialogs; watching user-chosen files;
+revealing them in the file manager; and remembering bookmarks across launches.
 
 | `Grants.clipboard`
-| Copying to the clipboard. Reading it is never possible.
+| Writing to the system clipboard. Reading the clipboard is never permitted.
 
 | `Grants.open_urls`
-| Giving URLs of the listed schemes to the person's default programs.
+| Passing URLs with the listed schemes to the user's default handler.
 
 | `Grants.open_files`
-| Opening a chosen file in its default program.
+| Opening a user-chosen file in its default application.
 
 | `Grants.workers`
-| Running jobs beside the page.
+| Running background worker jobs off the UI thread.
 
 | `Grants.sqlite`
-| Databases of the application's own, and reading one that the person chose. Jobs use
-them.
+| Opening private app databases and reading user-chosen SQLite files from
+worker jobs.
 
 | `Grants.tcp`, `Grants.cmd`
-| Connections to the listed computers and ports, and running the listed programs.
+| Opening TCP connections to listed hosts and ports, and executing listed
+program paths from worker jobs.
 |===
 
-The host reads the list once, before the first line of the application's code
-runs. Nothing that the application does later can add to it. Each request is held
-against the list by the host, and a request that it does not cover answers
-`NotGranted`. That is an ordinary value, so the application decides what to show.
+The host reads and seals `grants` once before any application code runs.
+Applications cannot add grants dynamically at runtime. Every service request is
+checked against the sealed set, and unauthorized requests return `NotGranted`
+as a normal error value.
 
-A system that can't offer a grant says so then, too. The application does not start, and
-the message names the grant:
+If an application declares a grant that the current platform does not support,
+it exits immediately with code 2 before opening a window:
 
 ....
 roc-gui: the application lists Grants.cmd, which this system does not offer
@@ -84,108 +85,121 @@ roc-gui: the application lists Grants.cmd, which this system does not offer
 
 [cols="1,3",options="header"]
 |===
-| Where | Grants it does not offer
+| Platform | Unsupported grants
 
 | Linux, macOS
-| None.
+| None
 
 | Windows
 | `Grants.tcp`, `Grants.cmd`
 
-| A browser
+| Web browser
 | `Grants.sqlite`, `Grants.tcp`, `Grants.cmd`, `Grants.open_files`
 |===
 
-List as little as you can. The list is short enough to read, and anybody who
-reviews the application starts there.
+Keep `grants` minimal. The declaration sits at the top of `main.roc` so anyone
+auditing the application can see its exact footprint immediately.
 
-== Files are chosen
+== User-chosen files and folders
 
-`Grants.files` gives no files. It lets the application ask, and the person gives
-the file by choosing it:
+`Grants.files` does not grant ambient filesystem access. Instead, it allows the
+application to open the system file picker so the user selects specific files
+or folders:
 
 [source,roc]
 ----
 choose = Tea.send(Files.pick_files({ filters: ["csv"] }), |answer| Chosen(answer))
 ----
 
-The system's own dialog opens. The answer holds the files that the person chose, or
-says that they closed the dialog, which is an ordinary outcome too. No second
-question follows, because the choice was the permission. Files that the person drops on
-the window or pastes into it come in the same way.
+The native dialog returns either the selected handles or a cancellation tag. No
+extra confirmation prompt appears because picking the file is the grant. Files
+dropped onto a `drop_zone` or pasted via `paste_files` follow the same rules.
 
-A `File` or `Folder` is a value that you keep in the model and give to a worker job.
+`Files.File` and `Files.Folder` are opaque handles that can be stored in state
+and passed to worker jobs:
 
-* There is no way to make one from a path, and no function takes an absolute path.
-* It never says where the file is, only its name.
-* It means that one file. If another program changes it or puts another one in its
-  place, reading it answers `Unreadable`, and not the bytes of something else.
-* A folder reaches what is inside it and nothing beside it. A path with `..`, an
-  absolute path and a link are refused, also when a link takes the place of a
-  folder while the host opens it.
+* No API constructs a handle from a path string or accepts an absolute path.
+* Handles expose only the filename, never the full directory path.
+* A file handle stays bound to that specific file identity. If another program
+  replaces or modifies the file on disk, reading it returns `Unreadable` rather
+  than silently returning different content.
+* A folder handle can access only descendants inside that directory. Paths with
+  `..`, absolute paths, and symlinks are rejected—including symlinks swapped in
+  while the host opens a path.
 
-`Files.save_file` asks where to put a copy, and `Files.remember` keeps a file for
-later launches. The host remembers the place, and `Files.remembered` answers
-`FileGone` when something else is there. The person chose a file, and not whatever
-later has its name.
+`Files.save_file` opens a native save dialog, and `Files.remember` stores a
+bookmark for future launches. When reopening a bookmarked file,
+`Files.remembered` returns `FileGone` if a different file now occupies that
+path.
 
-== Requests to servers
+== HTTP requests
 
-A request goes to an origin that is listed or it is not sent. That holds after each
-redirect too. The host follows a redirect to the same origin. One to another listed
-origin is given to the application as the answer, so that it decides what that server
-may see. One to any other origin answers `NotGranted`. A browser tells a page nothing of a
-redirect, so <<web,it follows other rules>> there.
+Every HTTP request must match a declared origin in `Grants.http`, and the same
+check applies after redirects:
 
-The host writes the headers that belong to the connection, such as `Host` and
-`Content-Length`, and refuses an application's own, as well as any header with a
-line break. It keeps no cookies. Every answer has a limit, 16 MiB unless the request
-says otherwise, and the body goes to a file of the application rather than to memory.
-A certificate that the system does not trust ends the request, and there is no way to
-say otherwise.
+* Same-origin redirects are followed automatically.
+* Redirects to a different granted origin are returned to the application as
+  the response so your code decides whether to follow them and what headers to
+  send.
+* Redirects to any ungranted origin fail with `NotGranted`.
+* Web browsers hide redirect destinations from JavaScript, so browser builds
+  apply stricter rules (see <<web>>).
 
-== Databases
+The host sets connection-level headers such as `Host` and `Content-Length`,
+rejects attempts to override them, and rejects headers containing line breaks.
+No cookies are stored or sent. Responses cap at 16 MiB by default (configurable
+per request) and stream directly to a private file handle rather than into page
+memory. Untrusted TLS certificates always fail the request with no override.
 
-`Sqlite.open_app_db!` opens a database by a name and never by a path. The SQL of an
-application can't leave it: `ATTACH`, `VACUUM INTO`, extensions and most pragmas are
-refused. A file that the person chose opens for reading only.
+== SQLite databases
 
-== Take it back
+`Sqlite.open_app_db!` opens private databases by logical name, never by
+filesystem path. Application SQL cannot escape the database: `ATTACH`,
+`VACUUM INTO`, loadable extensions, and unsafe pragmas are blocked. User-chosen
+SQLite files always open read-only.
 
-The person can see what an application may do, and stop it. They press
-`Ctrl+Shift+A`, or `Cmd+Shift+A` on a Mac. The host opens a window of its own, which
-lists each grant with what it covers, and each file that the application remembers.
+== Inspecting and revoking grants at runtime
 
-*Withdraw* takes a grant back until the application starts again. HTTP requests that
-are under way end with `NotGranted`, and files and folders that the person had chosen
-can't be read any more. *Forget* makes the host forget a file for good.
+Desktop users can press `Ctrl+Shift+A` (or `Cmd+Shift+A` on macOS) at any time
+to open the host's access panel. The panel lists every declared grant, its
+scope, and every bookmarked file.
 
-The application can't draw this window, close it or learn that it is open. A web page has
-no such window.
+*Withdraw* revokes a grant for the rest of the session: in-flight HTTP requests
+fail with `NotGranted`, and previously chosen file or folder handles stop
+working. *Forget* permanently deletes a remembered file bookmark.
 
-What an application has read already stays in its memory. Withdrawing stops what
-comes next.
+Applications cannot draw over, close, or detect whether the access panel is
+open. Web builds have no access panel; closing the tab ends the session, and
+site data is managed in browser settings.
 
-== Where things are kept
+Revoking a grant blocks future operations; data the application already read
+into memory remains there.
 
-Storage, stored files, databases and remembered places are in one folder for each
-application, under the system's folder for application data. It has the identifier that
-the application declares. Only the person can read it. `--data` names another folder.
+== On-disk storage layout
 
-A value or a file is written beside the old one and then takes its place, so a crash
-leaves the old or the new one, and whole. Ending the application waits until
-everything is on the disk.
+Local storage, stored files, app databases, and file bookmarks live in one
+per-application directory under the OS application-data folder, named after the
+application's `.with_id` identifier and readable only by the current user. Pass
+`--data DIR` to override the directory.
 
-== When you write a service
+Writes go to a temporary file beside the target and atomically rename into
+place, so a crash leaves either the previous or the new file intact. On
+shutdown, the host flushes pending writes to disk before exiting.
 
-A service checks the grant at the moment of the request, and again before it hands
-over what it opened, because the person can withdraw it in between. It holds open what
-it was given instead of looking up a path twice. It puts no path, URL, header or text
-of the application into a message, a log or a recording. See <<how-worker-jobs-run>> for how
-a service is added.
+== Writing a new host service
 
-The services are in `crates/services`. What reaches the system is behind two traits,
-`Desk` for dialogs, clipboard and other programs, and `Dial` for connections. A run
-with steps puts its own world there, and everything before that is the same code. See
-`examples/service-check`, `examples/desktop-check` and `examples/system-check` for each service, and `examples/no-grants` for what the host
-refuses.
+Every service implementation in `crates/services` must follow three rules:
+
+. Check the grant when a request arrives and again before returning the opened
+  resource, in case the user withdrew the grant in between.
+. Hold open file descriptors or handles directly rather than re-resolving paths
+  a second time.
+. Never write application paths, URLs, headers, or user text into error
+  messages, logs, or performance captures.
+
+System boundaries sit behind two traits: `Desk` (dialogs, clipboard, and
+default-app launching) and `Dial` (network connections). Specification runs
+swap in deterministic implementations at those traits while running the exact
+production service logic above them. See `examples/service-check`,
+`examples/desktop-check`, `examples/system-check`, and `examples/no-grants` for
+coverage, and <<how-worker-jobs-run>> for registering a service.

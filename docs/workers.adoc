@@ -1,65 +1,70 @@
 = How worker jobs run
 
-A worker task runs as a job beside the page. A job that waits for time, a
-connection, a program, a file or a reader of its updates holds no thread, so
-thousands can wait at once.
+Worker tasks execute off the UI thread so compute-heavy or blocking work never
+stalls rendering. Jobs waiting on timers, sockets, subprocesses, files, or
+stream backpressure park without holding an OS thread, allowing thousands of
+concurrent waiting jobs.
 
-== Jobs and threads
+== Fibers, stacks, and scheduling
 
-Each job has a stack of its own, 64 MiB of reserved addresses with a guard page at
-its end. Memory is used only for the part that the job has touched. A job stays on
-the thread that it started on.
+Each job runs on its own stack: 64 MiB of reserved virtual address space with a
+trailing guard page. Physical memory is committed only for pages the job
+touches. Once started, a job remains pinned to its worker thread.
 
-The scheduler decides which job has a thread. Jobs that are ready take turns in the
-order in which they became ready. When others are ready, a job gives way after 10
-milliseconds, where it allocates or calls the host. A clock also interrupts a job
-that does neither. It does so only in the application's own code, never inside the
-host or a system library. Windows 10 offers no way to interrupt a thread like this, so
-there such a job keeps its thread until it ends.
+The scheduler runs ready jobs in FIFO order. When other jobs are queued, a
+running job yields cooperatively after 10 ms at allocation sites or host calls.
+A preemption timer also interrupts compute loops that neither allocate nor call
+into the host—only inside application code, never inside the host or system
+libraries. Windows 10 lacks the required thread-interruption primitive, so pure
+compute loops on Windows 10 keep their thread until they yield or return.
 
-One more thread ends waits, for time and for whatever the system can report as
-ready. Calls that the system offers only in a form that blocks, such as reading a
-file or looking up a name, go to at most four further threads.
+A dedicated reactor thread wakes jobs waiting on timers and non-blocking I/O
+readiness. Operations that the OS exposes only as blocking calls (filesystem
+I/O, SQLite, DNS lookups) run on a separate pool of up to four threads.
 
-== The end of a job
+== Lifecycle, cancellation, and shutdown
 
-A job ends when its code returns or crashes, at its timeout, when the page cancels
-it or when the application quits. The host then frees what the job allocated,
-closes its connections and ends its programs with everything that they started. A
-crash ends only its own job, and the page gets it as an error.
+A job ends when it returns, crashes, times out, is cancelled by the page, or
+the application exits. On exit, the host frees the job's heap allocations,
+closes its sockets and file handles, and terminates any subprocesses (including
+their process trees). A crash terminates only that job and delivers an error to
+the page.
 
-`on_cancel: Finish` lets a cancelled job go on behind the others on its thread, and
-`on_quit: Finish` makes the application wait for a job before it quits. A stream that
-finishes then drops the updates that nobody reads.
+Setting `on_cancel: Finish` allows a cancelled job to keep running at
+background priority behind active jobs on its thread. Setting `on_quit: Finish`
+delays application shutdown until the job completes; a finishing stream drops
+unread updates once the page stops reading.
 
-While it runs, a job gives up a file, a connection or a program when its code drops
-the last copy. A job at its limit of these waits a moment for one that it has
-already given up, and gets the limit as an error only when none comes free.
+While running, a job releases any file, socket, or subprocess handle as soon as
+Roc drops its last reference. If a job hits its per-job handle limit, it pauses
+briefly to let recently dropped handles finish reaping before returning a limit
+error.
 
-When the application quits or its window closes, the host stops all jobs but those with
-`on_quit: Finish`. While these run, the window stays, and the page takes their answers and
-can ask for more. After two seconds the host tells the person that changes are being
-saved, and offers to quit without them. After a defect, and when the person logs off, there
-is no page left, and those jobs have thirty seconds.
+When the user closes the window or quits the app, the host cancels all jobs
+except those marked `on_quit: Finish`. While finishing jobs run, the window
+stays open so the page can process their results and spawn follow-up work. If
+shutdown takes more than 2 seconds, the host informs the user that work is
+still saving and offers a force-quit option. After a fatal defect or OS logout
+(when no page remains), finishing jobs receive a 30-second grace period.
 
-A connection that ends in the middle of a write is reset, so that the server does
-not take a part for the whole.
+A TCP connection terminated mid-write sends a TCP RST rather than a clean FIN
+so the remote peer does not mistake a truncated payload for a complete message.
 
-== Add a service
+== Implementing a host service
 
-A service answers the page's requests of one or more kinds. It implements `Service`
-in `crates/workers/src/service.rs` and is added to `Services` when the application
-starts.
+A host service handles one or more service request kinds by implementing
+`Service` in `crates/workers/src/service.rs` and registering with `Services` at
+startup:
 
-* `request` starts the work and returns at once. It must not block the page.
-* An answer goes to the `Outbox` from any thread. The page takes all that wait in
-one turn.
-* `cancel` says that nobody waits for the answer any more.
-* `blocking::submit` runs a call that blocks. `handles::register` opens a table for
-what the page holds by handle.
+`request`:: Starts work and returns immediately without blocking the UI thread.
+`Outbox`:: Receives responses from any thread; the UI thread drains all queued
+responses in one turn.
+`cancel`:: Notifies the service that the caller no longer wants the response.
+Helpers:: Use `blocking::submit` for blocking OS calls and `handles::register`
+to allocate a typed handle table for resources held by the page.
 
-== See what jobs do
+== Inspecting worker behavior
 
-`gui observe query CAPTURE jobs` shows how long jobs waited for a thread and how
-they ended. In a specification, `expect-work` bounds `jobs-open`, `job-threads` and
-`job-allocations-open`.
+Run `gui observe query CAPTURE jobs` to inspect queue wait times, execution
+durations, and outcomes. In specifications, `expect-work` bounds `jobs-open`,
+`job-threads`, and `job-allocations-open`.

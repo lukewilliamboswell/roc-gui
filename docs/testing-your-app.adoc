@@ -1,21 +1,21 @@
 = Testing your application
 
-A specification says what a user does and what should be true afterwards. The
-`gui` tool builds your application, takes those steps in the application you
-ship, and reports what did not hold. There is no test build: the steps arrive as
-the same pointer and key events that a person makes, and reach the same view.
+A specification describes user actions and expected UI state. The `gui` CLI
+compiles your application, drives the exact binary you ship with real pointer
+and keyboard events, and reports any assertion that fails. There is no separate
+test build or mock renderer.
 
-<<getting-started>> says how to install the tool of a release. In a checkout, build it
-once from `cli/`:
+Install the release `gui` CLI as shown in <<getting-started>>, or build it from
+a repository checkout:
 
 [source,sh]
 ----
 roc build cli/main.roc --opt=dev --output=gui
 ----
 
-== Write a specification
+== Writing a specification
 
-Put it beside the application, in `specs/`:
+Place `.scm` specification files in a `specs/` directory next to `main.roc`:
 
 ....
 my-app/
@@ -35,10 +35,11 @@ my-app/
     (expect-visible (text "2"))))
 ----
 
-`(button "Increase")` finds an element by its role and its name, as assistive
-technology does. <<specification-language-reference>> has every step.
+Locators such as `(button "Increase")` match elements by accessible role and
+name, the same attributes screen readers use. See
+<<specification-language-reference>> for the full grammar.
 
-== Run it
+== Running specifications
 
 [source,sh]
 ----
@@ -51,17 +52,18 @@ PASS  my-app/specs/counting.scm
 1 passed, 0 failed in 1.9 s
 ....
 
-Each specification runs in a fresh process and without a display. Several run at
-once, as many as the free memory allows. Add `--window` to open a real window
-for each, one after the other. Both ways draw and dispatch events alike, so a
-specification needs no change to run in either.
+Each specification runs headless in a fresh process, and multiple
+specifications execute in parallel up to available memory. Pass `--window` to
+open a visible window for each specification sequentially. Headless and
+windowed runs share the same view and event dispatch, so specifications work
+identically in both modes.
 
-What a run finds out about its surroundings is fixed: the clock starts at zero,
-the random seed is constant, and storage holds only what the specification puts
-there. A run therefore repeats exactly.
+The runtime fixes environmental inputs so runs are deterministic: the clock
+starts at Unix epoch 0, the random seed is constant, and storage contains only
+what the specification seeds in `(setup ...)`.
 
-When something does not hold, the report names the place and what was there
-instead. The other expectations are still judged:
+When an expectation fails, the report prints the file, line, column, and actual
+state, then continues checking the remaining assertions:
 
 ....
 FAIL  my-app/specs/counting.scm
@@ -73,27 +75,28 @@ FAIL  my-app/specs/counting.scm
 | Exit code | Meaning
 
 | 0
-| Everything that ran held. The report says `SKIP` for an application that lists a
-<<resource-access,grant>> which this system does not offer, and counts it.
+| All executed specifications passed. Applications declaring a
+<<resource-access,grant>> unsupported on the current OS are reported as `SKIP`
+and counted separately.
 
 | 1
-| An expectation or an action failed.
+| One or more actions or expectations failed.
 
 | 2
-| Something given to the tool can't be used, such as an application that does not
-build or a specification that can't be read.
+| Invalid invocation: the application failed to compile or a specification
+contained a syntax error.
 
 | 70
-| The application, the host or the tool stopped on a defect.
+| The application, host, or CLI crashed or hit a contract violation.
 |===
 
-`gui help test` lists the options. `--spec NAME` picks a specification, and
-`--check` only reads them.
+Run `gui help test` for all flags. Common options include `--spec NAME` to run
+a single file and `--check` to parse specifications without executing them.
 
-== Expect a whole tree
+== Snapshot testing with `expect-dump`
 
-`expect-dump` compares everything that the application shows. Write `_` for the
-tree and let the tool fill it in:
+`expect-dump` asserts against the entire rendered UI tree. Write `_` as a
+placeholder and let `--update` fill in the observed output:
 
 [source,scheme]
 ----
@@ -105,51 +108,55 @@ tree and let the tool fill it in:
 gui test my-app --update
 ----
 
-Read the change before you commit it: the tool writes what the application
-shows, right or wrong.
+Always review the generated diff before committing—`--update` records whatever
+the application currently renders.
 
-== See what it looks like
+== Capturing screenshots
 
-`(screenshot "after")` writes what is drawn to
-`.gui/shots/APP/SPEC/after.png`, and the report prints the path. The host draws
-the picture itself, so it needs no display and nothing can cover it.
+`(screenshot "after")` renders the current tree offscreen to
+`.gui/shots/APP/SPEC/after.png` and prints the output path. Because the host
+renders the frame directly, screenshots require no display and cannot be
+occluded by other windows.
 
 [#film]
-== Film it
+== Recording animated demos
 
-A film shows a specification at work, for a README or a page about your application:
+`gui film` turns a specification into an animated PNG suitable for READMEs and
+documentation:
 
 [source,sh]
 ----
 gui film my-app counting counting.png
 ----
 
-It is an animated PNG, 840 pixels wide, which browsers and GitHub play by themselves. The
-steps run as in `gui test`, without a display, and a specification that fails makes no
-film. The film adds what a person needs to follow it:
+The output is an 840 px wide animated PNG that plays automatically in browsers
+and on GitHub. It runs headless using the same steps as `gui test` and produces
+no file if the specification fails. Recording adjusts pacing so viewers can
+follow each interaction:
 
-* A pointer moves to what a step is about, and shows when it is pressed. The application
-does not see it on the way.
-* Text appears a letter at a time.
-* A drag, a turn of the wheel and `advance-time` go in small steps of 40 milliseconds. The
-application gets an event for each, so a specification that bounds the costs of these does
-not belong in a film.
-* The film rests for a moment at the first expectation after something changed. Put one
-where there is something to read.
+* A synthetic cursor moves to each target and highlights clicks (the
+  application does not receive intermediate cursor moves).
+* Typed text appears one character at a time.
+* Drags, wheel scrolls, and `advance-time` step in 40 ms increments. Because
+  the application receives an event for each increment, do not reuse
+  work-count assertions in a film specification.
+* The recording pauses briefly at the first expectation after a visual change;
+  place expectations wherever the viewer needs a moment to read.
 
-Time in a film is its own, so a slow machine makes the same one. An answer from a server
-or a job can come sooner or later: write `await` or `await-jobs` after the step that asks
-for it, and the film goes on when the answer is there. Text is drawn with the fonts of the
-machine.
+Film timing uses virtual time so slow machines produce identical output. When a
+step triggers a network request or worker job, follow it with `await` or
+`await-jobs` so the recording waits for the response. Text renders using the
+host machine's installed fonts.
 
-Give the window a size with `(window 800 500)` in the setup, so that text is large enough
-to read in a small picture. Films need a host with the `film` feature, which
-`blueprint run build -- --host-only --film` builds in a checkout of the platform.
+Set `(window 800 500)` in `setup` so text stays readable when scaled to 840 px.
+In a platform checkout, filming requires a host built with the `film` feature:
+`blueprint run build -- --host-only --film`.
 
-== Test two applications with one specification
+== Sharing a specification across peer applications
 
-Applications that must behave alike share a file. The specification names the
-others as peers, by their directory from the application's own:
+To verify that two implementations behave identically (for example, a `Tea`
+version and a `Signals` version), list the peer directory relative to the
+application in `setup`:
 
 [source,scheme]
 ----
@@ -159,15 +166,17 @@ others as peers, by their directory from the application's own:
   (steps ...))
 ----
 
-`gui test examples/counter-tea` then runs it against both.
+Running `gui test examples/counter-tea` then executes the specification against
+both applications.
 
-== Work on an application
+== Live reload during development
 
 [source,sh]
 ----
 gui dev my-app
 ----
 
-This builds and runs the application, and does so again whenever a `.roc` file in
-its directory changes. A version that does not build is reported, and the last
-one keeps running. Close the window to end.
+`gui dev` builds and opens the application, then rebuilds and restarts whenever
+a `.roc` file in that directory changes. If a build fails, it prints the
+compiler error and keeps the previous version running. Close the window to
+exit.

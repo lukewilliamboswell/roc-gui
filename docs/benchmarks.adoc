@@ -1,12 +1,13 @@
 = Measuring scaling
 
-A cost that is fine for ten rows can be ruinous for ten thousand. Scale is
-measured with an ordinary application whose data is large, never with an element
-or a renderer that only a benchmark has.
+Work that feels instant at ten rows can stall an app at ten thousand. Roc GUI
+measures scaling by running real applications at large data sizes, never with
+benchmark-only widgets or synthetic renderers.
 
-== Declare how a cost grows
+== Asserting scaling complexity
 
-Give a specification three sizes, and say after an action how its cost may grow:
+Configure a specification with three data sizes and place `expect-growth` after
+the action you want to bound:
 
 [source,scheme]
 ----
@@ -20,31 +21,33 @@ Give a specification three sizes, and say after an action how its cost may grow:
     (expect-growth linear)))
 ----
 
-The application declares `rows` as a storage key and makes as many rows as it
-says. An application without such a key can use `(sizes 4 16 64)` and repeat an
-action with `:times size`.
+Here the application declares `rows` as a local-storage key and generates that
+many items on boot. Applications without a data-size key can use
+`(sizes 4 16 64)` and repeat an action with `:times size`.
 
-`gui test` runs the specification at each size and then fits every counter:
+`gui test` runs the specification at all three sizes and fits every work
+counter against the size series:
 
 ....
 FAIL  my-app/specs/rows.scm: growth over its sizes
       my-app/specs/rows.scm:6:5: expected allocations to stay constant, saw 86, 268 and 992 at sizes 100, 1000 and 10000, which grows as size^0.57
 ....
 
-`constant`:: The count does not grow from one size to the next.
-`linear`:: Each added item costs no more than the items added before it. A fixed
-part does not matter, and a count that stops growing passes.
+`constant`:: The counter does not grow with input size.
+`linear`:: Marginal cost per added item does not increase as size grows. Fixed
+startup overhead does not fail the check, and sub-linear growth passes.
 
-Counts below 8, and byte counts below 192, are too small to fit. Choose sizes that
-are a constant factor apart. When a list shows only what fits its window, let the
-smallest size fill the window.
+Counts below 8 and byte counts below 192 are skipped as too small to fit
+reliably. Pick sizes separated by a constant factor (for example, 10×). For
+virtualized lists, make the smallest size large enough to fill the viewport.
 
-The fit uses deterministic counts alone. It gives the same answer on every
-machine, and on a busy one.
+Because scaling fits run purely on deterministic counters, results are
+repeatable across machines and under CPU load.
 
-== Find the cause
+== Diagnosing regressions
 
-Record the same runs, and compare the smallest with the largest:
+Record captures across all three sizes, then inspect growth and diff the
+smallest run against the largest:
 
 [source,sh]
 ----
@@ -53,17 +56,18 @@ gui observe growth rows@100.db rows@1000.db rows@10000.db
 gui observe compare rows@100.db rows@10000.db
 ----
 
-`record` prints where each capture went. `growth` shows every count at every size
-and judges them again. `compare` shows which commands, view work and allocations
-differ. <<understanding-captures>> explains the rest.
+`record` prints the path to each SQLite capture. `growth` prints every counter
+at each size and re-runs the complexity checks; `compare` highlights which
+commands, view updates, and allocations increased. See
+<<understanding-captures>> for the full query reference.
 
-== Compare two versions
+== Comparing two revisions
 
-Counts tell whether a change made the application do less. Compare captures of
-one specification from both versions; a difference is a real one, because the
-counts repeat exactly.
+Use deterministic counters to verify that a change reduces work: run the same
+specification on both revisions and diff the captures. Because counters repeat
+identically for a given build, any change is real.
 
-Time tells how much a person notices. Compare times only between captures from
-the same machine, display and build level, and record each version several times
-to see how much they vary by themselves. Build with `--opt speed` when the time
-that the application itself takes is the question.
+Use wall-clock timings to check user-visible responsiveness, but compare times
+only across captures recorded on the same machine, display, and optimization
+level. Record several runs per revision to account for noise, and build with
+`--opt speed` when measuring Roc execution time.
