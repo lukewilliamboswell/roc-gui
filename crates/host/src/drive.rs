@@ -159,13 +159,13 @@ impl Driver<'_> {
                 Ok(Vec::new())
             }
             Step::Find(at) => self.look(|view, window| describe(view, window, at)),
-            Step::Tree(at) => self.look(|view, _| {
+            Step::Tree(at) => self.look(|view, window| {
                 let session = view.session().borrow();
                 let tree = session.tree();
                 let shown = if at.is_empty() {
                     outline(tree, &steps::top(tree))
                 } else {
-                    let found = at.find(tree);
+                    let found = view.find(at, window);
                     if found.keys.len() != 1 {
                         let mut answer = vec![format!("count {}", found.keys.len())];
                         answer.extend(names(&found));
@@ -193,11 +193,16 @@ impl Driver<'_> {
                     .collect())
             }
             Step::Capture(path) => {
-                let (session, size) =
-                    self.look(|view, window| (view.session().clone(), window.viewport_size()))?;
+                let (session, size, held) = self
+                    .window
+                    .update(self.cx, |view, window, cx| {
+                        let session = view.session().clone();
+                        (session, window.viewport_size(), view.held(window, cx))
+                    })
+                    .map_err(|error| Trouble::Defect(error.to_string()))?;
                 // Drawing the image is not the application's work.
                 let recorder = crate::observing::recorder();
-                recorder.aside(|| capture(session, size, path))?;
+                recorder.aside(|| capture(session, held, size, path))?;
                 Ok(Vec::new())
             }
             _ => unreachable!("every action acts"),
@@ -255,7 +260,7 @@ impl Driver<'_> {
     /// The middle of the one element that a locator finds.
     fn middle(&mut self, at: &Locator) -> Result<Point<Pixels>, Trouble> {
         self.look(|view, window| {
-            let found = at.find(view.session().borrow().tree());
+            let found = view.find(at, window);
             let [key] = found.keys[..] else {
                 let count = match found.keys.len() {
                     0 => "none".to_owned(),
@@ -342,11 +347,11 @@ fn shown(view: &AppView, window: &Window, key: Key) -> Option<Bounds<Pixels>> {
 fn describe(view: &AppView, window: &Window, at: &Locator) -> Vec<String> {
     let session = view.session().borrow();
     let tree = session.tree();
-    let found = at.find(tree);
+    let found = view.find(at, window);
     let mut answer = vec![format!("count {}", found.keys.len())];
     if let [key] = found.keys[..] {
         answer.extend([
-            format!("text {}", escape(&tree.caption(key))),
+            format!("text {}", escape(&semantics::text(tree, key))),
             format!("enabled {}", semantics::enabled(tree.node(key))),
             format!("shown {}", shown(view, window, key).is_some()),
             format!("focused {}", view.focused(window) == Some(key)),
@@ -359,15 +364,17 @@ fn describe(view: &AppView, window: &Window, at: &Locator) -> Vec<String> {
 #[cfg(feature = "capture")]
 fn capture(
     session: std::rc::Rc<std::cell::RefCell<roc_gui_wire::session::Session>>,
+    held: roc_gui_view::Held,
     size: gpui::Size<Pixels>,
     path: &str,
 ) -> Result<(), String> {
-    crate::capture::write(session, size, path)
+    crate::capture::write(session, held, size, path)
 }
 
 #[cfg(not(feature = "capture"))]
 fn capture(
     _: std::rc::Rc<std::cell::RefCell<roc_gui_wire::session::Session>>,
+    _: roc_gui_view::Held,
     _: gpui::Size<Pixels>,
     _: &str,
 ) -> Result<(), String> {

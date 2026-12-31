@@ -7,7 +7,7 @@
 //! and a name, the outermost first. A role takes `*` for any name, and `#2`
 //! for the second of several.
 
-use crate::semantics;
+use crate::semantics::{self, Closed};
 use crate::vocabulary;
 use gpui::{Keystroke, OperatingSystem};
 use roc_gui_wire::tree::{Key, Kind, ROOT, Tree};
@@ -275,7 +275,8 @@ impl Locator {
         self.0.is_empty()
     }
 
-    pub fn find(&self, tree: &Tree) -> Found {
+    /// `closed` says which children of a node are out of sight.
+    pub fn find(&self, tree: &Tree, closed: &dyn Fn(Key) -> Closed) -> Found {
         let mut found = Found {
             keys: vec![ROOT],
             ..Found::default()
@@ -285,7 +286,7 @@ impl Locator {
                 // The rest has no one element to be looked for in.
                 return found;
             };
-            let named: Vec<(Key, String)> = with_role(tree, scope, &part.role)
+            let named: Vec<(Key, String)> = with_role(tree, scope, &part.role, closed)
                 .into_iter()
                 .map(|key| (key, semantics::name(tree, key)))
                 .collect();
@@ -316,15 +317,20 @@ impl Locator {
 }
 
 /// Every element with this role inside `scope`, in document order.
-fn with_role(tree: &Tree, scope: Key, role: &str) -> Vec<Key> {
+fn with_role(tree: &Tree, scope: Key, role: &str, closed: &dyn Fn(Key) -> Closed) -> Vec<Key> {
+    let inside = |key| {
+        let mut children = semantics::open_children(tree, key, closed(key));
+        children.reverse();
+        children
+    };
     let mut found = Vec::new();
-    let mut pending: Vec<Key> = tree.node(scope).children.iter().rev().copied().collect();
+    let mut pending = inside(scope);
     while let Some(key) = pending.pop() {
         let node = tree.node(key);
         if semantics::element(node).is_some_and(|known| known.role_name == role) {
             found.push(key);
         }
-        pending.extend(node.children.iter().rev().copied());
+        pending.extend(inside(key));
     }
     found
 }
@@ -398,7 +404,7 @@ fn write_node(tree: &Tree, key: Key, depth: usize, out: &mut String) {
                 .all(|&child| !matches!(tree.node(child).kind, Kind::Element(_)));
             for &child in &node.children {
                 match &tree.node(child).kind {
-                    Kind::Text if text_only => {
+                    Kind::Text if text_only && !tree.node(child).text.is_empty() => {
                         out.push(' ');
                         out.push_str(&quoted(&tree.node(child).text));
                     }
@@ -407,6 +413,8 @@ fn write_node(tree: &Tree, key: Key, depth: usize, out: &mut String) {
             }
             out.push(')');
         }
+        // The engine marks some places with empty text.
+        Kind::Text if node.text.is_empty() => {}
         Kind::Text => {
             indent(out);
             out.push_str(&quoted(&node.text));
@@ -464,7 +472,7 @@ mod tests {
         let Step::Find(at) = &parse(line).unwrap().steps[0].step else {
             panic!("{line:?} is not a find");
         };
-        at.find(&tree())
+        at.find(&tree(), &|_| Closed::No)
     }
 
     #[test]
@@ -497,7 +505,7 @@ mod tests {
         assert!(
             reason("click\tbuton\tSave")
                 .reason
-                .contains("the roles are button, group")
+                .contains("the roles are button, canvas")
         );
         assert!(reason("click\tbutton").reason.contains("pairs"));
         assert!(reason("press\tctrl-").reason.contains("not a keystroke"));

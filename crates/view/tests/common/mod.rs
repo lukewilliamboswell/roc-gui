@@ -2,8 +2,9 @@
 #![allow(dead_code)]
 
 use gpui::{
-    App, AppContext, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext,
-    WindowHandle, px, size,
+    App, AppContext, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, WindowHandle, point, px, size,
 };
 use roc_gui_view::{AppView, Host};
 use roc_gui_wire::batch::Effect;
@@ -172,5 +173,143 @@ impl Bench {
                 most
             })
             .unwrap()
+    }
+
+    /// Send window events, drawing after each as a person would see it.
+    pub fn send(&mut self, events: impl IntoIterator<Item = PlatformInput>) {
+        for event in events {
+            self.cx
+                .update_window(self.window.into(), |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                })
+                .unwrap();
+            self.draw();
+        }
+    }
+
+    /// Where the node with this wire id is, if it is drawn.
+    pub fn place(&mut self, node: u32) -> Option<Bounds<Pixels>> {
+        self.window
+            .update(&mut self.cx, |view, _, _| {
+                let key = view.session().borrow().tree().key(node)?;
+                Some(view.place(key)?.bounds)
+            })
+            .unwrap()
+    }
+
+    pub fn middle(&mut self, node: u32) -> Point<Pixels> {
+        self.place(node).expect("the node is drawn").center()
+    }
+
+    pub fn down(&mut self, position: Point<Pixels>, clicks: usize) {
+        self.send([
+            moved(position, false),
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: clicks,
+                first_mouse: false,
+            }),
+        ]);
+    }
+
+    pub fn up(&mut self, position: Point<Pixels>) {
+        self.send([PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        })]);
+    }
+
+    pub fn click_at(&mut self, position: Point<Pixels>) {
+        self.down(position, 1);
+        self.up(position);
+    }
+
+    pub fn click(&mut self, node: u32) {
+        let at = self.middle(node);
+        self.click_at(at);
+    }
+
+    /// Press at one place and let go at another.
+    pub fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.down(from, 1);
+        self.send([moved(from + (to - from) / 2., true), moved(to, true)]);
+        self.up(to);
+    }
+
+    pub fn wheel(&mut self, position: Point<Pixels>, down: f32) {
+        self.send([
+            moved(position, false),
+            PlatformInput::Scroll(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
+                ..Default::default()
+            }),
+        ]);
+    }
+
+    /// Type text the way a keyboard does, a letter at a time.
+    pub fn type_text(&mut self, text: &str) {
+        for letter in text.chars() {
+            let keystroke = Keystroke {
+                key: letter.to_lowercase().to_string(),
+                key_char: Some(letter.to_string()),
+                ..Default::default()
+            };
+            self.cx
+                .update_window(self.window.into(), |_, window, cx| {
+                    window.dispatch_keystroke(keystroke, cx);
+                })
+                .unwrap();
+            self.draw();
+        }
+    }
+
+    /// What the program heard since the last call: handlers and texts.
+    pub fn said(&mut self) -> Vec<(u32, String)> {
+        self.heard
+            .borrow_mut()
+            .drain(..)
+            .map(|(_, handler, bytes)| (handler, String::from_utf8_lossy(&bytes).into_owned()))
+            .collect()
+    }
+
+    /// An attribute of a node as the tree has it.
+    pub fn attr(&mut self, node: u32, name: &str) -> Option<String> {
+        self.window
+            .update(&mut self.cx, |view, _, _| {
+                let session = view.session().borrow();
+                let tree = session.tree();
+                Some(tree.node(tree.key(node)?).attr(name)?.to_owned())
+            })
+            .unwrap()
+    }
+}
+
+fn moved(position: Point<Pixels>, pressed: bool) -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button: pressed.then_some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    })
+}
+
+/// The payload kind of text.
+pub const TEXT: u8 = 1;
+
+/// A program whose answer to handler `h` is to set `attr` of `node` to what
+/// it is told, for each `(h, node, attr)`.
+pub fn echo(
+    rules: &'static [(u32, u32, &'static str)],
+) -> impl FnMut(u32, u32, &[u8]) -> Commands + 'static {
+    move |_, handler, payload| {
+        let mut out = Commands::new();
+        for (_, node, attr) in rules.iter().filter(|rule| rule.0 == handler) {
+            out.attr(*node, attr, Some(std::str::from_utf8(payload).unwrap()));
+        }
+        out
     }
 }

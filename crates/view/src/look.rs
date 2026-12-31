@@ -3,11 +3,10 @@
 use gpui::{
     AlignItems, App, BoxShadow, DefiniteLength, Div, FlexDirection, FlexWrap, FontWeight, Hsla,
     InteractiveElement, JustifyContent, Length, Overflow, Pixels, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, TextOverflow, WhiteSpace,
-    point, px, relative, rgb,
+    StyleRefinement, Styled, TextAlign, TextOverflow, WhiteSpace, point, px, relative, rgb,
 };
 use roc_gui_wire::Result;
-use roc_gui_wire::tree::{Kind, Node};
+use roc_gui_wire::tree::Node;
 
 /// The host's own colors, for whatever the application leaves unsaid.
 #[derive(Clone, Copy)]
@@ -148,6 +147,8 @@ pub struct Around {
     pub along: FlexDirection,
     /// Whether the container stretches a child across the layout axis.
     pub stretch: bool,
+    /// Whether the child takes the whole container, whatever its style says.
+    pub fills: bool,
     /// Whether the container is as long as its content, and scrolls it.
     pub loose: bool,
 }
@@ -159,14 +160,25 @@ impl Around {
         height: true,
         along: FlexDirection::Column,
         stretch: true,
+        fills: true,
+        loose: false,
+    };
+
+    /// A place that says nothing.
+    pub const FREE: Self = Self {
+        width: false,
+        height: false,
+        along: FlexDirection::Column,
+        stretch: false,
+        fills: false,
         loose: false,
     };
 
     /// Whether the width and the height of `node` follow from its place and
     /// its style alone.
     pub fn settles(&self, node: &Node) -> (bool, bool) {
-        if is_window(node) {
-            return (true, true);
+        if self.fills {
+            return (self.width, self.height);
         }
         let row = self.along == FlexDirection::Row;
         let side = |name: &str, known: bool, main: bool| match node.attr(name) {
@@ -190,6 +202,7 @@ impl Around {
             along,
             stretch: matches!(node.attr("align"), None | Some("stretch"))
                 && node.attr("wrap").is_none(),
+            fills: false,
             loose: false,
         }
     }
@@ -229,51 +242,46 @@ fn definite(pixels: f32) -> DefiniteLength {
 }
 
 /// Refuse a value that no style word means.
-pub fn check(node: &Node) -> Result<()> {
-    for (name, word) in &node.attrs {
-        let known = match name.as_str() {
-            "gap" | "padding" | "padding-top" | "padding-right" | "padding-bottom"
-            | "padding-left" | "border-width" | "border-top" | "border-right" | "border-bottom"
-            | "border-left" | "radius" | "font-size" | "font-weight" | "shadow" | "shadow-y"
-            | "shadow-alpha" | "open-width" | "open-height" => number(word).is_some(),
-            "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
-                length(word).is_some()
-            }
-            "bg" | "hover-bg" | "active-bg" | "disabled-bg" | "fg" | "disabled-fg"
-            | "focus-color" | "border-color" | "shadow-color" => color(word, false).is_some(),
-            "grow" | "enabled" => matches!(word.as_str(), "true" | "false"),
-            "overflow-x" | "overflow-y" => word == "clip",
-            "wrap" => word == "true",
-            "text-align" => matches!(word.as_str(), "center" | "end"),
-            "align" => matches!(
-                word.as_str(),
-                "start" | "center" | "end" | "baseline" | "stretch"
-            ),
-            "justify" => matches!(
-                word.as_str(),
-                "start" | "center" | "end" | "between" | "around"
-            ),
-            "font-face" => word == "monospace",
-            "text-overflow" => matches!(word.as_str(), "nowrap" | "ellipsis"),
-            _ => true,
-        };
-        if !known {
-            return Err(format!("{name} can't be {word:?}"));
+pub fn check(name: &str, word: &str) -> Result<()> {
+    let known = match name {
+        "gap" | "padding" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left"
+        | "border-width" | "border-top" | "border-right" | "border-bottom" | "border-left"
+        | "radius" | "font-size" | "font-weight" | "shadow" | "shadow-y" | "shadow-alpha" => {
+            number(word).is_some()
         }
+        "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
+            length(word).is_some()
+        }
+        "bg" | "hover-bg" | "active-bg" | "disabled-bg" | "fg" | "disabled-fg" | "focus-color"
+        | "border-color" | "shadow-color" => color(word, false).is_some(),
+        "grow" => matches!(word, "true" | "false"),
+        "overflow-x" | "overflow-y" => word == "clip",
+        "wrap" => word == "true",
+        "text-align" => matches!(word, "center" | "end"),
+        "align" => matches!(word, "start" | "center" | "end" | "baseline" | "stretch"),
+        "justify" => matches!(word, "start" | "center" | "end" | "between" | "around"),
+        "font-face" => word == "monospace",
+        "text-overflow" => matches!(word, "nowrap" | "ellipsis"),
+        _ => false,
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(format!("{name} can't be {word:?}"))
     }
-    Ok(())
-}
-
-/// The window's content, which fills the window.
-fn is_window(node: &Node) -> bool {
-    matches!(&node.kind, Kind::Element(tag) if tag == "gui-window")
 }
 
 /// The size of `node` and its part in its container's layout.
 pub fn outer(style: &mut StyleRefinement, node: &Node, around: Around) {
-    if is_window(node) {
-        style.size.width = Some(relative(1.).into());
-        style.size.height = Some(relative(1.).into());
+    if around.fills {
+        if around.width {
+            style.size.width = Some(relative(1.).into());
+        }
+        if around.height {
+            style.size.height = Some(relative(1.).into());
+        }
+        style.min_size.width = Some(px(0.).into());
+        style.min_size.height = Some(px(0.).into());
         return;
     }
     let extent = |name: &str| node.attr(name).and_then(length);
@@ -323,6 +331,35 @@ pub fn outer(style: &mut StyleRefinement, node: &Node, around: Around) {
     }
 }
 
+/// Where `node` puts its children.
+pub fn place(style: &mut StyleRefinement, node: &Node) {
+    style.align_items = match node.attr("align") {
+        Some("start") => Some(AlignItems::FlexStart),
+        Some("center") => Some(AlignItems::Center),
+        Some("end") => Some(AlignItems::FlexEnd),
+        Some("baseline") => Some(AlignItems::Baseline),
+        Some("stretch") => Some(AlignItems::Stretch),
+        _ => style.align_items,
+    };
+    style.justify_content = match node.attr("justify") {
+        Some("start") => Some(JustifyContent::FlexStart),
+        Some("center") => Some(JustifyContent::Center),
+        Some("end") => Some(JustifyContent::FlexEnd),
+        Some("between") => Some(JustifyContent::SpaceBetween),
+        Some("around") => Some(JustifyContent::SpaceAround),
+        _ => style.justify_content,
+    };
+}
+
+/// What a control is doing, as far as its paint is concerned.
+#[derive(Clone, Copy, PartialEq)]
+pub enum State {
+    Idle,
+    /// A pointer holds it down.
+    Held,
+    Disabled,
+}
+
 /// Paint `node` and lay out what is inside it.
 pub fn inner(
     element: Stateful<Div>,
@@ -330,7 +367,7 @@ pub fn inner(
     theme: &Theme,
     fonts: &Fonts,
     direction: FlexDirection,
-    enabled: bool,
+    state: State,
 ) -> Stateful<Div> {
     let paint = |name: &str| node.attr(name).and_then(|word| color(word, theme.dark));
     let count = |name: &str| node.attr(name).and_then(number);
@@ -384,22 +421,7 @@ pub fn inner(
     if let Some(value) = paint("border-color") {
         style.border_color = Some(value.into());
     }
-    style.align_items = match node.attr("align") {
-        Some("start") => Some(AlignItems::FlexStart),
-        Some("center") => Some(AlignItems::Center),
-        Some("end") => Some(AlignItems::FlexEnd),
-        Some("baseline") => Some(AlignItems::Baseline),
-        Some("stretch") => Some(AlignItems::Stretch),
-        _ => style.align_items,
-    };
-    style.justify_content = match node.attr("justify") {
-        Some("start") => Some(JustifyContent::FlexStart),
-        Some("center") => Some(JustifyContent::Center),
-        Some("end") => Some(JustifyContent::FlexEnd),
-        Some("between") => Some(JustifyContent::SpaceBetween),
-        Some("around") => Some(JustifyContent::SpaceAround),
-        _ => style.justify_content,
-    };
+    place(style, node);
     if node.attr("wrap").is_some() {
         style.flex_wrap = Some(FlexWrap::Wrap);
     }
@@ -428,19 +450,24 @@ pub fn inner(
             inset: false,
         }]);
     }
-    if enabled {
-        if let Some(value) = paint("hover-bg") {
-            element = element.hover(|style| style.bg(value));
+    match state {
+        State::Idle => {
+            if let Some(value) = paint("hover-bg") {
+                element = element.hover(|style| style.bg(value));
+            }
         }
-        if let Some(value) = paint("active-bg") {
-            element = element.active(|style| style.bg(value));
+        State::Held => {
+            if let Some(value) = paint("active-bg") {
+                element = element.bg(value);
+            }
         }
-    } else {
-        if let Some(value) = paint("disabled-bg") {
-            element = element.bg(value);
-        }
-        if let Some(value) = paint("disabled-fg") {
-            element = element.text_color(value);
+        State::Disabled => {
+            if let Some(value) = paint("disabled-bg") {
+                element = element.bg(value);
+            }
+            if let Some(value) = paint("disabled-fg") {
+                element = element.text_color(value);
+            }
         }
     }
     element
@@ -477,30 +504,35 @@ fn type_of(style: &mut StyleRefinement, node: &Node, theme: &Theme, fonts: &Font
     }
 }
 
-/// The host's own button, under whatever the application's style says.
-pub fn button(element: Stateful<Div>, theme: &Theme, enabled: bool, node: &Node) -> Stateful<Div> {
-    let (over, down) = (theme.over, theme.down);
+/// The host's own face of a control, under whatever its style says. One that
+/// is `on` has another color, which hovering does not change.
+pub fn face(
+    element: Stateful<Div>,
+    theme: &Theme,
+    state: State,
+    node: &Node,
+    on: bool,
+) -> Stateful<Div> {
+    let over = theme.over;
     let element = element
         .items_center()
-        .justify_center()
         .px(px(12.))
         .py(px(6.))
         .rounded(px(6.))
         .border_1()
         .border_color(theme.line)
-        .bg(theme.face)
+        .bg(if state == State::Held {
+            theme.down
+        } else {
+            theme.face
+        })
         .text_color(theme.ink);
-    if enabled {
-        // GPUI takes one hover and one active style, so the host's own yield.
-        let mut element = element.cursor_pointer();
-        if node.attr("hover-bg").is_none() && node.attr("bg").is_none() {
-            element = element.hover(|style| style.bg(over));
+    match state {
+        State::Disabled => element.opacity(0.5),
+        // GPUI takes one hover style, so the host's own yields.
+        State::Idle if !on && node.attr("hover-bg").is_none() && node.attr("bg").is_none() => {
+            element.hover(move |style| style.bg(over))
         }
-        if node.attr("active-bg").is_none() && node.attr("bg").is_none() {
-            element = element.active(|style| style.bg(down));
-        }
-        element
-    } else {
-        element.opacity(0.5)
+        _ => element,
     }
 }
