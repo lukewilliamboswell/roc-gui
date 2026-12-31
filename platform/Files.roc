@@ -8,7 +8,7 @@ import WaitHost
 
 ## Saving a file where the user chooses, the files an app stores between
 ## launches, and building a file in a worker task's job (see
-## docs/architecture-services.adoc, "Workers"). A job
+## `docs/workers.adoc`). A job
 ## reads the files it was sent, and writes to a builder, with methods
 ## (`file.read!(...)`, `out.append!(...)`, `out.finish!()`): those files
 ## and builders carry the job's effects. Opening a builder has no file to
@@ -185,8 +185,8 @@ Files := [].{
 	## in a window, use `Ui.file_button`. The panel opens on the window whose
 	## input asked, after the panels that were asked for before it.
 	##
-	## Disposal closes a panel that is still open, and files that the user has
-	## chosen are then not delivered. So ask from a sender of the store
+	## Disposal drops the answer: a panel that is still open stays until the user
+	## closes it, and what they choose there is not delivered. So ask from a sender of the store
 	## (`Engine.on_post`), which stays, and not from a view that can go.
 	pick_files : PickFilesProps -> Effect.Ask(PickFilesResult, PickFilesError)
 	pick_files = GivenInternal.pick_files
@@ -211,7 +211,7 @@ Files := [].{
 	PickFolderResult : FolderInternal.PickFolderResult
 
 	## Why there is no folder. `NotPermitted`: the system gives the app no
-	## access to it. `TooManyHandles`: the app has 256 folders and listings open.
+	## access to it. `TooManyHandles`: the app has 256 folders open.
 	## `Unavailable`: the app has no window for the panel, or the folder has gone.
 	## `NotGranted`: the app's grants do not list `Grants.files`. `Refused`: the app has too
 	## many requests open.
@@ -246,8 +246,9 @@ Files := [].{
 	## last step failed, which makes the change last through a power cut,
 	## the new file is in place and the answer is `Unavailable`.
 	##
-	## Disposal closes a panel that is still open. Once the user has chosen
-	## a place, the copy is finished, and quitting waits for it.
+	## Disposal drops the answer. A panel that is still open stays, and what the
+	## user chooses there is not written. Once they have chosen a place, the copy
+	## is finished, and quitting waits for it.
 	save_file : FileInternal.File, SaveFileProps -> Effect.Ask(SaveResult, SaveError)
 	save_file = FileInternal.save_file
 

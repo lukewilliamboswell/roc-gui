@@ -132,8 +132,7 @@ FolderInternal := [].{
 	## no access. `NotFound`: the folder was deleted.
 	## `AlreadyRead`: a copy of this stream has read on, and a listing gives
 	## each piece once. `NotListable`: the disk's format can't be listed.
-	## `TooManyHandles`: the app has 256 folders and listings open, or the job
-	## 16 listings. `Unavailable`: the disk failed.
+	## `TooManyHandles`: the app has 256 folders open, or the job 16 listings. `Unavailable`: the disk failed.
 	ListError : [NotPermitted, NotFound, TooManyHandles, AlreadyRead, NotListable, Unavailable]
 
 	## Why a path was not opened. `InvalidPath`: it is empty, over 4,096 bytes
