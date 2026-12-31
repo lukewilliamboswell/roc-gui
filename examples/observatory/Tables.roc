@@ -12,7 +12,8 @@ Tables := [].{
 
 	view : { label : Str, tables : List(Pack.Table), open : About -> msg } -> Tea.View(msg)
 	view = |{ label, tables, open }| {
-		lines = tables.map(lines_of).join()
+		# The bar that scrolls across lies over the last line, so that is empty.
+		lines = tables.map(lines_of).join().append(End)
 		widest = tables.fold(0, |most, table| widths(table).fold(gap, |sum, width| sum + width + gap).max(most))
 		Ui.scroll(
 			{ label: "${label} across", axis: Across, style: { grow: Bool.True } },
@@ -37,6 +38,7 @@ Line : [
 	Head(List({ text : Str, width : U32, end : Bool })),
 	Row(List({ text : Str, width : U32, end : Bool, opens : Str })),
 	Nothing,
+	End,
 ]
 
 lines_of : Pack.Table -> List(Line)
@@ -75,6 +77,7 @@ line_view = |line, key, open| match line {
 	Title(text) => Ui.row({ key: Key(key), style: { padding_left: Px(gap), padding_top: Px(14), padding_bottom: Px(2) } }, [Ui.text(text, { style: { font_weight: 600, font_size: 14 } })])
 	Note(text) => Ui.row({ key: Key(key), style: { padding_left: Px(gap), padding_bottom: Px(4) } }, [Ui.text(text, { style: { ..Look.quiet, max_width: Px(600) } })])
 	Nothing => Ui.row({ key: Key(key), style: { padding_left: Px(gap), height: Px(22) } }, [Ui.text(Pack.nothing, { style: Look.quiet })])
+	End => Ui.row({ key: Key(key), style: { height: Px(16) } }, [])
 	Head(cells) => Ui.row(
 		{ key: Key(key), style: { ..row_style, border_bottom: Px(1), border_color: Look.line } },
 		cells.map(|{ text, width, end }| Ui.text(text, { style: { ..Look.cell, fg: Look.faint, width: Px(width), text_align: if (end) End else Start } })),
@@ -88,7 +91,7 @@ line_view = |line, key, open| match line {
 					Ui.text(text, { tooltip: if (letters(text) > 64) text else "", style })
 				} else {
 					Ui.content_button(
-						{ label: "${opens} ${text}", on_press: open({ what: opens, id: text }), style: { width: Px(width), height: Px(20), padding: 0, border_width: 0, radius: 3, justify: End, bg: Look.page, hover_bg: Look.chosen } },
+						{ label: "${opens} ${text}", on_press: open({ what: opens, id: text }), style: { width: Px(width), height: Px(20), padding: 0, border_top: Px(0), border_right: Px(0), border_bottom: Px(0), border_left: Px(0), radius: 3, justify: End, bg: Look.page, hover_bg: Look.chosen } },
 						[Ui.text(text, { style: { ..Look.cell, fg: Look.link } })],
 					)
 				}

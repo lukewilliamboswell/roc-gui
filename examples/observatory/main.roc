@@ -614,7 +614,7 @@ moment = |row, is_chosen| {
 						Ok({ about, moment: at }) => Choose(about, at)
 						Err(_) => Hover("")
 					},
-					style: { ..moment_style, border_width: 0, radius: 0, bg: if (is_chosen) Look.chosen else Look.page, hover_bg: if (is_chosen) Look.chosen else Look.hover },
+					style: { ..moment_style, border_top: Px(0), border_right: Px(0), border_bottom: Px(0), border_left: Px(0), bg: if (is_chosen) Look.chosen else Look.page, hover_bg: if (is_chosen) Look.chosen else Look.hover },
 				},
 				moment_cells(row, Default),
 			),

@@ -28,7 +28,11 @@ FROM sync_work AS w JOIN syncs AS s ON s.id = w.sync_id
 WHERE s.tick_id = ?1 GROUP BY w.op ORDER BY count DESC, w.op;
 
 -- 5. Requests that it made, sent, answered or ended.
-SELECT e.event, e.service, e.request, e.ticket, e.bytes
+SELECT e.event, COALESCE(
+           e.service,
+           (SELECT service FROM effects WHERE request = e.request AND service IS NOT NULL LIMIT 1),
+           (SELECT service FROM effects WHERE ticket = e.ticket AND event = 'waiting' LIMIT 1)
+       ) AS service, e.request, e.ticket, e.bytes
 FROM effects AS e JOIN turns AS t ON t.id = e.turn_id
 WHERE t.tick_id = ?1 ORDER BY e.id LIMIT 200;
 

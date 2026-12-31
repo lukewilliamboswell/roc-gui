@@ -107,7 +107,7 @@ Timeline := [].{
 		mark = match chosen {
 			At(moment) if moment >= span.from and moment <= span.to and span.to > span.from => {
 				x = ((moment - span.from) * wide.to_i64() // (span.to - span.from)).to_i32_wrap()
-				[Shape.line({ key: "chosen", x1: x, y1: 0, x2: x, y2: height_of_times, stroke: Look.faint })]
+				[0, lane_height + lane_gap].map(|top| Shape.line({ key: "chosen ${top.to_str()}", x1: x, y1: top + label_height, x2: x, y2: top + lane_height, stroke: Look.faint }))
 			}
 			_ => []
 		}

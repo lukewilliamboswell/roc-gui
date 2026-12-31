@@ -16,7 +16,7 @@ Growth := [].{
 
 	## Judge captures from their answers to the `growth` query. The error is a
 	## sentence that says which captures it needs.
-	read : List(List(List(Str))) -> Try({ table : Pack.Table, problems : List(Str) }, Str)
+	read : List(List(List(Str))) -> Try({ tables : List(Pack.Table), grows : Bool }, Str)
 	read = |captures| {
 		runs = captures.map(|rows| rows.keep_oks(counted))
 		first = match runs.first() {
@@ -41,14 +41,19 @@ Growth := [].{
 			},
 		).join()
 		at = |run, row| run.rows.find_first(|other| other.place == row.place and other.counter == row.counter).map_ok(|other| other.count.to_str()) ?? Pack.unknown
+		finding = if (problems.is_empty()) [["every step grows as its specification declares"]] else problems.map(|problem| [problem])
 		Ok({
-			problems,
-			table: {
-				title: "Counts at three sizes",
-				note: "Each action is known by the line and the column of the step that asks for its growth.",
-				columns: ["step", "declared", "counter", "at ${sizes.small.to_str()}", "at ${sizes.medium.to_str()}", "at ${sizes.large.to_str()}"],
-				rows: small.rows.map(|row| [row.place, if (row.declared == Linear) "linear" else "constant", row.counter, row.count.to_str(), at(medium, row), at(large, row)]),
-			},
+			# Whether something grows faster than declared.
+			grows: !problems.is_empty(),
+			tables: [
+				{ title: "The finding", note: "", columns: ["finding"], rows: finding },
+				{
+					title: "Counts at three sizes",
+					note: "Each action is known by the line and the column of the step that asks for its growth.",
+					columns: ["step", "declared", "counter", "at ${sizes.small.to_str()}", "at ${sizes.medium.to_str()}", "at ${sizes.large.to_str()}"],
+					rows: small.rows.map(|row| [row.place, if (row.declared == Linear) "linear" else "constant", row.counter, row.count.to_str(), at(medium, row), at(large, row)]),
+				},
+			],
 		})
 	}
 
@@ -230,7 +235,7 @@ run_at = |size, turns, commands| [["s", "d", size, "4", "5", "constant", "turns"
 # Captures come in any order.
 expect {
 	read = Growth.read([run_at("1000", "1", "900"), run_at("10", "1", "9"), run_at("100", "1", "90")])
-	read.map_ok(|{ table, problems }| (table.rows.last(), problems.len())) == Ok((Ok(["4:5", "constant", "commands", "9", "90", "900"]), 1))
+	read.map_ok(|{ tables, grows }| (tables.map(|table| (table.rows.last(), table.rows.len())).last(), grows)) == Ok((Ok((Ok(["4:5", "constant", "commands", "9", "90", "900"]), 2)), Bool.True))
 }
 
 expect Growth.read([run_at("10", "1", "9"), run_at("10", "1", "9"), run_at("100", "1", "90")]).is_err()

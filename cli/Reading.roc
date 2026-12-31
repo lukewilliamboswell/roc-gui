@@ -49,15 +49,9 @@ Reading := [].{
 			check!(capture)?
 			caution!(capture)?
 		}
-		{ table, problems } = grown!([small, medium, large])?
-		print!([table])?
-		if problems.is_empty() {
-			Stdout.line!("every step grows as its specification declares")?
-			Ok(0)
-		} else {
-			Stdout.line!(Str.join_with(problems, "\n"))?
-			Ok(1)
-		}
+		{ tables, grows } = grown!([small, medium, large])?
+		print!(tables)?
+		Ok(if (grows) 1 else 0)
 	}
 
 	## What `query`, `compare` or `growth` says of captures.
@@ -66,7 +60,7 @@ Reading := [].{
 		match (name, captures) {
 			("compare", [before, after]) => Ok(Compare.tables(sides!(before)?, sides!(after)?))
 			("compare", _) => Err(App.unusable("a comparison needs two captures"))
-			("growth", _) => grown!(captures).map_ok(|{ table, .. }| [table])
+			("growth", _) => grown!(captures).map_ok(|{ tables, .. }| tables)
 			(_, [capture]) if name == "overview" or Pack.names.contains(name) => ask!(capture, name, id)
 			_ => Err(App.unusable("there is no query ${name} of ${captures.len().to_str()} captures"))
 		}
