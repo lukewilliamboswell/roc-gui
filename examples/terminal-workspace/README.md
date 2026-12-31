@@ -1,23 +1,23 @@
 # Terminal Workspace
 
-Two terminals side by side. Each runs one command line at a time in the system's
-shell and shows what comes while it runs. A `cd` holds for the next command, and what
-was printed can be searched.
+Two side-by-side shell panes that run one command at a time via `/bin/sh`,
+streaming output live and supporting scrollback search. Changing directories
+with `cd` persists to subsequent commands in that pane, while each command runs
+in a fresh subshell without carrying over shell variables. Commands have no
+stdin or PTY, so interactive prompts, editors, and pagers do not work; each
+pane retains the latest 10,000 lines.
 
-- **Frontend**: Signals. Each terminal is the same component with its own cells, so
-  output in one wakes nothing in the other.
-- **Grants**: `cmd` for `/bin/sh` alone, and `workers`, where each command is a job that
-  sends its output. A shell can start whatever the person can, so this grant is wide.
-- **Keys**: Enter runs, Escape stops, the up and down arrows bring back earlier
-  commands, Ctrl+L clears, Ctrl+F searches, and Ctrl+1 and Ctrl+2 go to a terminal.
-
-A command has no input and no screen of its own: a program that asks a question
-gets no answer, and an editor or a pager can't be used here. Each command has a new
-shell, which keeps the folder and no variables. The newest 10,000 lines stay.
+Built with `Signals` so each pane is an isolated instance with its own cells,
+and streaming output in one pane never wakes the other. Requires `Grants.cmd`
+for `/bin/sh` and `Grants.workers` for streaming command jobs. Because `/bin/sh`
+can invoke anything the user can run, this grant is broad.
 
 ```sh
 gui dev examples/terminal-workspace
 gui test examples/terminal-workspace
 ```
 
-The specifications start the real shell, with commands that only print and wait.
+Shortcuts: `Enter` runs a command, `Escape` stops it, `Up`/`Down` cycle command
+history, `Ctrl+L` clears output, `Ctrl+F` searches output, and `Ctrl+1`/`Ctrl+2`
+focus each pane. The specifications run the real `/bin/sh` with simple print
+and sleep commands.

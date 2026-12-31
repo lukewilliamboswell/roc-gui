@@ -1,21 +1,21 @@
 # Redis Explorer
 
-Looks into the Redis on this machine: its keys, by part of a name or by pattern,
-and the value of one of them. It sends only commands that read.
+A read-only browser for a local Redis server that searches keys by substring or
+pattern and inspects individual values. It sends only read commands, does not
+support password authentication, and caps displayed values at 1,000 items or
+64 KB.
 
-- **Frontend**: Tea. A search, the keys that came and the value of the chosen one
-  change together, and a newer question takes the place of an older one.
-- **Grants**: `tcp` for one address, `127.0.0.1:6379`; `workers`, where each question
-  is a job with a connection of its own; and `clipboard`, to copy a key's name. To look
-  into another server, change `host` and `port` in `Redis.roc`.
-- **Keys**: Ctrl+F goes to the name, Enter or Ctrl+R looks for keys, the arrows move
-  through them and Escape stops waiting.
-
-It has no password to give, and shows the first 1,000 items or 64 KB of a value.
+Built with `Tea` because the filter, returned key list, and selected value
+update together, with newer searches cancelling older ones. Requires
+`Grants.tcp` for `127.0.0.1:6379`, `Grants.workers` (each query runs in a
+worker job with its own connection), and `Grants.clipboard` to copy key names.
+To connect to another host, edit `host` and `port` in `Redis.roc`.
 
 ```sh
 gui dev examples/redis-explorer
 gui test examples/redis-explorer
 ```
 
-The specifications start `fixture/server.py` in place of a Redis.
+Shortcuts: `Ctrl+F` focuses the key filter, `Enter` or `Ctrl+R` searches keys,
+arrow keys move through results, and `Escape` cancels an in-flight query. The
+specifications start `fixture/server.py` as a mock Redis server.

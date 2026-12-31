@@ -1,18 +1,20 @@
 # Database Browser
 
-Reads a SQLite database that the person chooses: its tables, any statement that
-gives rows, and each value of a row in full. It never writes.
+A read-only SQLite viewer for inspecting tables, running `SELECT` queries, and
+reading full cell values from a user-chosen database file. It never modifies
+the database.
 
-- **Frontend**: Tea. The statement, its rows and the job that runs it change
-  together, and a new statement takes the place of one that runs.
-- **Grants**: `files`, for the database the person chooses, `sqlite`, to read it,
-  and `workers`, where every statement runs.
-- **Keys**: Ctrl+O chooses a database, Ctrl+Enter runs the statement, Escape
-  stops it, and the arrows move through the rows.
+Built with `Tea` because the active query, result rows, and running worker job
+transition together, and submitting a new query cancels any in-flight one.
+Requires `Grants.files` (to pick a database), `Grants.sqlite` (to read it), and
+`Grants.workers` (to run queries off the UI thread).
 
 ```sh
 gui dev examples/database-browser
 gui test examples/database-browser
 ```
 
-`fixture/garden.db` is a small database for the specifications, and to try.
+Shortcuts: `Ctrl+O` opens a database, `Ctrl+Enter` runs the current query,
+`Escape` cancels a running query, and arrow keys move through result rows.
+`fixture/garden.db` is a sample database used by the specifications and ready
+to open manually.

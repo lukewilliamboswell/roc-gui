@@ -1,18 +1,19 @@
 # HTTP Workbench
 
-Writes one request at a time to a server on this computer, and shows the answer:
-its status, its headers and its body, with JSON laid out. What was sent is listed
-and can be used again.
+A local HTTP client that sends one request at a time, displays the response
+status, headers, and formatted JSON body, and keeps a reusable request history.
 
-- **Frontend**: Tea. A request goes from written to waiting to answered, stopped or
-  failed, and each step changes the form, the answer and the history together.
-- **Grants**: `http` for one server, `http://localhost:8080`, and `workers`, which
-  read the body beside the page. To work on another server, change `origin` in
-  `main.roc`.
-- **Keys**: Ctrl+L goes to the path, Enter there or Ctrl+Enter anywhere sends, and
-  Escape stops waiting.
+Built with `Tea` because each request lifecycle transition (drafting, in-flight,
+completed, cancelled, or failed) updates the form, response pane, and history
+together. Requires `Grants.http` for `http://localhost:8080` and
+`Grants.workers` to read response bodies off the UI thread. To target another
+server, change `origin` in `main.roc`.
 
 ```sh
 gui dev examples/http-workbench
 gui test examples/http-workbench
 ```
+
+Shortcuts: `Ctrl+L` focuses the request path, `Enter` in the path field or
+`Ctrl+Enter` anywhere sends the request, and `Escape` cancels an in-flight
+request.

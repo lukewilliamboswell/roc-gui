@@ -1,18 +1,18 @@
 # Image Library
 
-Shows the pictures of a folder that the person chooses, small ones side by side
-and one at a time. It never changes a file.
+A read-only viewer for browsing images inside a user-chosen folder as a
+resizable thumbnail grid or full-size single image. It never modifies files.
 
-- **Frontend**: Signals. Each picture in sight is a resource of its own: it asks a
-  job for its bytes when it appears, and the job is stopped when it goes.
-- **Grants**: `files`, for the folder the person chooses, and `workers`, which list
-  it and read the pictures.
-- **Keys**: Ctrl+O chooses a folder, Ctrl+F filters, the arrows move between
-  pictures, Enter opens one and Escape goes back to all of them.
+Built with `Signals` so each visible thumbnail binds to its own
+`Worker.resource`, loading bytes when it scrolls into view and cancelling its
+job when it scrolls out. Requires `Grants.files` (for the folder) and
+`Grants.workers` (for directory listing and image reads).
 
 ```sh
 gui dev examples/image-library
 gui test examples/image-library
 ```
 
-The pictures in `fixture/` were drawn for this example.
+Shortcuts: `Ctrl+O` picks a folder, `Ctrl+F` filters by name, arrow keys move
+between images, `Enter` opens the selected image, and `Escape` returns to the
+grid. Sample images in `fixture/` were created for this example.

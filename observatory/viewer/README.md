@@ -1,18 +1,19 @@
 # Observatory
 
-A viewer for the captures that `gui observe record` writes. Its pages and what
-they answer are in the [observatory chapter](../../docs/observatory.adoc#viewer).
+A GUI viewer for SQLite performance captures recorded by `gui observe record`.
+See the [Observatory manual chapter](../../docs/observatory.adoc#viewer) for
+page descriptions and keyboard shortcuts.
 
-It opens captures read-only in worker jobs, so the page stays free while a query
-runs, and a newer question cancels the older one. The queries are those of
-`gui observe query`, from the package in `observatory/`.
+Captures open read-only inside worker jobs so the UI stays responsive while
+queries execute, and submitting a new query cancels any older in-flight one.
+It executes the same SQL queries as `gui observe query` from the `observatory/`
+package. Requires `Grants.workers`, `Grants.sqlite`, `Grants.files`, and
+`Grants.clipboard`.
 
-| File | Holds |
-|---|---|
-| `main.roc` | The state, what each message does, and the pages |
-| `Reader.roc` | The worker job that asks a capture the queries |
-| `Tables.roc` | Answers as one list that draws the lines in sight |
-| `Timeline.roc` | The drawing of work over time |
-| `Look.roc` | Shared colours and styles |
-
-Its grants are workers, SQLite, files and the clipboard.
+| File | Responsibility |
+| --- | --- |
+| `main.roc` | Application state, message handling, and page views |
+| `Reader.roc` | Worker job executing observatory queries against captures |
+| `Tables.roc` | Virtualized list rendering query tables |
+| `Timeline.roc` | Canvas timeline rendering ticks, frames, and moments |
+| `Look.roc` | Shared colors and styles |

@@ -1,19 +1,19 @@
 # Clipboard History
 
-Keeps the texts that the person pastes into it, and copies each one back with a
-press. Texts can be searched, pinned and removed, and they are there at the next
-launch.
+Stores text snippets you paste into it so you can search, pin, remove, and copy
+them back to the clipboard across launches. Because Roc GUI never permits
+reading the system clipboard in the background, the app records only snippets
+you explicitly paste into it.
 
-An application can put a text on the clipboard. It never sees what other programs
-put there, so this one keeps only what it is given, and says so.
-
-- **Frontend**: Signals. Each part of the window reads the few cells that it shows,
-  and what goes to the disk and to the clipboard is posted beside the change.
-- **Grants**: `clipboard`, to copy.
-- **Keys**: Ctrl+N goes to the new text, Ctrl+Enter keeps it, Ctrl+F searches, the
-  arrows move through the list, and Enter copies.
+Built with `Signals` so each UI section reacts only to the cells it reads, while
+storage and clipboard writes run through outbox cells. Requires
+`Grants.clipboard`.
 
 ```sh
 gui dev examples/clipboard-history
 gui test examples/clipboard-history
 ```
+
+Shortcuts: `Ctrl+N` focuses the new-snippet field, `Ctrl+Enter` saves the
+entry, `Ctrl+F` focuses search, arrow keys navigate the list, and `Enter`
+copies the selected snippet.

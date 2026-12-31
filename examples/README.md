@@ -1,41 +1,45 @@
 # Example applications
 
-Each directory is a whole application, as a person would use it, with its specifications
-beside it. Its README says what it does, which grants it needs and which keys it has.
+Each subdirectory is a complete Roc GUI application with its specifications
+beside it. Every example's README documents its frontend, required grants, and
+keyboard shortcuts.
 
-Build the `gui` tool as [Getting started](../docs/getting-started.adoc) says. Then, from the
-root of the repository:
+Install or build the `gui` CLI as shown in
+[Getting started](../docs/getting-started.adoc), then run any example from the
+repository root:
 
 ```sh
-gui dev examples/todos     # run it
-gui test examples/todos    # run its specifications
+gui dev examples/todos     # run with live reload
+gui test examples/todos    # run specifications
 ```
 
-Start with a counter, then read `todos`.
+Start with `counter-tea` and `counter-signals`, then read `todos`.
 
-| Example | What it is | Written with | Shows |
+| Example | Description | Frontend | Key concepts |
 | --- | --- | --- | --- |
-| [counter-tea](counter-tea/) | a counter | Tea | the smallest application |
-| [counter-signals](counter-signals/) | the same counter | Signals | that both make the same elements |
-| [todos](todos/) | a todo list | both | a `Signals` island in a `Tea` application, storage, use by keyboard |
-| [settings-center](settings-center/) | a preferences window | Signals | controls, themes, storage, a guard on closing |
-| [clipboard-history](clipboard-history/) | texts to copy again | Signals | copying and storage |
-| [animation-studio](animation-studio/) | an editor of moving shapes | Tea | a canvas, dragging, a timeline, undo |
-| [file-explorer](file-explorer/) | a file manager that only reads | Tea | a folder that the person chooses, and its changes |
-| [image-library](image-library/) | a viewer of pictures | Signals | one job for each row of pictures in sight |
-| [database-browser](database-browser/) | a reader of SQLite files | Tea | queries in jobs, a table, stopping |
-| [http-workbench](http-workbench/) | an HTTP client | Tea | requests to one server, and their answers |
-| [redis-explorer](redis-explorer/) | a reader of a Redis server | Tea | a protocol over TCP in jobs |
-| [terminal-workspace](terminal-workspace/) | two terminals | Signals | programs in jobs, and output as it comes |
+| [counter-tea](counter-tea/) | Minimal counter | Tea | Smallest `Tea` application |
+| [counter-signals](counter-signals/) | Identical counter | Signals | Same UI tree and shared spec via `peers` |
+| [todos](todos/) | Todo list | Tea + Signals | `Signals` island inside `Tea`, local storage, keyboard navigation |
+| [settings-center](settings-center/) | Preferences window | Signals | Controls, themes, storage, `guard_leave` close confirmation |
+| [clipboard-history](clipboard-history/) | Saved text snippets | Signals | Clipboard copy, persistent storage, search, pinning |
+| [animation-studio](animation-studio/) | Keyframe shape editor | Tea | 2D canvas, pointer capture, timeline playback, undo/redo |
+| [file-explorer](file-explorer/) | Read-only file browser | Tea | User-chosen folders, file watching, worker directory listing |
+| [image-library](image-library/) | Folder image viewer | Signals | Per-row `Worker.resource` image loading for visible rows |
+| [database-browser](database-browser/) | Read-only SQLite browser | Tea | Worker SQL queries, pagination, query cancellation |
+| [http-workbench](http-workbench/) | Local HTTP client | Tea | HTTP requests, formatted JSON bodies, request history |
+| [redis-explorer](redis-explorer/) | Read-only Redis browser | Tea | Raw TCP protocol (RESP) in worker jobs, clipboard copy |
+| [terminal-workspace](terminal-workspace/) | Split shell workspace | Signals | Streaming subprocess output in worker jobs, search |
 
-These show the platform rather than a product:
+Platform-coverage applications exercise individual features rather than
+complete user workflows:
 
-| Example | What it is |
+| Example | Purpose |
 | --- | --- |
-| [gallery-tea](gallery-tea/), [gallery-signals](gallery-signals/) | every element |
-| [service-check](service-check/) | one button for each service that every system has, and how each fails |
-| [desktop-check](desktop-check/) | databases, and files that open in other programs |
-| [system-check](system-check/) | connections and commands, which Linux and macOS offer |
-| [no-grants](no-grants/) | the same requests without a grant |
+| [gallery-tea](gallery-tea/), [gallery-signals](gallery-signals/) | Every built-in UI element in both frontends |
+| [service-check](service-check/) | Every cross-platform (desktop + web) service and its failure modes |
+| [desktop-check](desktop-check/) | Desktop-only services: SQLite and opening files in default apps |
+| [system-check](system-check/) | Linux and macOS services: TCP sockets and subprocess commands |
+| [no-grants](no-grants/) | Verifies `NotGranted` responses when grants are omitted |
 
-The viewer of recordings is an application too, in [observatory/viewer](../observatory/viewer/).
+The capture viewer is also a complete Roc GUI application in
+[observatory/viewer](../observatory/viewer/).

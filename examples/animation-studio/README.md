@@ -1,17 +1,18 @@
 # Animation Studio
 
-A small editor that places rectangles and ellipses on a stage and moves them
-along a timeline of 120 frames. It is written with `Tea` and needs no grant.
-It works the platform's canvases, pointer captures, shortcuts and timers.
+A keyframe editor for placing rectangles and ellipses on a stage and animating
+their positions across a 120-frame timeline. Built with `Tea` and requires no
+grants; demonstrates canvases, pointer capture, keyboard shortcuts, and timers.
+
+Clicking a shape selects it, and dragging starts an edit (a bare click does not
+create an undo step). Frame positions interpolate linearly between keyframes
+and hold steady before the first and after the last. It animates positions only
+and does not save or export projects.
 
 ```sh
-roc build --output=animation-studio examples/animation-studio/main.roc
-./animation-studio
+gui dev examples/animation-studio
+gui test examples/animation-studio
 ```
 
-A press on a shape selects it, and its first movement begins an edit, so a
-press alone is nothing to undo. A frame is a function of the keyframes and the
-frame number: between two keyframes a shape is partway, and before the first
-and after the last it stays. `Ctrl+Z` and `Ctrl+Y` undo and redo.
-
-It does not save or export, and it animates positions only.
+Shortcuts: `Ctrl+Z` undoes and `Ctrl+Y` redoes. Icons are from Lucide; see
+[icons/NOTICE.md](icons/NOTICE.md).
