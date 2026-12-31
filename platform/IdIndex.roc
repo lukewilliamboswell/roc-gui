@@ -10,12 +10,17 @@
 ## With `n` ids given out in ascending order the path is about log2(n) forks,
 ## of 72 bytes each when a value is no larger than a pointer: box a larger one.
 ##
+## The tree is in a box, so the index has the same layout for every type of value.
+## Without it, a build that does not specialize takes all that passes through a
+## function beside an index for shared, and copies the growing command buffer of
+## a Tea turn at each row that changes.
+##
 ## Copied from roc-signals `64a1255bbd9d`, `engine/IdIndex.roc`, and owned here.
-IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
+IdIndex(a) :: { tree : Box([Empty, Filled(Node(a))]), count : U64 }.{
 
 	## Empty has no retained nodes or earlier owner data.
 	empty : () -> IdIndex(a)
-	empty = || { tree: Empty, count: 0 }
+	empty = || { tree: Box.box(Empty), count: 0 }
 
 	## Count live entries without walking the tree.
 	len : IdIndex(a) -> U64
@@ -23,7 +28,7 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 
 	## Follow at most 64 discriminating bits. A missing key is not repaired.
 	get : IdIndex(a), U64 -> Try(a, [Missing])
-	get = |index, key| match index.tree {
+	get = |index, key| match Box.unbox(index.tree) {
 		Empty => Err(Missing)
 		Filled(node) => find(node, key)
 	}
@@ -35,14 +40,14 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 	## Insert or overwrite one key. The tree shape is canonical for its key set;
 	## at most 64 old forks are reconstructed, independently of entry count.
 	insert : IdIndex(a), { key : U64, value : a } -> IdIndex(a)
-	insert = |index, entry| match index.tree {
-		Empty => { tree: Filled(Leaf(entry)), count: 1 }
+	insert = |index, entry| match Box.unbox(index.tree) {
+		Empty => { tree: Box.box(Filled(Leaf(entry))), count: 1 }
 		Filled(node) => {
 			other = nearest_key(node, entry.key)
 			if other == entry.key {
-				{ tree: Filled(replace(node, entry)), count: index.count }
+				{ tree: Box.box(Filled(replace(node, entry))), count: index.count }
 			} else {
-				{ tree: Filled(insert_new(node, { entry, bit: split_bit(entry.key, other) })), count: index.count + 1 }
+				{ tree: Box.box(Filled(insert_new(node, { entry, bit: split_bit(entry.key, other) }))), count: index.count + 1 }
 			}
 		}
 	}
@@ -55,15 +60,15 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 		if !index.contains(key) {
 			return index
 		}
-		match index.tree {
+		match Box.unbox(index.tree) {
 			Empty => crash "internal: IdIndex.remove found a key in an empty index"
-			Filled(node) => { tree: remove_known(node, key), count: index.count - 1 }
+			Filled(node) => { tree: Box.box(remove_known(node, key)), count: index.count - 1 }
 		}
 	}
 
 	## The ids in ascending order: O(n).
 	keys : IdIndex(a) -> List(U64)
-	keys = |index| match index.tree {
+	keys = |index| match Box.unbox(index.tree) {
 		Empty => []
 		Filled(node) => add_keys(List.with_capacity(index.count), node)
 	}
@@ -71,7 +76,7 @@ IdIndex(a) :: { tree : [Empty, Filled(Node(a))], count : U64 }.{
 	## Validate branch ordering, key separation and the exact live count. This
 	## diagnostic walk costs O(Q); only expects use it.
 	is_valid : IdIndex(a) -> Bool
-	is_valid = |index| match index.tree {
+	is_valid = |index| match Box.unbox(index.tree) {
 		Empty => index.count == 0
 		Filled(node) => match validate(node, 64) {
 			Ok(report) => report.count == index.count
