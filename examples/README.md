@@ -33,7 +33,9 @@ These show the platform rather than a product:
 | Example | What it is |
 | --- | --- |
 | [gallery-tea](gallery-tea/), [gallery-signals](gallery-signals/) | every element |
-| [service-check](service-check/) | one button for each service, and how each fails |
+| [service-check](service-check/) | one button for each service that every system has, and how each fails |
+| [desktop-check](desktop-check/) | databases, and files that open in other programs |
+| [system-check](system-check/) | connections and commands, which Linux and macOS offer |
 | [no-grants](no-grants/) | the same requests without a grant |
 
 The viewer of recordings is an application too, in [observatory/viewer](../observatory/viewer/).

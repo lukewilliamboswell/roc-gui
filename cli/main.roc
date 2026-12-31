@@ -94,8 +94,9 @@ test! = |{ apps, window, specs, jobs, update, check, opt }| {
 	} else {
 		plans
 	}
-	{ passed, failed, status, .. } = Testing.run!(current, options)?
-	Stdout.line!("\n${passed.to_str()} passed, ${failed.to_str()} failed in ${seconds!(began)}")?
+	{ passed, skipped, failed, status, .. } = Testing.run!(current, options)?
+	left = if (skipped == 0) "" else ", ${skipped.to_str()} skipped"
+	Stdout.line!("\n${passed.to_str()} passed, ${failed.to_str()} failed${left} in ${seconds!(began)}")?
 	Ok(status)
 }
 

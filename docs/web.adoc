@@ -100,11 +100,16 @@ only a window that a page opened. The browser waits for no job when the page goe
 `on_quit: Finish` changes nothing there. So keep the leave guard on while a job saves.
 |===
 
-Folders, saving, files that stay between launches and changes to a file answer
-`Unavailable`. So do `Workspace.open_file` and `show_in_folder`, because a browser
-does not tell where a file is. In a job, SQLite, TCP, commands,
-folders and stored files end the job with `Lost(Unavailable)`, and the console names
-the function.
+A browser offers no databases, connections, commands or other programs to open a file
+in. An application that lists `Grants.sqlite`, `Grants.tcp`, `Grants.cmd` or
+`Grants.open_files` therefore does not start. The page names the grants. An
+application for both a desktop and the web has a `main.roc` for each, with its own
+`grants`, and shares its other modules.
+
+`Grants.files` covers the files above. Folders, saving, files that stay between
+launches, changes to a file and `Workspace.show_in_folder` answer `Unavailable`. In a
+job, folders and stored files end the job with `Lost(Unavailable)`, and the console
+names the function.
 
 A browser has no panel that shows the grants and takes them back. A person ends what the
 application may do by closing the page, and what it stored goes with the site's data in
@@ -197,9 +202,12 @@ screenshots. Both use software graphics, so no GPU is needed.
 
 `web/check-services.mjs` asks a built `examples/service-check` for each service, and
 answers its requests from a server on port 8123. It runs the jobs with promise
-integration, with web workers that sleep, and with neither.
+integration, with web workers that sleep, and with neither. It also expects that
+`examples/desktop-check` does not start, and that `examples/no-grants` is refused what it
+does not list.
 
 [source,sh]
 ----
-CHROME=path/to/chrome-headless-shell node web/check-services.mjs out/service-check
+CHROME=path/to/chrome-headless-shell \
+  node web/check-services.mjs out/service-check out/desktop-check out/no-grants
 ----

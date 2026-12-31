@@ -61,6 +61,19 @@ macro_rules! missing {
     )*};
 }
 
+/// Functions that start what this host never grants. An application that lists
+/// the grant does not start, so a job that calls one lacks it.
+#[cfg(not(unix))]
+macro_rules! never_granted {
+    ($($name:ident)*) => {$(
+        #[unsafe(no_mangle)]
+        extern "C" fn $name(_: Bytes) -> Bytes {
+            // The answer of a service to an application without its grant.
+            in_job(|_| Ok(list(&[253]))).unwrap_or_else(|| outside_a_job(stringify!($name)))
+        }
+    )*};
+}
+
 fn outside_a_job(name: &str) -> ! {
     eprintln!("roc-gui: {name} was called outside a worker job");
     std::process::exit(crate::EXIT_FAULT)
@@ -193,19 +206,23 @@ asked! {
 }
 
 #[cfg(not(unix))]
+never_granted! {
+    roc_cmd_spawn
+    roc_wait_cmd_output
+    roc_wait_tcp_connect
+}
+
+#[cfg(not(unix))]
 missing! {
     roc_cmd_boxed(u64) -> *mut u64;
     roc_cmd_close_input(u64) -> u8;
     roc_cmd_kill(u64) -> u8;
-    roc_cmd_spawn(Bytes) -> Bytes;
     roc_tcp_boxed(u64) -> *mut u64;
     roc_tcp_close(u64) -> u8;
     roc_wait_cmd_line(u64) -> Bytes;
-    roc_wait_cmd_output(Bytes) -> Bytes;
     roc_wait_cmd_read(u64, u8) -> Bytes;
     roc_wait_cmd_wait(u64) -> Bytes;
     roc_wait_cmd_write(u64, Bytes) -> Bytes;
-    roc_wait_tcp_connect(Bytes) -> Bytes;
     roc_wait_tcp_line(u64) -> Bytes;
     roc_wait_tcp_read(u64, u64) -> Bytes;
     roc_wait_tcp_write(u64, Bytes) -> Bytes;

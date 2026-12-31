@@ -23,6 +23,39 @@ pub enum Feature {
     OpenFiles = 11,
 }
 
+impl Feature {
+    fn read(number: u8) -> Option<Self> {
+        [
+            Self::Http,
+            Self::Workers,
+            Self::Sqlite,
+            Self::Tcp,
+            Self::Programs,
+            Self::Files,
+            Self::Clipboard,
+            Self::OpenUrls,
+            Self::OpenFiles,
+        ]
+        .into_iter()
+        .find(|feature| *feature as u8 == number)
+    }
+
+    /// The grant, as an application lists it.
+    fn grant(self) -> &'static str {
+        match self {
+            Self::Http => "Grants.http",
+            Self::Workers => "Grants.workers",
+            Self::Sqlite => "Grants.sqlite",
+            Self::Tcp => "Grants.tcp",
+            Self::Programs => "Grants.cmd",
+            Self::Files => "Grants.files",
+            Self::Clipboard => "Grants.clipboard",
+            Self::OpenUrls => "Grants.open_urls",
+            Self::OpenFiles => "Grants.open_files",
+        }
+    }
+}
+
 /// A scheme, a host and a port. Hosts are lower case.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Origin {
@@ -49,6 +82,8 @@ impl std::fmt::Display for Origin {
 /// The sealed table.
 #[derive(Default)]
 pub struct Access {
+    /// Every grant of the table, in its order there.
+    listed: Vec<Feature>,
     origins: Option<Vec<Origin>>,
     /// Schemes that may be opened, in lower case.
     schemes: Option<Vec<String>>,
@@ -93,10 +128,13 @@ impl Access {
         let mut reader = Reader::new(table);
         for _ in 0..reader.u32()? {
             let feature = reader.u8()?;
+            let listed = Feature::read(feature)
+                .ok_or_else(|| format!("this host knows no grant {feature}"))?;
+            out.listed.push(listed);
             let length = reader.u32()? as usize;
             let mut body = Reader::new(reader.raw(length)?);
-            match feature {
-                1 => {
+            match listed {
+                Feature::Http => {
                     let mut origins = Vec::new();
                     for _ in 0..body.u32()? {
                         origins.push(Origin {
@@ -108,19 +146,18 @@ impl Access {
                     out.origins = Some(origins);
                 }
                 // The workers decode these.
-                2 | 5 | 6 => continue,
-                4 => out.sqlite = true,
-                7 => out.files = true,
-                8 => out.clipboard = true,
-                10 => {
+                Feature::Workers | Feature::Tcp | Feature::Programs => continue,
+                Feature::Sqlite => out.sqlite = true,
+                Feature::Files => out.files = true,
+                Feature::Clipboard => out.clipboard = true,
+                Feature::OpenUrls => {
                     let mut schemes = Vec::new();
                     for _ in 0..body.u32()? {
                         schemes.push(body.str()?.to_ascii_lowercase());
                     }
                     out.schemes = Some(schemes);
                 }
-                11 => out.open_files = true,
-                other => return Err(format!("this host knows no grant {other}")),
+                Feature::OpenFiles => out.open_files = true,
             }
             if !body.done() {
                 return Err(format!("grant {feature} has bytes after its end"));
@@ -130,6 +167,24 @@ impl Access {
             return Err("the grants have bytes after their end".into());
         }
         Ok(out)
+    }
+
+    /// Refuse an application that lists what this host can't offer. It would
+    /// otherwise start, and break where it first uses that.
+    pub fn check_offered(&self, lacks: &[Feature], here: &str) -> Result<(), String> {
+        let mut names = Vec::new();
+        for feature in &self.listed {
+            if lacks.contains(feature) {
+                names.push(feature.grant());
+            }
+        }
+        if names.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "the application lists {}, which {here} does not offer",
+            names.join(" and ")
+        ))
     }
 
     /// The grants that the workers check.
@@ -338,6 +393,21 @@ pub(crate) mod tests {
         assert_eq!(
             lines.iter().map(|line| line.withdrawn).collect::<Vec<_>>(),
             [false, true]
+        );
+    }
+
+    #[test]
+    fn a_grant_that_the_host_lacks_is_refused_by_its_name() {
+        // A TCP grant that admits nothing is a use of the service all the same.
+        let none = 0u32.to_le_bytes().to_vec();
+        let table = table(&[(4, Vec::new()), (5, none), (7, Vec::new())]);
+        let access = Access::decode(&table).unwrap();
+        let check = |lacks: &[Feature]| access.check_offered(lacks, "a browser");
+        assert_eq!(check(&[]), Ok(()));
+        assert_eq!(check(&[Feature::Programs, Feature::OpenFiles]), Ok(()));
+        assert_eq!(
+            check(&[Feature::Tcp, Feature::Sqlite, Feature::Programs]).unwrap_err(),
+            "the application lists Grants.sqlite and Grants.tcp, which a browser does not offer"
         );
     }
 

@@ -10,7 +10,7 @@ use gpui::{
     App, AppContext, Bounds, Context, Task, TitlebarOptions, Window, WindowAppearance,
     WindowBounds, WindowHandle, WindowOptions, px, size,
 };
-use roc_gui_services::access::Access;
+use roc_gui_services::access::{Access, Feature};
 use roc_gui_services::desk::{self as services_desk, Desk, Unsaved};
 use roc_gui_services::environment::Surroundings;
 use roc_gui_services::given;
@@ -426,7 +426,8 @@ pub fn end_jobs() -> bool {
 
 /// Why the application did not start.
 enum Refused {
-    /// The steps ask for what the application does not have.
+    /// The steps ask for what the application does not have, or the
+    /// application for what this system does not.
     Unusable(String),
     Defect(String),
 }
@@ -449,6 +450,13 @@ struct Mounted {
     /// What the services ask of a real desktop.
     tasks: Option<async_channel::Receiver<services_desk::Task>>,
 }
+
+/// Grants of services that are not written for this system.
+const LACKS: &[Feature] = if cfg!(unix) {
+    &[]
+} else {
+    &[Feature::Tcp, Feature::Programs]
+};
 
 /// Threads for jobs in a run with steps, so that its counts are the same on
 /// every machine.
@@ -578,6 +586,11 @@ fn mount(options: &Options, dark: bool) -> Result<Mounted, Refused> {
         .into());
     }
     let access = Access::decode(&abi::grants()?)?;
+    if let Err(reason) = access.check_offered(LACKS, "this system") {
+        // The tool counts the run as skipped, and a person reads the message.
+        drive::say(0, "lacking", &[steps::escape(&reason)]);
+        return Err(Refused::Unusable(reason));
+    }
     let grants = access.jobs().clone();
     let declared = Declarations::decode(&abi::declarations())?;
     abi::register_grants();

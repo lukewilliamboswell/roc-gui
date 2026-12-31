@@ -10,7 +10,7 @@ use gpui::{
     App, AppContext, ApplicationHandle, Task, TitlebarOptions, WindowHandle, WindowOptions,
 };
 use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
-use roc_gui_services::access::Access;
+use roc_gui_services::access::{Access, Feature};
 use roc_gui_view::{AppView, Files, Given, Host, WindowRequest, steps};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations};
@@ -133,6 +133,14 @@ struct Mounted {
     surroundings: Rc<Surroundings>,
 }
 
+/// Grants of what a browser lends to no page.
+const LACKS: &[Feature] = &[
+    Feature::Sqlite,
+    Feature::Tcp,
+    Feature::Programs,
+    Feature::OpenFiles,
+];
+
 fn mount(
     app: &Application,
     leaving: &Rc<Leaving>,
@@ -152,6 +160,7 @@ fn mount(
         return Err(problem);
     }
     let access = Rc::new(Access::decode(&app.grant_table().map_err(sentence)?)?);
+    access.check_offered(LACKS, "a browser")?;
     let declared = Rc::new(Declarations::decode(
         &app.declarations().map_err(sentence)?,
     )?);

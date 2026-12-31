@@ -1,6 +1,6 @@
 (test "a specification reaches nothing outside unless it says so"
   (steps
-    (click (button "Check the service"))
+    (click (button "Connect"))
     (await (text "The check failed: Unavailable(NoFixture)"))
-    (click (button "Ask the system"))
+    (click (button "Run a program"))
     (await (text "The program did not run: Unavailable(NoFixture)"))))

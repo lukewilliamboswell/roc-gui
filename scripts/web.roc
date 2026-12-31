@@ -9,7 +9,7 @@ import cli.Env
 import cli.OsStr
 import cli.Stderr
 
-## Build the counters, the galleries and the service check as web pages, and
+## Build the counters, the galleries and the checks of services as web pages, and
 ## drive them in the Chromium that CHROME names:
 ##
 ##     CHROME=PATH blueprint run web            # build and check
@@ -24,17 +24,17 @@ main! = |args| {
 		return fail!("CHROME must name a Chromium; `blueprint run web -- build` needs none")
 	}
 	node!(["--test", "web/build.test.mjs"])?
-	sites = ["counter-tea", "counter-signals", "gallery-tea", "gallery-signals", "service-check"].map(|name| { source: "examples/${name}/main.roc", site: ".gui/web/${name}" })
+	sites = ["counter-tea", "counter-signals", "gallery-tea", "gallery-signals", "service-check", "desktop-check", "no-grants"].map(|name| { source: "examples/${name}/main.roc", site: ".gui/web/${name}" })
 	for { source, site } in sites {
 		node!(["web/build.mjs", source, site])?
 	}
 	if only_build {
 		return Ok({})
 	}
-	# The service check has its own script, since a server has to answer it.
-	drawn = sites.map(|{ site, .. }| site).keep_if(|site| site != ".gui/web/service-check")
+	# The checks of services have their own script, since a server has to answer.
+	drawn = sites.map(|{ site, .. }| site).keep_if(|site| site.contains("/counter-") or site.contains("/gallery-"))
 	node!(["web/check.mjs"].concat(drawn))?
-	node!(["web/check-services.mjs", ".gui/web/service-check"])
+	node!(["web/check-services.mjs", ".gui/web/service-check", ".gui/web/desktop-check", ".gui/web/no-grants"])
 }
 
 node! : List(Str) => Try({}, _)

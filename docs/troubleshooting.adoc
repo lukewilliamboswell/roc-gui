@@ -20,6 +20,9 @@ A sentence that starts with `roc-gui:` or `contract:` says what the host or the 
 could not accept, such as a storage key that is not declared, storage without `.with_id`, or a name that leads to no file
 in `assets/`. The exit code is 70. A crash of the application's own code ends in the same way.
 
+A grant that the system does not offer ends it before it opens a window, with the exit
+code 2. <<resource-access>> says what each system offers.
+
 An option that the executable does not know ends it with the list of those that it has,
 and the exit code 2.
 

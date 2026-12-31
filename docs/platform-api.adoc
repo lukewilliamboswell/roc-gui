@@ -638,7 +638,8 @@ launches, and hears of changes.
 | `workers`, and `sqlite`, `tcp`, `cmd`
 |===
 
-<<resource-access>> explains the grants. `examples/service-check` uses every service.
+<<resource-access>> explains the grants. `examples/service-check` uses every service that a browser has too, and
+`examples/desktop-check` and `examples/system-check` those of a desktop.
 
 [source,roc]
 ----

@@ -75,6 +75,27 @@ runs. Nothing that the application does later can add to it. Each request is hel
 against the list by the host, and a request that it does not cover answers
 `NotGranted`. That is an ordinary value, so the application decides what to show.
 
+A system that can't offer a grant says so then, too. The application does not start, and
+the message names the grant:
+
+....
+roc-gui: the application lists Grants.cmd, which this system does not offer
+....
+
+[cols="1,3",options="header"]
+|===
+| Where | Grants it does not offer
+
+| Linux, macOS
+| None.
+
+| Windows
+| `Grants.tcp`, `Grants.cmd`
+
+| A browser
+| `Grants.sqlite`, `Grants.tcp`, `Grants.cmd`, `Grants.open_files`
+|===
+
 List as little as you can. The list is short enough to read, and anybody who
 reviews the application starts there.
 
@@ -166,5 +187,5 @@ a service is added.
 The services are in `crates/services`. What reaches the system is behind two traits,
 `Desk` for dialogs, clipboard and other programs, and `Dial` for connections. A run
 with steps puts its own world there, and everything before that is the same code. See
-`examples/service-check` for each service, and `examples/no-grants` for what the host
+`examples/service-check`, `examples/desktop-check` and `examples/system-check` for each service, and `examples/no-grants` for what the host
 refuses.

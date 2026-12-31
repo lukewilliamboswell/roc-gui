@@ -3,22 +3,19 @@ app [grants, main] { pf: platform "../../platform/main.roc" }
 import pf.App
 import pf.Clipboard
 import pf.Clock
-import pf.Cmd
 import pf.Effect
 import pf.Files
 import pf.Grants
 import pf.Http
-import pf.Sqlite
 import pf.Storage
 import pf.System
-import pf.Tcp
 import pf.Tea
 import pf.TeaUi as Ui
 import pf.Worker
 import pf.Workspace
 
-## One button for each thing that an application can ask of the world outside,
-## and what came of the last one. A person can try each service on their
+## One button for each thing that an application can ask of the world outside on
+## every system, and what came of the last one. A person can try each service on their
 ## machine, and the specifications try them all.
 Model : {
 	said : Str,
@@ -50,33 +47,22 @@ Fact : [Keep, Recall, Forget, Draft, Refresh, Wait, Tick]
 
 Web : [Fetch, Stop, FetchMore, FetchElsewhere, FetchBadly, Post, Upload]
 
-Desk : [Copy, OpenSite, WriteMail, OpenBadly, OpenFile, ShowFile, Unsaved, Quit, QuitNow]
+Desk : [Copy, OpenSite, WriteMail, OpenBadly, ShowFile, Unsaved, Quit, QuitNow]
 
 Disk : [Choose, ChooseFolder, Save, Read, Digest, Watch, Store, Stored, Remove, Remember, Remembered, ForgetFile, Asset]
 
-Job : [Count, Service, System, List, Inside, Escape, Database, OpenDatabase, StoreInJob, ReadAsset, SaveTwice, SaveLong]
-
-## The port of the discard service, which few machines run.
-service_port : U16
-service_port = 9
+Job : [Count, List, Inside, Escape, StoreInJob, ReadAsset, SaveTwice, SaveLong]
 
 site : Str
 site = "http://localhost:8123"
 
-uname : Str
-uname = "/bin/uname"
-
 grants : Grants.Config
 grants = Grants.use([
 	Grants.workers,
-	Grants.sqlite,
 	Grants.files,
 	Grants.clipboard,
-	Grants.open_files,
 	Grants.open_urls({ schemes: ["https"] }),
 	Grants.http({ origins: [site] }),
-	Grants.tcp({ endpoints: [Exact("localhost", service_port)] }),
-	Grants.cmd({ programs: [uname] }),
 ])
 
 dark : Str
@@ -87,14 +73,10 @@ main = Tea.program_boot(
 	{ storage_keys: ["note"], session_keys: ["draft"], env_vars: ["SERVICE_CHECK_NAME"], media: [dark], max_inflight: 128 },
 	{ init, update, view, subscriptions },
 ).with_id("roc-gui.examples.service-check").with_workers([
-	check.registration(),
-	ask.registration(),
 	read.registration(),
 	list.registration(),
 	inside.registration(),
 	escape.registration(),
-	database.registration(),
-	open_database.registration(),
 	store.registration(),
 	read_asset.registration(),
 	save.registration(),
@@ -102,33 +84,6 @@ main = Tea.program_boot(
 ])
 
 # -------------------------------------------------------------------- jobs
-
-check : Worker.Task({}, Str, Worker.Never)
-check = Worker.task({
-	name: "roc-gui/service-check/check",
-	run!: |{}| Ok(
-		match Tcp.connect!({ host: "localhost", port: service_port }) {
-			Ok(connection) => {
-				_ = connection.close!()
-				"The service answers"
-			}
-			Err(Refused) => "Nothing listens on the port"
-			Err(problem) => "The check failed: ${Str.inspect(problem)}"
-		},
-	),
-})
-
-ask : Worker.Task({}, Str, Worker.Never)
-ask = Worker.task({
-	name: "roc-gui/service-check/ask",
-	run!: |{}| Ok(
-		match Cmd.new(uname).args(["-s"]).output!() {
-			Ok({ exit: Exited(0), stdout, .. }) => Str.from_utf8_lossy(stdout).trim()
-			Ok(_) => "The program failed"
-			Err(problem) => "The program did not run: ${Str.inspect(problem)}"
-		},
-	),
-})
 
 read : Worker.Task({ before : Str, file : Files.File }, Str, Worker.Never)
 read = Worker.task({
@@ -186,53 +141,6 @@ escape = Worker.task({
 		Ok(Str.join_with($said, ", "))
 	},
 })
-
-database : Worker.Task({}, Str, Worker.Never)
-database = Worker.task({
-	name: "roc-gui/service-check/database",
-	run!: |{}| Ok(
-		match birds!() {
-			Ok(said) => said
-			Err(problem) => "The database failed: ${Str.inspect(problem)}"
-		},
-	),
-})
-
-birds! : () => Try(Str, _)
-birds! = || {
-	db = Sqlite.open_app_db!({ name: "birds" })?
-	_ = db.execute!({ sql: "CREATE TABLE IF NOT EXISTS seen (name TEXT NOT NULL)" })?
-	_ = db.execute!({ sql: "DELETE FROM seen" })?
-	_ = db.execute_each!({ sql: "INSERT INTO seen VALUES (?1)", rows: [[Text("wren")], [Text("owl")]].iter() })?
-	{ rows, .. } = db.query!({ sql: "SELECT name FROM seen" })?
-	outside = match db.execute!({ sql: "ATTACH DATABASE '/etc/hostname' AS other" }) {
-		Ok(_) => "attached"
-		Err(problem) => Str.inspect(problem)
-	}
-	_ = db.close!()
-	Ok("${rows.len().to_str()} birds; another file is ${outside}")
-}
-
-open_database : Worker.Task(Files.File, Str, Worker.Never)
-open_database = Worker.task({
-	name: "roc-gui/service-check/open-database",
-	run!: |file| Ok(
-		match Sqlite.open_readonly_file!(file) {
-			Ok(db) => match db.query!({ sql: "SELECT 1" }) {
-				Ok(_) => "The file is a database"
-				Err(problem) => "The file is no database: ${code(problem)}"
-			}
-			Err(problem) => "The file is no database: ${Str.inspect(problem)}"
-		},
-	),
-})
-
-code = |problem|
-	match problem {
-		NotPrepared({ error, .. }) => error.message
-		Sql(error) => error.message
-		other => Str.inspect(other)
-	}
 
 store : Worker.Task({}, Str, Worker.Never)
 store = Worker.task({
@@ -435,7 +343,6 @@ desk = |model, act|
 		OpenSite => tell(Workspace.open_url("https://example.com/"), |_| "Opened the site")
 		WriteMail => tell(Workspace.open_url("mailto:ada@example.com"), |_| "Opened the mail")
 		OpenBadly => tell(Workspace.open_url("https://"), |_| "Opened nothing")
-		OpenFile => with_file(model, |file| tell(Workspace.open_file(file), |_| "Opened the file"))
 		ShowFile => with_file(model, |file| tell(Workspace.show_in_folder(file), |_| "Showed the file"))
 		Quit => Tea.exec(App.quit())
 		QuitNow => Tea.exec(App.continue_quit())
@@ -513,8 +420,6 @@ work = |model, act| {
 				Err(problem) => Said("The count broke: ${Str.inspect(problem)}")
 			},
 		)
-		Service => job(check.ask({}))
-		System => job(ask.ask({}))
 		List => with_folder(|folder| job(list.ask(folder)))
 		Inside => with_folder(
 			|folder| Tea.latest(
@@ -527,8 +432,6 @@ work = |model, act| {
 			),
 		)
 		Escape => with_folder(|folder| job(escape.ask(folder)))
-		Database => job(database.ask({}))
-		OpenDatabase => with_file(model, |file| job(open_database.ask(file)))
 		StoreInJob => job(store.ask({}))
 		ReadAsset => job(read_asset.ask({}))
 		SaveTwice => Tea.send(save.ask(500), |_| Saved("Saved the first"))
@@ -546,12 +449,12 @@ view = |model|
 			group("Facts", [("Keep a note", Fact(Keep)), ("Read the note", Fact(Recall)), ("Forget the note", Fact(Forget)), ("Draft", Fact(Draft)), ("Refresh", Fact(Refresh))]),
 			group("Time", [("Wait a second", Fact(Wait)), ("Tick", Fact(Tick))]),
 			group("Web", [("Fetch", Web(Fetch)), ("Fetch more", Web(FetchMore)), ("Fetch elsewhere", Web(FetchElsewhere)), ("Fetch badly", Web(FetchBadly)), ("Post", Web(Post)), ("Upload", Web(Upload)), ("Stop", Web(Stop))]),
-			group("Desktop", [("Copy", Desk(Copy)), ("Open the site", Desk(OpenSite)), ("Write a mail", Desk(WriteMail)), ("Open badly", Desk(OpenBadly)), ("Open the file", Desk(OpenFile)), ("Show the file", Desk(ShowFile))]),
+			group("Desktop", [("Copy", Desk(Copy)), ("Open the site", Desk(OpenSite)), ("Write a mail", Desk(WriteMail)), ("Open badly", Desk(OpenBadly)), ("Show the file", Desk(ShowFile))]),
 			group("Leaving", [("Unsaved", Desk(Unsaved)), ("Quit", Desk(Quit)), ("Quit now", Desk(QuitNow))]),
 			group("Files", [("Choose files", Disk(Choose)), ("Choose a folder", Disk(ChooseFolder)), ("Save a copy", Disk(Save)), ("Read", Disk(Read)), ("Digest", Disk(Digest)), ("Watch", Disk(Watch))]),
 			group("Kept files", [("Store", Disk(Store)), ("Stored", Disk(Stored)), ("Remove", Disk(Remove)), ("Remember", Disk(Remember)), ("Remembered", Disk(Remembered)), ("Forget the file", Disk(ForgetFile)), ("Asset", Disk(Asset))]),
-			group("Jobs", [("Count", Job(Count)), ("Check the service", Job(Service)), ("Ask the system", Job(System)), ("Database", Job(Database)), ("Store in a job", Job(StoreInJob)), ("Asset in a job", Job(ReadAsset)), ("Save twice", Job(SaveTwice)), ("Save for long", Job(SaveLong))]),
-			group("Jobs with files", [("List", Job(List)), ("Step inside", Job(Inside)), ("Escape", Job(Escape)), ("Open as database", Job(OpenDatabase))]),
+			group("Jobs", [("Count", Job(Count)), ("Store in a job", Job(StoreInJob)), ("Asset in a job", Job(ReadAsset)), ("Save twice", Job(SaveTwice)), ("Save for long", Job(SaveLong))]),
+			group("Jobs with files", [("List", Job(List)), ("Step inside", Job(Inside)), ("Escape", Job(Escape))]),
 		],
 	)
 

@@ -27,6 +27,18 @@ macro_rules! hosted {
     )*};
 }
 
+/// Functions that start what no page can be granted. An application that lists
+/// the grant does not start, so a job that calls one lacks it.
+macro_rules! never_granted {
+    ($($name:ident)*) => {$(
+        #[unsafe(no_mangle)]
+        extern "C" fn $name(_: Bytes) -> Bytes {
+            in_a_job(stringify!($name));
+            list(&[NOT_GRANTED])
+        }
+    )*};
+}
+
 /// Functions for what a browser lends to no page.
 macro_rules! missing {
     ($($name:ident($($arg:ty),*) -> $answer:ty;)*) => {$(
@@ -37,6 +49,9 @@ macro_rules! missing {
         }
     )*};
 }
+
+/// The answer of a service to an application without its grant.
+const NOT_GRANTED: u8 = 253;
 
 fn in_a_job(name: &str) {
     if !jobs::is_running() {
@@ -104,14 +119,19 @@ hosted! {
     roc_task_finish(builder: u64) -> u8 { with(|job| job.finish(builder)) }
 }
 
+never_granted! {
+    roc_cmd_spawn
+    roc_sqlite_open
+    roc_wait_cmd_output
+    roc_wait_tcp_connect
+}
+
 missing! {
     roc_cmd_boxed(u64) -> *mut u64;
     roc_cmd_close_input(u64) -> u8;
     roc_cmd_kill(u64) -> u8;
-    roc_cmd_spawn(Bytes) -> Bytes;
     roc_folder_boxed(u64) -> *mut u64;
     roc_sqlite_boxed(u64) -> *mut u64;
-    roc_sqlite_open(Bytes) -> Bytes;
     roc_sqlite_run(u64, Bytes) -> Bytes;
     roc_task_remove_stored(Bytes) -> u8;
     roc_task_store(u64, u64, u64, Bytes) -> u8;
@@ -119,14 +139,12 @@ missing! {
     roc_tcp_boxed(u64) -> *mut u64;
     roc_tcp_close(u64) -> u8;
     roc_wait_cmd_line(u64) -> Bytes;
-    roc_wait_cmd_output(Bytes) -> Bytes;
     roc_wait_cmd_read(u64, u8) -> Bytes;
     roc_wait_cmd_wait(u64) -> Bytes;
     roc_wait_cmd_write(u64, Bytes) -> Bytes;
     roc_wait_folder_entries(u64, u8) -> Bytes;
     roc_wait_folder_more(u64, u64) -> Bytes;
     roc_wait_folder_open(u64, Bytes) -> Bytes;
-    roc_wait_tcp_connect(Bytes) -> Bytes;
     roc_wait_tcp_line(u64) -> Bytes;
     roc_wait_tcp_read(u64, u64) -> Bytes;
     roc_wait_tcp_write(u64, Bytes) -> Bytes;

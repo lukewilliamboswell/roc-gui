@@ -250,8 +250,10 @@ holds. Every file carries a build-provenance attestation.
 === Record what the examples print
 
 `tests/spec.json` lists each example with its cases. A case starts the
-application headless, finds its window and records the answer. Record it again
-when an example changes what it shows first:
+application headless, finds its window and records the answer. An example that lists a
+grant which <<resource-access,some system does not offer>> is started with `--help`
+instead, since a case has the same answer everywhere. Record them again when an example
+changes what it shows first:
 
 [source,sh]
 ----

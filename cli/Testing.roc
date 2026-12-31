@@ -118,8 +118,8 @@ Testing := [].{
 	}
 
 	## Run each plan and report as results come. Answers how many expectations
-	## held and the status to exit with.
-	run! : List(Plan), Options => Try({ passed : U64, failed : U64, status : I32, done : List(Done) }, _)
+	## held, how many runs this system can't do and the status to exit with.
+	run! : List(Plan), Options => Try({ passed : U64, skipped : U64, failed : U64, status : I32, done : List(Done) }, _)
 	run! = |plans, options| {
 		var $targets = []
 		for plan in plans {
@@ -165,9 +165,16 @@ Testing := [].{
 		for { title, problems } in grown {
 			Stdout.line!(entry(if (problems.is_empty()) "PASS" else "FAIL", title, problems))?
 		}
+		skipped = done.count_if(
+			|{ verdict, .. }| match verdict {
+				Skipped(_) => Bool.True
+				_ => Bool.False
+			},
+		)
 		statuses = done.map(|{ verdict, .. }| status(verdict)).concat(grown.map(|{ problems, .. }| if (problems.is_empty()) 0 else 1))
 		Ok({
-			passed: statuses.count_if(|code| code == 0),
+			passed: statuses.count_if(|code| code == 0) - skipped,
+			skipped,
 			failed: statuses.count_if(|code| code != 0),
 			status: statuses.fold(0, |worst, code| if (code > worst and !(worst == 2 and code == 1)) code else worst),
 			done,
@@ -389,6 +396,8 @@ judged = |run, lowered, ended| {
 					broke = ours.keep_if(|line| line.starts_with("[expect failed] "))
 					if (broke.is_empty()) Passed else Failed([{ pos: start, message: "an expect in the application failed" }])
 				}
+				(Exited(2), Skipped(reason)) => Skipped(reason)
+				(_, Skipped(_)) => Unfinished([{ pos: start, message: "the application started without a grant that it lists" }])
 				(_, Unusable(problems)) => Unusable(problems)
 				(Exited(0), found) | (Exited(1), found) => found
 				(Exited(2), _) => Unusable([{ pos: start, message: "the application refused to start" }])
@@ -401,6 +410,7 @@ judged = |run, lowered, ended| {
 				Unfinished(_) => said.take_last(20)
 				# The host says the same on both streams.
 				Unusable(_) if output.status == Exited(2) and !seen.seen.is_empty() => []
+				Skipped(_) => []
 				_ => ours
 			}
 			{ run, verdict, seen, lowered, notes }
@@ -418,15 +428,19 @@ stopped = |ending|
 status : Judge.Verdict -> I32
 status = |verdict|
 	match verdict {
-		Passed => 0
+		Passed | Skipped(_) => 0
 		Failed(_) => 1
 		Unusable(_) => 2
 		Unfinished(_) => 70
 	}
 
 report! = |{ run, verdict, notes, .. }, options| {
+	match verdict {
+		Skipped(reason) => return Stdout.line!(entry("SKIP", title(run), [reason]))
+		_ => {}
+	}
 	(word, problems) = match verdict {
-		Passed => ("PASS", [])
+		Passed | Skipped(_) => ("PASS", [])
 		Failed(found) => ("FAIL", found)
 		Unusable(found) => ("UNUSABLE", found)
 		Unfinished(found) => ("BROKEN", found)

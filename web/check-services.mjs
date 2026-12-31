@@ -1,7 +1,10 @@
 // Asks a built `examples/service-check` for each service in a headless
 // Chromium, and expects the same words as its specifications do:
 //
-//   CHROME=path/to/chrome-headless-shell node web/check-services.mjs SITE
+//   CHROME=path/to/chrome-headless-shell node web/check-services.mjs SITE LACKING UNGRANTED
+//
+// LACKING is a built `examples/desktop-check`, which lists what no browser
+// offers and must not start. UNGRANTED is a built `examples/no-grants`.
 //
 // The page talks to a server of this script on port 8123. Jobs are checked in
 // each way that a browser lets them wait, and where it lets them wait in none.
@@ -13,9 +16,9 @@ import { join, resolve } from "node:path";
 import { Browser } from "./browser.mjs";
 import { serve } from "./serve.mjs";
 
-const [site, ...rest] = process.argv.slice(2);
-if (!site || rest.length || !process.env.CHROME) {
-  console.error("usage: CHROME=PATH node web/check-services.mjs SITE");
+const [site, lacking, ungranted, ...rest] = process.argv.slice(2);
+if (!ungranted || rest.length || !process.env.CHROME) {
+  console.error("usage: CHROME=PATH node web/check-services.mjs SITE LACKING UNGRANTED");
   process.exit(2);
 }
 
@@ -48,7 +51,12 @@ class Page {
     const page = new Page();
     Object.assign(page, { server, browser });
     await browser.send("Page.navigate", { url });
-    await page.ready();
+    try {
+      await page.ready();
+    } catch (error) {
+      await page.close();
+      throw error;
+    }
     return page;
   }
 
@@ -225,7 +233,6 @@ async function given(page) {
   if (method !== "POST" || body !== "first" || headers["content-type"] !== "text/plain") {
     throw new Error(`the server got ${method} ${headers["content-type"]} ${body}`);
   }
-  await page.press("Open the file", "Not done: Unavailable");
   await page.press("Show the file", "Not done: Unavailable");
   // The answers' bodies are let go of, and the chosen file is held.
   await page.choose([file("notes.txt", "first")], "Chose 1 and refused 0");
@@ -257,11 +264,9 @@ async function refused(page) {
   }
   await page.press("Choose a folder", "No panel: Unavailable");
   await page.press("Watch", "The file can't be watched: Unavailable");
-  for (const name of ["Check the service", "Ask the system", "Database", "Open as database", "Store in a job"]) {
-    await page.press("Draft", "The draft is a draft");
-    await page.press(name, "The job broke");
-    await page.complains(/this host has no service for/);
-  }
+  await page.press("Draft", "The draft is a draft");
+  await page.press("Store in a job", "The job broke");
+  await page.complains(/this host has no service for/);
 }
 
 async function counting(page) {
@@ -269,7 +274,7 @@ async function counting(page) {
   await page.says("Counted to the end");
   await page.press("Count", "Counted to 2");
   // A job in the same place of the page takes over from the first.
-  await page.press("Ask the system", "The job broke");
+  await page.press("Store in a job", "The job broke");
   await page.complains(/this host has no service for/);
 }
 
@@ -332,8 +337,27 @@ const RUNS = [
   ],
 ];
 
+/** An application that lists what no browser offers says so and stays closed. */
+async function lacks() {
+  const why = "the application lists Grants.sqlite and Grants.open_files, which a browser does not offer";
+  const page = await Page.open(lacking, false).catch((error) => error);
+  if (!(page instanceof Error)) throw new Error("the application started without what it lists");
+  if (!page.message.includes(why)) throw new Error(`expected ${JSON.stringify(why)}, and it says ${JSON.stringify(page.message)}`);
+  console.log("ok an application that lists what no browser offers");
+}
+
+/** What is not granted is refused as on a desktop. */
+async function notGranted(page) {
+  await page.says("asset words.txt");
+  for (const [name, what] of [["Choose", "files"], ["Copy", "copy"], ["Open a site", "site"], ["Fetch", "fetch"], ["Database", "database"]]) {
+    await page.press(name, `${what} NotGranted`);
+  }
+}
+RUNS.push(["what is not granted", ungranted, false, [notGranted]]);
+
 await new Promise((done) => server.listen(PORT, "localhost", done));
 try {
+  await lacks();
   for (const [name, directory, isolated, steps] of RUNS) {
     const page = await Page.open(directory, isolated);
     try {

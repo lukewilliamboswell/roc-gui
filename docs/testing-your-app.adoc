@@ -73,7 +73,8 @@ FAIL  my-app/specs/counting.scm
 | Exit code | Meaning
 
 | 0
-| Everything held.
+| Everything that ran held. The report says `SKIP` for an application that lists a
+<<resource-access,grant>> which this system does not offer, and counts it.
 
 | 1
 | An expectation or an action failed.

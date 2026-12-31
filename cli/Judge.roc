@@ -8,14 +8,15 @@ import Spec
 ## then its answer, each line after a `|`. It ends with `@done`. A step that
 ## can't be carried out prints `@LINE failed`, one that can't be used
 ## `@LINE unusable`, and one in which the application broke `@LINE stopped`,
-## each with the reason.
+## each with the reason. `@0 lacking` says that the application lists a grant that
+## this system does not offer, so nothing ran.
 Judge := [].{
 
 	Run : { seen : List({ line : U64, verb : Str, lines : List(Str) }), done : Bool }
 
 	## `Failed` is an expectation or an action that did not hold. `Unusable`
 	## is a specification that this host can't run.
-	Verdict : [Passed, Failed(List(Sexp.Problem)), Unusable(List(Sexp.Problem)), Unfinished(List(Sexp.Problem))]
+	Verdict : [Passed, Skipped(Str), Failed(List(Sexp.Problem)), Unusable(List(Sexp.Problem)), Unfinished(List(Sexp.Problem))]
 
 	read : Str -> Run
 	read = |printed| {
@@ -56,6 +57,10 @@ Judge := [].{
 				{ pos, message: with_nearest(reason(entry.lines), entry.lines) }
 			},
 		)
+		match run.seen.find_first(|entry| entry.verb == "lacking") {
+			Ok(entry) => return Skipped(reason(entry.lines))
+			Err(_) => {}
+		}
 		unusable = stops("unusable")
 		if !unusable.is_empty() {
 			return Unusable(unusable)
@@ -390,3 +395,9 @@ expect {
 	judged("@4 find\n|count 0\n@done\n") == Passed
 		and judged("@done\n") == Failed([{ pos: { line: 1, column: 39 }, message: "the host says nothing of this step, so it was not checked" }])
 }
+
+expect
+	match Judge.judge({ lines: [], input: "" }, Judge.read("@0 lacking\n|the application lists Grants.cmd, which this system does not offer\n")) {
+		Skipped(why) => why == "the application lists Grants.cmd, which this system does not offer"
+		_ => Bool.False
+	}

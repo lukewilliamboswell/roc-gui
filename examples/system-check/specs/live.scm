@@ -2,8 +2,8 @@
   (setup
     (live-effects tcp cmd))
   (steps
-    (click (button "Check the service"))
+    (click (button "Connect"))
     (await (text "Nothing listens on the port"))
-    (click (button "Ask the system"))
-    (await (text "Linux"))
+    (click (button "Run a program"))
+    (await (text "It said a word"))
     (expect-work (jobs-open = 0) (jobs-faulted = 0) (job-allocations-open = 0))))
