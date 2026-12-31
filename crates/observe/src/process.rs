@@ -70,7 +70,7 @@ fn cpu_model() -> Option<String> {
         return None;
     }
     let bytes: Vec<u8> = (0x8000_0002..=0x8000_0004)
-        .map(|leaf| __cpuid(leaf))
+        .map(__cpuid)
         .flat_map(|part| [part.eax, part.ebx, part.ecx, part.edx])
         .flat_map(u32::to_le_bytes)
         .collect();
