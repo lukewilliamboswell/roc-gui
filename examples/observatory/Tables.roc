@@ -91,8 +91,8 @@ line_view = |line, key, open| match line {
 					Ui.text(text, { tooltip: if (letters(text) > 64) text else "", style })
 				} else {
 					Ui.content_button(
-						{ label: "${opens} ${text}", on_press: open({ what: opens, id: text }), style: { width: Px(width), height: Px(20), padding: 0, border_top: Px(0), border_right: Px(0), border_bottom: Px(0), border_left: Px(0), radius: 3, justify: End, bg: Look.page, hover_bg: Look.chosen } },
-						[Ui.text(text, { style: { ..Look.cell, fg: Look.link } })],
+						{ label: "${opens} ${text}", on_press: open({ what: opens, id: text }), style: { width: Px(width), height: Px(20), padding_top: Px(0), padding_right: Px(0), padding_bottom: Px(0), padding_left: Px(0), border_top: Px(0), border_right: Px(0), border_bottom: Px(0), border_left: Px(0), radius: 3, justify: End, bg: Look.page, hover_bg: Look.chosen } },
+						[Ui.text(text, { style: { ..style, fg: Look.link } })],
 					)
 				}
 			},

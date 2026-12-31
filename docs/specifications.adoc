@@ -22,6 +22,11 @@ sees no variable of the machine.
 or let requests go to real servers. Name those that the run needs. Without them
 `Tcp` and `Cmd` answer `Unavailable(NoFixture)`, and HTTP requests get the answers
 that the steps give.
+`(recording "NAME" "APPLICATION" "SPECIFICATION")`:: Record that specification of
+another application before the test, for an application that reads captures. The
+steps know the capture by its name. `:size N` picks the size of a specification that
+has sizes, and `:size size` takes the size of the run. `:stopped` leaves the end out,
+as if the run had been stopped by force.
 `(sizes SMALL MEDIUM LARGE)`:: Run three times, to see how costs grow. See
 <<measuring-scaling>>.
 `(sizes "KEY" SMALL MEDIUM LARGE)`:: The same, with the size in local storage
@@ -100,6 +105,7 @@ due. The clock starts at 1 January 1970.
 the size of the run. The `#` becomes the number of each, from 1.
 `(copy-file "FILE" "PATH")`:: Copy a file of the application's directory there, such as
 a picture or a database. It takes `#` and `:times` too.
+`(copy-recording "NAME" "PATH")`:: Copy a recording of the setup there.
 `(remove-file "PATH")`:: Remove a file or a folder.
 `(files "PATH" ...)`:: Choose files in the dialog that is open.
 `(folder "PATH")`:: Choose a folder there.
@@ -136,6 +142,13 @@ be used.
 `(expect-focused LOCATOR)`:: The element has the keyboard focus.
 `(expect-dump TREE)`:: Everything that is shown is this tree.
 `(expect-tree LOCATOR TREE)`:: The element and what is inside it are this tree.
+
+`(expect-query LOCATOR "QUERY" "RECORDING" ...)`:: The texts in the element are the
+answer of `gui observe query` for that recording: the title, note, columns and cells
+of each table, in order. `compare` takes two recordings and `growth` three.
++
+`:id "SQL"` finds the tick or the frame that such a query is about. `:part N` is for a
+list that draws only what is in sight: N texts or more, without a gap, from anywhere in the answer.
 
 `(expect-file "PATH" "TEXT")`:: A file of the run has this text.
 `(expect-clipboard "TEXT")`:: This text was copied last.

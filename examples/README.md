@@ -29,7 +29,7 @@ directory.
 | [Redis Explorer](redis-explorer/) | read-only Redis client | a capability-owned TCP stream |
 | [Service check](service-check/) | one button for each service | every request to the world outside, and how each fails |
 | [No grants](no-grants/) | the same requests without a grant | refusal at the host |
-| [Observatory](observatory/) | `.rgstats` capture explorer | SQLite queries over real captures and honest evidence status |
+| [Observatory](observatory/) | Viewer for the captures of `gui observe record` | Read-only SQLite in worker jobs, a drawn timeline, paged lists, and queries shared with the tool |
 
 Every completed example has deterministic first-run data, semantic locators,
 SCM specifications for its meaningful behaviour, and a scaling case reached

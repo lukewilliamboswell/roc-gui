@@ -30,8 +30,8 @@ gui observe compare BEFORE AFTER
 gui observe growth SMALL MEDIUM LARGE
 ----
 
-Reading needs the `sqlite3` program. The queries are the files in
-`observatory/queries`, which also run without the tool:
+Reading needs the `sqlite3` program, which the <<viewer,viewer>> does without. The
+queries are the files in `observatory/queries`, which also run without the tool:
 
 [source,sh]
 ----
@@ -84,10 +84,84 @@ cost?
 
 | `logs`
 | When did the application or the host say something?
+
+| `timeline`
+| When was there much work?
+
+| `moments`
+| What happened, and when?
+
+| `tick`, `frame`
+| What is one tick or one frame made of, what caused it and what came of it? These
+take its number: `gui observe query CAPTURE tick 12`.
+
+| `counts`, `growth`
+| How much work was there? `compare` and `growth` set the answers for several
+captures side by side.
 |===
 
 A `-` in an answer is a value that was not measured or does not apply. It is never
 a zero.
+
+[#viewer]
+== Look around in a window
+
+[source,sh]
+----
+gui dev examples/observatory
+----
+
+The viewer asks the same queries as the tool, so both show the same numbers. It
+opens captures read-only.
+
+[cols="1,3",options="header"]
+|===
+| Page | Answers
+
+| Overview
+| Whether to trust the capture, what is missing from it, what ran, and how long
+each kind of work took.
+
+| Timeline
+| When there was much work. Press a bar or a moment to see what it is made of. A
+frame leads to the ticks that caused it, and a tick to its turns, commands,
+requests, jobs, allocations and frame.
+
+| Queries
+| Any other query. The number of a tick or a frame opens it on the timeline.
+
+| Compare
+| What changed between the current capture and another one.
+
+| Growth
+| How counts grow over three sizes of one specification.
+|===
+
+Open several captures at once, or one after the other, to compare them or to see
+growth. A capture that is still being recorded is read again every second.
+
+[cols="1,3",options="header"]
+|===
+| Keys | Do
+
+| `Ctrl+O`
+| Open captures. On a Mac these use `Cmd`.
+
+| `Ctrl+C`
+| Copy the tables in sight as text with tabs, without the name of the file.
+
+| `Alt+1` to `Alt+5`
+| Go to a page.
+
+| `Alt+Down`, `Alt+Up`
+| Go to the next moment of the timeline, or to the one before.
+
+| `Alt+Left`
+| Go back to where a tick or a frame was opened from.
+
+| `Alt+Z`, `Alt+W`
+| Show a quarter of the time in sight, around the chosen moment, or the whole run.
+|===
 
 == How the work is divided
 
@@ -128,7 +202,7 @@ name, digest and size, and `final_state`.
 | A tick, with its cause and span.
 
 | `turns`
-| A turn, with its kind, the element, node and handler it was for, `roc_ns` in the
+| A turn, with its kind, the element, event, node and handler it was for, `roc_ns` in the
 application, `apply_ns` on its commands, their number and size, and allocations.
 
 | `commands`
@@ -138,15 +212,17 @@ application, `apply_ns` on its commands, their number and size, and allocations.
 | A sync, and how many nodes it updated, moved, relisted or removed.
 
 | `frames`, `frame_elements`, `frame_syncs`
-| A frame and its stages, how many elements of each kind it made, and the syncs that
+| A frame and its stages, how many views it drew and placed, how many elements of each kind it made, and the syncs that
 it was the first to draw.
 
 | `effects`
 | An event in the life of a service request: `requested`, `commanded`, `waiting`,
-`sent`, `dropped`, `cancelled` or `delivered`. `request` joins them.
+`sent`, `dropped`, `cancelled`, `updated` or `delivered`. An answer that has more to
+come is `updated`, and the last one is `delivered`. `service` names what was asked,
+and `request` joins the events.
 
 | `jobs`
-| A worker job: when it was asked for, had its first thread and ended, how often it
+| A worker job or stream: when it was asked for, had its first thread and ended, how often it
 waited or gave way, and its outcome. `request` joins it to its effects.
 
 | `samples`
@@ -157,13 +233,17 @@ waited or gave way, and its outcome. `request` joins it to its effects.
 step that judged them.
 
 | `logs`
-| That something was logged, its kind and its size.
+| That the application or the host said something, its kind and its size.
 |===
 
 == What to trust
 
 `final_state` is `complete` when the run ended normally. A capture without it is
 still being recorded, or was stopped by force; its rows are right as far as they go.
+
+Someone who reads a capture does not stop its recording. When a reader has it open
+as the run ends, some of it can stay in the file beside it that ends in `-wal`. Keep
+the two together.
 
 `measurement_status` says for each table whether it is `complete`. It is `partial`
 when the writer fell behind, with the number of rows it left out. A specification's

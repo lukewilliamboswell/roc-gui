@@ -11,6 +11,8 @@
     (await (text "The longest ticks"))
     (expect-query (list "Answers") "ticks" "report" :part 200)
     (screenshot "light")
+    (press "primary+c")
+    (await (text "Copied"))
 
     ; The menu of queries by its keys: from `ticks` on to `effects`.
     (click (select "Query"))
