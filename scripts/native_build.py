@@ -43,7 +43,8 @@ def build_windows(debug: bool, staged: Path) -> None:
         build = Path(temporary) / "build"
         payload, zig, _environment = execute(build, jobs=os.cpu_count() or 2,
                                              cargo_target=CARGO_TARGET, debug=debug)
-        receipt = prepare(payload / "libhost.a", build / "cargo.jsonl", staged, zig, staged)
+        receipt = prepare(payload / "libhost.a", build / "cargo.jsonl", staged, zig, staged,
+                          is_local=True)
     (staged / "normalization.json").write_text(json.dumps(receipt, indent=2) + "\n")
     (staged / "link-inputs.json").write_text(json.dumps({
         "schema_version": 1, "dependencies": dependencies, "rust_target": TRIPLE,

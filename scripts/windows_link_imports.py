@@ -322,7 +322,7 @@ def derive(host, runtime, native, search, zig, output):
 RUNTIME_ARCHIVES = ("libmingw32.lib", "zigc.lib", "compiler_rt.lib", "unwind.lib", "ubsan_rt.lib")
 
 
-def prepare(raw_host, messages, runtime, zig, output):
+def prepare(raw_host, messages, runtime, zig, output, *, is_local=False):
     """Separate the host's own import members and derive the import library.
 
     Writes `libhost.a`, `windows-imports.lib`, and `windows-imports.def` into
@@ -338,7 +338,7 @@ def prepare(raw_host, messages, runtime, zig, output):
     # Prebuilt Rust libraries carry DWARF even when our release profile has
     # debug disabled. Roc's fast development linker can leave PE section
     # gaps when moving that DWARF (roc-lang/roc#13338).
-    stripped = strip_debug(host, "x64mingw", ROOT)
+    stripped = strip_debug(host, "x64mingw", ROOT, is_local=is_local)
     archive = receipt["archives"][host.name]
     strip = stripped["archives"][host.name]
     if strip["input"] != archive["output"]:
