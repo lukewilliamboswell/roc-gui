@@ -532,7 +532,8 @@ impl Draw<'_> {
                 ask(window, cx)
             })
             .on_key_down(move |press: &KeyDownEvent, window, cx| {
-                if plain(press) && opener_key(&shared, key, press, window, cx) {
+                let back = press.keystroke.key == "tab" && press.keystroke.modifiers.shift;
+                if (plain(press) || back) && opener_key(&shared, key, press, window, cx) {
                     cx.stop_propagation();
                 }
             })
@@ -845,6 +846,10 @@ fn set_slider(
     cx: &mut App,
     to: impl FnOnce(f64, f64, f64, f64) -> f64,
 ) {
+    // The pointer can still be on a slider that the last turn removed.
+    if shared.live(key).is_none() {
+        return;
+    }
     let word = {
         let session = shared.session.borrow();
         let node = session.tree().node(key);

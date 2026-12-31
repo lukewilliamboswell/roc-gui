@@ -57,6 +57,7 @@ impl Draw<'_> {
 
     fn float(&self, key: Key, to: Float, child: AnyElement) -> AnyElement {
         deferred(Floating {
+            key,
             to,
             shared: self.shared.clone(),
             child,
@@ -105,6 +106,7 @@ impl Draw<'_> {
             element = element.on_hover(move |&over, _, cx| shared.hover_card(key, 1, over, cx));
         }
         if !self.shared.shows_card(self.tree, key, self.focused) {
+            self.shared.floats.borrow_mut().remove(&key);
             for hidden in children {
                 self.shared.hide(self.tree, hidden);
             }
@@ -155,8 +157,9 @@ impl Draw<'_> {
         let panel = panel.on_mouse_down_out({
             let shared = shared.clone();
             move |event: &MouseDownEvent, window, cx| {
-                // A press on the anchor is the anchor's to answer.
-                if !shared.is_at(key, event.position) {
+                // A press on the anchor is the anchor's to answer, and one on
+                // what opened inside the panel is not outside of it.
+                if !shared.is_at(key, event.position) && !shared.floats_in(key, event.position) {
                     shared.close(key, window, cx);
                 }
             }

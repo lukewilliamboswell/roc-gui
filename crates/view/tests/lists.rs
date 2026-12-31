@@ -369,3 +369,27 @@ fn what_a_scroll_hides_is_out_of_reach() {
     free.origin.y = bench.place(12).unwrap().origin.y;
     assert_eq!(bench.reachable(12), Some(free));
 }
+
+#[test]
+fn a_row_that_another_order_puts_out_of_sight_has_no_place() {
+    let mut page = Commands::new();
+    page.element(1, 0, 0, "gui-window")
+        .element(2, 1, 0, "gui-list")
+        .attr(2, "gap", Some("0"))
+        .attr(2, "grow", Some("true"))
+        .attr(2, "start", Some("0"))
+        .attr(2, "count", Some("400"));
+    for index in 0..400 {
+        row(&mut page, index, 0);
+    }
+    // The first row becomes the last.
+    let mut bench = Bench::new(&page, |_, _, _| {
+        let mut out = Commands::new();
+        out.move_before(100, 0);
+        out
+    });
+    assert!(bench.place(100).is_some());
+    bench.tell(105, 9, &[]);
+    assert_eq!(bench.place(100), None);
+    assert!(bench.place(104).is_some());
+}
