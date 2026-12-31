@@ -1,0 +1,20 @@
+; What `gui film` shows in the README.
+(test "keys are found and their values read"
+  (setup (window 880 550) (server "127.0.0.1:6379" "fixture/server.py" "240"))
+  (steps
+    (await-jobs)
+    (expect-visible (button "greeting"))
+    (click (button "profile:ada"))
+    (await-jobs)
+    (expect-visible (text "Ada Lovelace"))
+    (click (button "queue:mail"))
+    (await-jobs)
+    (scroll (list "Items") 0 900)
+    (click (textbox "Name of the keys"))
+    (type "session")
+    (click (button "Find"))
+    (await-jobs)
+    (expect-visible (button "session:7"))
+    (click (button "session:7"))
+    (await-jobs)
+    (expect-visible (text "Grace"))))
