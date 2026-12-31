@@ -12,14 +12,13 @@ runs:
       with:
         cache: 'true'
         cache-workload: scripts
-    # A window on a runner needs a compositor and a Vulkan device, and both
-    # are simulated: Sway without an output and Mesa's software rasterizer.
+    # A window on a runner needs a compositor: Sway without an output.
     - name: Install Linux dependencies
       if: runner.os == 'Linux'
       shell: bash
       run: |
         python3 scripts/runtime_prerequisites.py
-        sudo apt-get install -y sway libvulkan1 mesa-vulkan-drivers
+        sudo apt-get install -y sway
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: ci-host-${{ inputs.target }}

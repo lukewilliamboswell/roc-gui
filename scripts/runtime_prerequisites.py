@@ -9,4 +9,5 @@ import subprocess
 
 if platform.system() == "Linux":
     subprocess.run(["sudo", "apt-get", "update"], check=True)
-    subprocess.run(["sudo", "apt-get", "install", "-y", "libfontconfig1", "libxkbcommon0"], check=True)
+    subprocess.run(["sudo", "apt-get", "install", "-y", "libfontconfig1", "libxkbcommon0",
+                    "libvulkan1", "mesa-vulkan-drivers"], check=True)

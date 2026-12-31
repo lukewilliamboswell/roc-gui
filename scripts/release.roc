@@ -41,6 +41,8 @@ main! = |raw_args| {
 		}
 	}
 
+	run!("python3", ["scripts/build_gui.py", version, "dist"])?
+
 	run!("blueprint", ["run", "docs", "--", "--docs-version", version])?
 	run!("python3", ["scripts/check_docs.py"])?
 	Path.copy!(".docs-out/roc-gui.pdf", Path.utf8("dist/roc-gui-${version}.pdf"))?
