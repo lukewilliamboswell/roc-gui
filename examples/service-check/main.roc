@@ -47,7 +47,7 @@ Msg : [
 
 Fact : [Keep, Recall, Forget, Draft, Refresh, Wait, Tick]
 
-Web : [Fetch, Stop, FetchMore, FetchElsewhere, FetchBadly, Upload]
+Web : [Fetch, Stop, FetchMore, FetchElsewhere, FetchBadly, Post, Upload]
 
 Desk : [Copy, OpenSite, WriteMail, OpenBadly, OpenFile, ShowFile, Unsaved, Quit, QuitNow]
 
@@ -403,6 +403,11 @@ web = |model, act| {
 		FetchMore => fetch("${site}/more")
 		FetchElsewhere => fetch("http://elsewhere.test/note")
 		FetchBadly => Tea.latest("fetch", Http.http({ url: "${site}/note", headers: [("X-Note", "a\r\nX-Other: b")] }), |answer| Fetched(answer))
+		Post => Tea.latest(
+			"fetch",
+			Http.http({ method: "POST", url: "${site}/note", headers: [("Content-Type", "application/json"), ("X-Note", "mine")], body: "{}" }),
+			|answer| Fetched(answer),
+		)
 		Stop => Tea.batch([Tea.cancel("fetch"), Tea.send(Clock.timer(1), |_| Said("Stopped"))])
 		Upload => with_file(model, |file| Tea.latest("fetch", Http.upload(file, { url: "${site}/files" }), |answer| Fetched(answer)))
 	}
@@ -530,7 +535,7 @@ view = |model|
 			Ui.text("Started for ${model.named}, ${if (model.dark) "dark" else "light"}${if (model.unsaved) ", not saved" else ""}", {}),
 			group("Facts", [("Keep a note", Fact(Keep)), ("Read the note", Fact(Recall)), ("Forget the note", Fact(Forget)), ("Draft", Fact(Draft)), ("Refresh", Fact(Refresh))]),
 			group("Time", [("Wait a second", Fact(Wait)), ("Tick", Fact(Tick))]),
-			group("Web", [("Fetch", Web(Fetch)), ("Fetch more", Web(FetchMore)), ("Fetch elsewhere", Web(FetchElsewhere)), ("Fetch badly", Web(FetchBadly)), ("Upload", Web(Upload)), ("Stop", Web(Stop))]),
+			group("Web", [("Fetch", Web(Fetch)), ("Fetch more", Web(FetchMore)), ("Fetch elsewhere", Web(FetchElsewhere)), ("Fetch badly", Web(FetchBadly)), ("Post", Web(Post)), ("Upload", Web(Upload)), ("Stop", Web(Stop))]),
 			group("Desktop", [("Copy", Desk(Copy)), ("Open the site", Desk(OpenSite)), ("Write a mail", Desk(WriteMail)), ("Open badly", Desk(OpenBadly)), ("Open the file", Desk(OpenFile)), ("Show the file", Desk(ShowFile))]),
 			group("Leaving", [("Unsaved", Desk(Unsaved)), ("Quit", Desk(Quit)), ("Quit now", Desk(QuitNow))]),
 			group("Files", [("Choose files", Disk(Choose)), ("Choose a folder", Disk(ChooseFolder)), ("Save a copy", Disk(Save)), ("Read", Disk(Read)), ("Digest", Disk(Digest)), ("Watch", Disk(Watch))]),

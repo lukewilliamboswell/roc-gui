@@ -75,7 +75,13 @@ are the browser's.
 | `fetch` sends them without cookies. A server on another origin allows the page
 with CORS headers. The browser does not say why a server gave no answer, so that is
 `Unavailable` in the domain `browser`. The grants are also the page's
-`connect-src` policy, which holds redirects to them.
+`connect-src` policy, which holds redirects to them. In such a policy an `http` origin
+covers the same host with `https`.
+
+A page never learns where a redirect leads, so the browser follows one to any granted
+server, and the answer is that server's. It would also send the application's headers
+there. A request with headers of the application's own therefore follows no redirect, not
+even to the same server, and answers `Unavailable`.
 
 | Clipboard and links
 | Text and PNG pictures are copied, and a link opens in a new tab. Browsers allow
@@ -98,6 +104,10 @@ Folders, saving, files that stay between launches and changes to a file answer
 does not tell where a file is. In a job, SQLite, TCP, commands,
 folders and stored files end the job with `Lost(Unavailable)`, and the console names
 the function.
+
+A browser has no panel that shows the grants and takes them back. A person ends what the
+application may do by closing the page, and what it stored goes with the site's data in
+the browser's settings.
 
 [#web-jobs]
 == Worker jobs

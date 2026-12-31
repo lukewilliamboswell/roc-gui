@@ -47,6 +47,10 @@ Http := [].{
 	## A redirect to the same scheme, host and port is followed. One to another server that
 	## `Grants.http` lists is the response, so that the app decides what that server may see.
 	## One to any other server is `NotGranted`. The host keeps no cookies and no cache.
+	##
+	## A browser follows a redirect to every listed server without telling the app. So that
+	## no server gets headers meant for another, a request with `headers` follows none there,
+	## and answers `Unavailable`.
 	http : HttpProps -> Effect.Ask(Response, HttpFailure)
 	http = |HttpProps.({ method, url, headers, body, timeout, max_bytes })| {
 		head = ServiceWire.request_head({ method: method.text(), url, headers })

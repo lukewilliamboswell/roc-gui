@@ -28,7 +28,8 @@ Grants := [].{
 	##
 	## A request to any other origin fails before a connection opens. A
 	## redirect within one origin is followed. A redirect to another
-	## granted origin answers with the 3xx response. Other redirects fail.
+	## granted origin answers with the 3xx response. Other redirects fail. A
+	## browser follows both, or none when the request has headers.
 	http : { origins : List(Str) } -> Grant
 	http = |{ origins }| GrantHost.http(origins)
 

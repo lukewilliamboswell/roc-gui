@@ -119,7 +119,8 @@ export class Edges {
 
   /**
    * Send a request and take all of its answer.
-   * @param {string[]} headers names and values in turn
+   * @param {string[]} headers the application's, names and values in turn. The
+   *   browser would send them on to another server, so then it follows nothing
    * @param told hears how many bytes have come, and of how many
    * @returns {{ status, headers: string[], body: Blob }}, or one of
    *   `refused: name`, `tooLarge`, `notGranted`, `offline`, `lost`
@@ -131,8 +132,10 @@ export class Edges {
     try {
       request = new Request(url, {
         method,
-        body,
+        // As bytes, a text gets no media type that the application did not give.
+        body: typeof body === "string" ? new TextEncoder().encode(body) : body,
         signal,
+        redirect: headers.length ? "error" : "follow",
         // The person's cookies are not the application's to send.
         credentials: "omit",
         cache: "no-store",

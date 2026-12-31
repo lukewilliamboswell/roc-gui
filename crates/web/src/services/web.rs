@@ -111,10 +111,15 @@ impl Service for Web {
             Body::None => JsValue::UNDEFINED,
             Body::Text(text) => text.into(),
             Body::File(part) => {
-                if let Some(mime) = request.mime() {
-                    headers.extend(["Content-Type".into(), mime]);
+                let blob = files::blob(part)?;
+                match request.mime() {
+                    // The browser sends the blob's own as the header.
+                    Some(mime) => blob
+                        .slice_with_f64_and_f64_and_content_type(0., blob.size(), &mime)
+                        .map_err(sentence)?
+                        .into(),
+                    None => blob.into(),
                 }
-                files::blob(part)?.into()
             }
         };
         let abort = AbortController::new().map_err(sentence)?;

@@ -33,7 +33,7 @@ const server = createServer((request, response) => {
   const pieces = [];
   request.on("data", (piece) => pieces.push(piece));
   request.on("end", () => {
-    heard.push({ method: request.method, headers: request.headers, body: Buffer.concat(pieces).toString() });
+    heard.push({ method: request.method, url: request.url, headers: request.headers, body: Buffer.concat(pieces).toString() });
     answer(request, response);
   });
 });
@@ -156,6 +156,18 @@ async function web(page) {
   await page.press("Fetch", "No answer: NotGranted");
   answer = (request, response) => (request.url === "/more" ? says(200, "more") : says(302, "", { location: "/more" }))(request, response);
   await page.press("Fetch", "200 note: more");
+  // The application's headers go as they are, and to nobody else.
+  const allowed = { "access-control-allow-headers": "*" };
+  answer = says(200, "posted", allowed);
+  await page.press("Post", "200 note: posted");
+  const { method, headers, body } = heard.at(-1);
+  if (method !== "POST" || body !== "{}" || headers["content-type"] !== "application/json" || headers["x-note"] !== "mine") {
+    throw new Error(`the server got ${method} ${headers["content-type"]} ${headers["x-note"]} ${body}`);
+  }
+  answer = (request, response) =>
+    (request.method === "POST" ? says(307, "", { location: "/elsewhere" }) : says(200, "", allowed))(request, response);
+  await page.press("Post", 'No answer: Unavailable({ code: 1, domain: "browser" })');
+  if (heard.some(({ url }) => url === "/elsewhere")) throw new Error("the browser sent the headers on");
   answer = says(200, "This body has more bytes than the application said that it would take.");
   await page.press("Fetch more", "No answer: TooLarge");
   answer = (_, response) => {
@@ -284,9 +296,28 @@ for (const name of readdirSync(site)) {
 }
 writeFileSync(join(without, "job.mjs"), `delete WebAssembly.Suspending;\n${readFileSync(join(site, "job.mjs"))}`);
 
+/** The same site after two thousand million updates and bytes of a job. */
+const late = mkdtempSync(join(tmpdir(), "roc-gui-services-"));
+for (const name of readdirSync(site)) {
+  if (name !== "job.mjs") symlinkSync(resolve(site, name), join(late, name));
+}
+const LATE = 2 ** 31 - 2;
+const aged = readFileSync(join(site, "job.mjs"), "utf8")
+  .replace(/let (updates|size) = 0;/g, `let $1 = ${LATE};`)
+  .replace(/  const { use, \.\.\.host } = imports\(job\);/, `  read.fill(${LATE});\n$&`);
+if (aged.split(LATE).length !== 4) throw new Error("job.mjs counts in another way");
+writeFileSync(join(late, "job.mjs"), aged);
+
+async function streaming(page) {
+  await page.press("Count", "Counted to 1");
+  await page.says("Counted to the end");
+}
+
 const RUNS = [
   ["everything", site, false, [facts, time, web, desktop, given, assets, refused, counting, leaving]],
   ["jobs that sleep in an isolated page", without, true, [counting, given, assets]],
+  ["a job that has sent much", late, false, [streaming]],
+  ["a job that has sent much, in an isolated page", late, true, [streaming]],
   [
     "jobs that can't wait",
     without,
@@ -320,5 +351,5 @@ try {
 } finally {
   server.closeAllConnections();
   server.close();
-  for (const made of [files, without]) rmSync(made, { recursive: true });
+  for (const made of [files, without, late]) rmSync(made, { recursive: true });
 }
