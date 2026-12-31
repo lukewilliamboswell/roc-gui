@@ -2,7 +2,7 @@
   (setup (storage "bytes" "2000"))
   (steps
     (click (textbox "Note"))
-    (press "ctrl+End")
+    (press "primary+End")
     (type " The end.")
     (expect-visible (text "2009 bytes"))
     (screenshot "light")

@@ -26,7 +26,7 @@
     (expect-visible (text "180, 150"))
 
     ; The keyboard does the same. A new edit leaves nothing to redo.
-    (press "ctrl+z")
+    (press "primary+z")
     (expect-visible (text "80, 70"))
     (click (button "Add ellipse"))
     (expect-disabled (button "Redo") true)))

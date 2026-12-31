@@ -17,5 +17,5 @@
     (click (button "Remove done"))
     (expect-absent (checkbox "Call the garage"))
     (expect-visible (text "2 of 2 open"))
-    (press "ctrl+n")
+    (press "primary+n")
     (expect-focused (textbox "New todo"))))
