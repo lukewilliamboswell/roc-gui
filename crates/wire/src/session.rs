@@ -3,8 +3,8 @@
 
 use crate::Result;
 use crate::batch::{self, Applied, Effect, NAMES, OPCODES, Stage};
-use crate::event;
-use crate::tree::{Changes, EDITED_POLICY, Key, Tree};
+use crate::event::{self, policy};
+use crate::tree::{Changes, Key, Tree};
 use roc_gui_observe::{self as observe, Recorder};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -335,7 +335,7 @@ impl Session {
         let Some((node, listener)) = self.tree.mounted_event(key, event) else {
             return Ok(false);
         };
-        if listener.policies & EDITED_POLICY != 0 {
+        if listener.policies & policy::EDITED != 0 {
             self.tree.assume_attr(key, name, text);
         }
         self.event(node, listener.handler, text.as_bytes())?;

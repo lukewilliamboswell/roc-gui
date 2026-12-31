@@ -421,3 +421,84 @@ fn a_box_hears_the_pointer_come_and_go_and_its_size() {
     bench.click_at(point(px(500.), px(500.)));
     assert_eq!(bench.said(), said(7, &["true", "false"]));
 }
+
+#[test]
+fn a_choice_inside_a_popover_leaves_it_open() {
+    let mut page = window();
+    page.element(2, 1, 0, "gui-popover")
+        .attr(2, "label", Some("More"))
+        .attr(2, "show", Some("open"))
+        .listen_with(2, 8, "close", TEXT, 0)
+        .element(3, 2, 0, "gui-button")
+        .text(4, 3, 0, "More")
+        .element(5, 2, 0, "gui-select")
+        .attr(5, "value", Some("a"))
+        .listen_with(5, 7, "change", TEXT, 0);
+    for (id, value) in [(10, "a"), (12, "b"), (14, "c"), (16, "d")] {
+        page.element(id, 5, 0, "gui-option")
+            .attr(id, "value", Some(value))
+            .text(id + 1, id, 0, value);
+    }
+    let mut bench = Bench::new(&page, echo(&[(7, 5, "value")]));
+    bench.click(5);
+    bench.click(16);
+    assert_eq!(bench.said(), said(7, &["d"]));
+    assert_eq!(bench.place(16), None);
+    // Where the choices were is outside of the popover again.
+    bench.click(5);
+    let last = bench.middle(16);
+    bench.press("escape");
+    bench.said();
+    bench.click_at(last);
+    assert_eq!(bench.said(), said(8, &[""]));
+}
+
+#[test]
+fn tab_closes_the_choices_in_either_direction() {
+    let mut page = window();
+    page.element(8, 1, 0, "gui-button").text(9, 8, 0, "Before");
+    page.extend(&{
+        let mut select = Commands::new();
+        select
+            .element(2, 1, 0, "gui-select")
+            .attr(2, "value", Some("a"))
+            .listen_with(2, 7, "change", TEXT, 0)
+            .element(10, 2, 0, "gui-option")
+            .attr(10, "value", Some("a"))
+            .text(11, 10, 0, "Apple");
+        select
+    });
+    page.element(4, 1, 0, "gui-button").text(5, 4, 0, "After");
+    let mut bench = Bench::new(&page, |_, _, _| Commands::new());
+    for (key, next) in [("tab", 4), ("shift-tab", 8)] {
+        bench.click(2);
+        assert!(bench.place(10).is_some());
+        bench.press(key);
+        assert_eq!((bench.place(10), bench.focused()), (None, Some(next)));
+    }
+}
+
+#[test]
+fn a_slider_that_went_is_let_go() {
+    let mut page = window();
+    page.element(2, 1, 0, "gui-slider")
+        .attr(2, "value", Some("1"))
+        .attr(2, "min", Some("0"))
+        .attr(2, "max", Some("2"))
+        .attr(2, "step", Some("1"))
+        .attr(2, "width", Some("200"))
+        .listen_with(2, 7, "change", TEXT, 0)
+        .element(3, 1, 0, "gui-button")
+        .listen(3, 9, "click");
+    let mut bench = Bench::new(&page, |_, handler, _| {
+        let mut out = Commands::new();
+        if handler == 9 {
+            out.remove(2);
+        }
+        out
+    });
+    let at = bench.middle(2);
+    // The last frame still has it.
+    bench.press_after(3, 9, at, 1);
+    assert_eq!(bench.said(), said(9, &[""]));
+}

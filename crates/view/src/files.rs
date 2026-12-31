@@ -142,13 +142,11 @@ impl AppView {
         let mut session = self.shared.session.borrow_mut();
         let listener = {
             let tree = session.tree();
-            tree.contains(key)
-                .then(|| Some((tree.id(key)?, tree.node(key).handler(event)?)))
-                .flatten()
+            tree.mounted_event(key, event)
         };
         let Some((node, handler)) = listener else {
             return Ok(());
         };
-        session.handles(node, handler, &given.record, &(given.handles)())
+        session.handles(node, handler.handler, &given.record, &(given.handles)())
     }
 }

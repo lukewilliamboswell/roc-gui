@@ -196,6 +196,28 @@ impl Bench {
         self.draw();
     }
 
+    /// Press before a frame shows what the program made of an event.
+    pub fn press_after(&mut self, node: u32, handler: u32, position: Point<Pixels>, clicks: usize) {
+        self.cx
+            .update_window(self.window.into(), |view, window, cx| {
+                let view = view.downcast::<AppView>().expect("the application's view");
+                view.update(cx, |view, cx| {
+                    let result = view.session().borrow_mut().event(node, handler, &[]);
+                    view.settle(result, window, cx);
+                });
+                let press = MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: clicks,
+                    first_mouse: false,
+                };
+                window.dispatch_event(PlatformInput::MouseDown(press), cx);
+            })
+            .unwrap();
+        self.draw();
+    }
+
     /// Press and release a key, then draw.
     pub fn press(&mut self, keys: &'static str) {
         let keystroke = Keystroke::parse(keys).expect("a keystroke");

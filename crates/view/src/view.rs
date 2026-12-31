@@ -145,6 +145,7 @@ impl AppView {
             barred: RefCell::new(held.barred),
             bars: RefCell::default(),
             lists: RefCell::default(),
+            floats: RefCell::default(),
             editors: RefCell::default(),
             images: RefCell::default(),
             sizes: RefCell::default(),
@@ -421,6 +422,7 @@ impl AppView {
         if let Some(key) = owner(before).filter(|_| owner(before) != owner(now)) {
             let session = self.shared.session.borrow();
             let tree = session.tree();
+            self.shared.floats.borrow_mut().remove(&key);
             if tree.contains(key) {
                 for &child in &tree.node(key).children {
                     self.shared.hide(tree, child);

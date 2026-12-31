@@ -4,7 +4,7 @@ mod common;
 
 use common::Bench;
 use gpui::{AppContext, ExternalPaths, FileDropEvent, Pixels, PlatformInput, Point};
-use roc_gui_wire::build::Commands;
+use roc_gui_wire::build::{Commands, HoleSpec, HoleValue, TemplateNode, TemplateSpec};
 use roc_gui_wire::event::kind;
 use std::path::PathBuf;
 
@@ -119,4 +119,43 @@ fn an_application_without_the_grant_has_no_drop_zone() {
         said,
         ["the application shows a `Ui.drop_zone`, which needs `Grants.files`"]
     );
+}
+
+#[test]
+fn files_reach_a_zone_in_a_row_of_a_template() {
+    let zone = TemplateNode::Element {
+        tag: "gui-drop-zone".into(),
+        attrs: vec![
+            ("label".into(), "Row".into()),
+            ("height".into(), "100".into()),
+            ("width".into(), "fill".into()),
+        ],
+        children: Vec::new(),
+    };
+    let template = TemplateSpec {
+        root: TemplateNode::Element {
+            tag: "gui-row".into(),
+            attrs: Vec::new(),
+            children: vec![zone],
+        },
+        holes: vec![(
+            HoleSpec::Event {
+                handler: 7,
+                name: "drop".into(),
+                kind: kind::FILES,
+                policies: 0,
+            },
+            vec![0],
+        )],
+    };
+    let mut page = Commands::new();
+    page.element(1, 0, 0, "gui-window")
+        .template(1, &template.encode())
+        .instantiate(2, 1, 0, 1, &[HoleValue::Event]);
+    let mut bench = Bench::with_files(&page, |_, _, _| Commands::new());
+    let at = bench.middle(2);
+    drop_at(&mut bench, at);
+    let heard = bench.heard.borrow().clone();
+    assert_eq!(heard.len(), 1);
+    assert_eq!(heard[0].0, 2);
 }
