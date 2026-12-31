@@ -360,7 +360,7 @@ pub fn in_roc<R>(f: impl FnOnce() -> R) -> R {
 
 /// A clock interrupted the thread at an instruction of the program itself. If
 /// that was Roc's code, the job gives way or ends there.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn interrupted() {
     let Some(frame) = current() else {
         return;

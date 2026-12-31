@@ -27,7 +27,7 @@ socket2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 corosensei = { version = "0.3", default-features = false, features = ["default-stack"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Memory"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading"] }
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }

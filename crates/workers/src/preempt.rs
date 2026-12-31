@@ -15,12 +15,18 @@
 //!   Roc calls some functions of the C library directly, such as `memcpy`, and
 //!   the first call of each runs the loader, which has locks.
 //!
-//! The signal is `SIGURG`, which does nothing by default and which nothing else
-//! here uses.
+//! On Linux and macOS the signal is `SIGURG`, which does nothing by default and
+//! which nothing else here uses. On Windows it is a special user APC. That runs
+//! at any instruction too, gets the registers, and has them put back when it
+//! returns. Windows 10 has none, so there a job gives way only where it
+//! allocates or calls the host.
 
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 ))]
 mod signal {
     use crate::job;
@@ -47,7 +53,7 @@ mod signal {
             HANDLER.get_or_init(install);
             // SAFETY: it only names the calling thread.
             let thread = unsafe { libc::pthread_self() };
-            self.0.store(thread, Ordering::Release);
+            self.0.store(thread as u64, Ordering::Release);
         }
 
         /// The pool joins its threads after its last tick, so the thread lives.
@@ -55,7 +61,7 @@ mod signal {
             let thread = self.0.load(Ordering::Acquire);
             if thread != 0 {
                 // SAFETY: a live thread, and a signal that has a handler.
-                unsafe { libc::pthread_kill(thread, SIGNAL) };
+                unsafe { libc::pthread_kill(thread as libc::pthread_t, SIGNAL) };
             }
         }
     }
@@ -81,8 +87,11 @@ mod signal {
         let machine = unsafe { &(*context.cast::<libc::ucontext_t>()).uc_mcontext };
         #[cfg(target_arch = "x86_64")]
         let at = machine.gregs[libc::REG_RIP as usize] as usize;
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
         let at = machine.pc as usize;
+        // SAFETY: here the context has a pointer to the registers.
+        #[cfg(target_os = "macos")]
+        let at = unsafe { (**machine).__ss.__pc } as usize;
         // The threads began after the list was made.
         let is_own = CODE
             .get()
@@ -91,13 +100,56 @@ mod signal {
             return;
         }
         // SAFETY: each thread has a number of its own for the last error.
-        let error = unsafe { *libc::__errno_location() };
+        let error = unsafe { *last_error() };
         job::interrupted();
         // SAFETY: as above. A job stays on its thread.
-        unsafe { *libc::__errno_location() = error };
+        unsafe { *last_error() = error };
+    }
+
+    #[cfg(target_os = "linux")]
+    use libc::__errno_location as last_error;
+    #[cfg(target_os = "macos")]
+    use libc::__error as last_error;
+
+    /// The part of the program that has its instructions. The loader lists the
+    /// libraries too.
+    #[cfg(target_os = "macos")]
+    fn code() -> Vec<Range<usize>> {
+        const EXECUTABLE: u32 = 2;
+        const SEGMENT: u32 = 0x19;
+        unsafe extern "C" {
+            fn _dyld_image_count() -> u32;
+            fn _dyld_get_image_header(index: u32) -> *const u8;
+            fn _dyld_get_image_vmaddr_slide(index: u32) -> isize;
+        }
+        // SAFETY: the loader keeps the header of the program, and the fields
+        // are at the places that the file format gives them.
+        unsafe {
+            let word = |at: *const u8| at.cast::<u32>().read_unaligned();
+            let long = |at: *const u8| at.cast::<u64>().read_unaligned() as usize;
+            for image in 0.._dyld_image_count() {
+                let header = _dyld_get_image_header(image);
+                if header.is_null() || word(header.add(12)) != EXECUTABLE {
+                    continue;
+                }
+                let mut command = header.add(32);
+                for _ in 0..word(header.add(16)) {
+                    let name = std::slice::from_raw_parts(command.add(8), 7);
+                    if word(command) == SEGMENT && name == b"__TEXT\0" {
+                        let start = long(command.add(24))
+                            .wrapping_add_signed(_dyld_get_image_vmaddr_slide(image));
+                        let end = start + long(command.add(32));
+                        return std::iter::once(start..end).collect();
+                    }
+                    command = command.add(word(command.add(4)) as usize);
+                }
+            }
+        }
+        Vec::new()
     }
 
     /// The executable segments of the program, which the loader lists first.
+    #[cfg(target_os = "linux")]
     fn code() -> Vec<Range<usize>> {
         unsafe extern "C" fn first(
             info: *mut libc::dl_phdr_info,
@@ -127,23 +179,172 @@ mod signal {
     }
 }
 
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 ))]
 pub(crate) use signal::Clock;
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod apc {
+    use crate::job;
+    use std::ffi::c_void;
+    use std::ops::Range;
+    use std::ptr::null;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, GetLastError, HANDLE, SetLastError,
+    };
+    use windows_sys::Win32::System::Diagnostics::Debug::CONTEXT;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread};
+
+    /// `QUEUE_USER_APC_FLAGS_SPECIAL_USER_APC`, which waits for no alertable
+    /// wait, and `QUEUE_USER_APC_CALLBACK_DATA_CONTEXT`.
+    const FLAGS: u32 = 0x0000_0001 | 0x0001_0000;
+
+    /// `APC_CALLBACK_DATA` of `processthreadsapi.h`.
+    #[repr(C)]
+    struct Interrupted {
+        parameter: usize,
+        context: *const CONTEXT,
+        reserved: [usize; 2],
+    }
+
+    type Queue =
+        unsafe extern "system" fn(unsafe extern "system" fn(usize), HANDLE, usize, u32) -> i32;
+
+    /// What an interruption needs: how to ask for one, and where the program's
+    /// own instructions are. Windows 10 has no way to ask.
+    static SYSTEM: OnceLock<Option<(Queue, Range<usize>)>> = OnceLock::new();
+
+    /// One thread that can be interrupted.
+    #[derive(Debug, Default)]
+    pub(crate) struct Clock {
+        thread: AtomicUsize,
+        /// An interruption that has not run yet. Asking again would queue a
+        /// second one.
+        asked: AtomicBool,
+    }
+
+    impl Clock {
+        /// The calling thread is the one to interrupt.
+        pub(crate) fn begin(&self) {
+            if SYSTEM.get_or_init(system).is_none() {
+                return;
+            }
+            let mut thread: HANDLE = std::ptr::null_mut();
+            // SAFETY: it makes a handle of the calling thread, which `drop` closes.
+            let made = unsafe {
+                let process = GetCurrentProcess();
+                let own = GetCurrentThread();
+                DuplicateHandle(
+                    process,
+                    own,
+                    process,
+                    &raw mut thread,
+                    0,
+                    0,
+                    DUPLICATE_SAME_ACCESS,
+                )
+            };
+            if made != 0 {
+                self.thread.store(thread as usize, Ordering::Release);
+            }
+        }
+
+        /// The pool joins its threads after its last tick, so the thread lives,
+        /// and the clock lives longer than what it asks for.
+        pub(crate) fn interrupt(&self) {
+            let thread = self.thread.load(Ordering::Acquire);
+            let Some(Some((queue, _))) = SYSTEM.get() else {
+                return;
+            };
+            if thread == 0 || self.asked.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            let own = (&raw const self.asked) as usize;
+            // SAFETY: a live thread, and a routine of the right type.
+            if unsafe { queue(handle, thread as HANDLE, own, FLAGS) } == 0 {
+                self.asked.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    impl Drop for Clock {
+        fn drop(&mut self) {
+            let thread = *self.thread.get_mut();
+            if thread != 0 {
+                // SAFETY: `begin` made it, and nobody else closes it.
+                unsafe { CloseHandle(thread as HANDLE) };
+            }
+        }
+    }
+
+    unsafe extern "system" fn handle(data: usize) {
+        // SAFETY: Windows gives the data and the context of the interrupted
+        // code, and the clock outlives its thread.
+        let (asked, at) = unsafe {
+            let data = &*(data as *const Interrupted);
+            let at = data.context.as_ref().map(|context| context.Rip as usize);
+            (&*(data.parameter as *const AtomicBool), at)
+        };
+        // The job may never come back from here.
+        asked.store(false, Ordering::Release);
+        let is_own =
+            matches!((SYSTEM.get(), at), (Some(Some((_, code))), Some(at)) if code.contains(&at));
+        if !is_own {
+            return;
+        }
+        // SAFETY: each thread has a number of its own for the last error, and a
+        // job stays on its thread.
+        let error = unsafe { GetLastError() };
+        job::interrupted();
+        // SAFETY: as above.
+        unsafe { SetLastError(error) };
+    }
+
+    fn system() -> Option<(Queue, Range<usize>)> {
+        // SAFETY: both modules stay loaded. The function has the type that its
+        // documentation gives. The header of the program says where its size is.
+        unsafe {
+            let kernel = GetModuleHandleW(windows_sys::core::w!("kernel32.dll"));
+            let queue = GetProcAddress(kernel, c"QueueUserAPC2".as_ptr().cast())?;
+            let queue = std::mem::transmute::<unsafe extern "system" fn() -> isize, Queue>(queue);
+            let start = GetModuleHandleW(null()).cast::<c_void>() as usize;
+            let word = |at: usize| (at as *const u32).read_unaligned() as usize;
+            let header = start + word(start + 0x3c);
+            Some((queue, start..start + word(header + 0x50)))
+        }
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) use apc::Clock;
+
 /// Here a job gives way only where it allocates or calls the host.
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
 )))]
 #[derive(Debug, Default)]
 pub(crate) struct Clock;
 
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
 )))]
 impl Clock {
     pub(crate) fn begin(&self) {}

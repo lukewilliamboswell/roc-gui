@@ -359,7 +359,6 @@ fn a_job_waits_for_a_pipe_and_for_a_blocking_call() {
 
 /// Work with every kind of register, which never calls the host. Answers a
 /// number that a lost register would change.
-#[cfg(target_os = "linux")]
 fn compute(rounds: u64, seed: u64) -> u64 {
     let mut whole = seed;
     let mut real = [seed as f64, 1.5, 2.5, 3.5];
@@ -372,7 +371,6 @@ fn compute(rounds: u64, seed: u64) -> u64 {
     real.iter().fold(whole, |sum, value| sum ^ value.to_bits())
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn a_clock_takes_turns_among_jobs_that_only_compute() {
     let _turn = turn();
@@ -402,7 +400,6 @@ fn a_clock_takes_turns_among_jobs_that_only_compute() {
     pool.close();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn a_stop_ends_a_job_that_only_computes() {
     let _turn = turn();
@@ -419,7 +416,6 @@ fn a_stop_ends_a_job_that_only_computes() {
 
 /// The clock interrupts the job at every kind of place: in Roc's code, in the
 /// host's allocator and lists, and in the C library.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_clock_leaves_the_host_whole() {
     let _turn = turn();
