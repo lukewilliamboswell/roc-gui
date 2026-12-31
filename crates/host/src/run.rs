@@ -864,7 +864,7 @@ fn start(options: Options, ending: &Rc<Ending>, cx: &mut App) {
     let native = Rc::new(native);
     NATIVE.set(Some(native.clone()));
     let size = options.script.as_ref().and_then(|script| script.window);
-    let opening = open(id, session, native.clone(), size, cx);
+    let opening = open(id, session, native.clone(), size, options.headless, cx);
     access_panel::install(native.clone(), cx);
     if cfg!(target_os = "linux") {
         // The other desktops have a dialog of their own.
@@ -949,11 +949,18 @@ fn open(
     session: Rc<RefCell<Session>>,
     native: Rc<Native>,
     given: Option<(f32, f32)>,
+    is_headless: bool,
     cx: &mut App,
 ) -> Task<anyhow::Result<WindowHandle<AppView>>> {
     let request = WindowRequest::of(session.borrow().tree());
     let (width, height) = given.unwrap_or((request.width, request.height));
-    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    let size = size(px(width), px(height));
+    let bounds = if is_headless {
+        // The display of this machine does not count.
+        Bounds::new(Default::default(), size)
+    } else {
+        Bounds::centered(None, size, cx)
+    };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
