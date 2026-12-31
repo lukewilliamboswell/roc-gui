@@ -146,6 +146,21 @@ Give the window a size with `(window 800 500)` in the setup, so that text is lar
 to read in a small picture. Films need a host with the `film` feature, which
 `blueprint run build -- --host-only --film` builds in a checkout of the platform.
 
+== Write a specification that holds on every machine
+
+A specification passes or fails for what the application does, and not for how fast the
+machine is.
+
+* Await something that is not there yet. What was in sight before the step ends the wait at
+once, whether or not the answer came. Name what only the answer brings, or write
+`await-jobs` and then an expectation.
+* Narrow a locator with `within` when the same name can be in two places, such as a path
+and a list.
+* After a change to a file, await what is true once the change was heard.
+* Bound a cost only when it is the same in every order of events. An answer can come before
+the next step or after it, so the number of turns between them is not fixed. Count
+`requests` and `requests-open`, or give the application a job that can't end meanwhile.
+
 == Test two applications with one specification
 
 Applications that must behave alike share a file. The specification names the

@@ -21,5 +21,6 @@
     (expect-visible (text "1 picture"))
     ; Every name is read, sorted and compared, and one picture is shown.
     (click (button "Read again"))
-    (await (within (button "picture-77.png") (image)))
+    (await-jobs)
+    (expect-visible (within (button "picture-77.png") (image)))
     (expect-growth linear)))

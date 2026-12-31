@@ -15,6 +15,7 @@
     (remove-file "p/day.png")
     (await (text "It can't be opened"))
     (press "Escape")
-    (await (text "1 picture, 1 other"))
+    (expect-absent (text "It can't be opened"))
+    (expect-visible (text "1 picture, 1 other"))
     (remove-file "p")
     (await (text "The folder is not there any more."))))
