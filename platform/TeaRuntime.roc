@@ -2373,20 +2373,29 @@ diff_children_keyed = |bytes, tx, mctx, parent_id, old_children, new_children| {
 	new_mid_len = ($new_end - $start.to_i64_wrap() + 1).to_u64_wrap()
 
 	# Index keyed new middle items -> list of positions (handles duplicate keys gracefully).
+	# Of those without a key, the first of each kind, and for each the next of its kind.
 	empty_keys : Dict(Str, List(U64))
 	empty_keys = Dict.with_capacity(new_mid_len)
 	var $key_to_positions = empty_keys
-	var $j = 0.U64
-	while $j < new_mid_len {
+	empty_kinds : Dict(Str, U64)
+	empty_kinds = Dict.empty()
+	var $first_of_kind = empty_kinds
+	var $next_of_kind = List.repeat(new_mid_len, new_mid_len)
+	var $j = new_mid_len
+	while $j > 0 {
+		$j = $j - 1
 		new_c = new_children.get($start + $j) ?? crash "internal: diff_children_keyed index"
 		match vnode_key(new_c) {
 			Key(k) => {
 				prev = $key_to_positions.get(k) ?? []
-				$key_to_positions = $key_to_positions.insert(k, prev.append($j))
+				$key_to_positions = $key_to_positions.insert(k, [$j].concat(prev))
 			}
-			NoKey => {}
+			NoKey => {
+				kind = vnode_kind(new_c)
+				$next_of_kind = set_u64($next_of_kind, $j, $first_of_kind.get(kind) ?? new_mid_len)
+				$first_of_kind = $first_of_kind.insert(kind, $j)
+			}
 		}
-		$j = $j + 1
 	}
 
 	# source[new_idx] = old_idx + 1 if matched, 0 if freshly mounted.
@@ -2403,7 +2412,13 @@ diff_children_keyed = |bytes, tx, mctx, parent_id, old_children, new_children| {
 		old_c = old_children.get($start + $oi) ?? crash "internal: diff_children_keyed mid old"
 		found_pos = match mounted_key(old_c) {
 			Key(k) => find_unclaimed_by_key($key_to_positions, $new_claimed, new_children, $start, old_c, k)
-			NoKey => find_unclaimed_unkeyed($new_claimed, new_children, $start, new_mid_len, old_c)
+			NoKey => match $first_of_kind.get(mounted_kind(old_c)) {
+				Ok(first) if first < new_mid_len => {
+					$first_of_kind = $first_of_kind.insert(mounted_kind(old_c), $next_of_kind.get(first) ?? new_mid_len)
+					Ok(first)
+				}
+				_ => Err(NotFound)
+			}
 		}
 		match found_pos {
 			Ok(nj) => {
@@ -2545,19 +2560,24 @@ find_unclaimed_by_key = |key_to_positions, claimed, new_children, start, old_c, 
 	Err(NotFound)
 }
 
-find_unclaimed_unkeyed : List(Bool), List(TeaRuntime.VNode(msg)), U64, U64, Mounted -> Try(U64, [NotFound])
-find_unclaimed_unkeyed = |claimed, new_children, start, mid_len, old_c| {
-	var $i = 0.U64
-	while $i < mid_len {
-		if !(claimed.get($i) ?? Bool.True) {
-			match new_children.get(start + $i) {
-				Ok(new_c) if vnode_key(new_c) == NoKey and same_node_kind(old_c, new_c) => return Ok($i)
-				_ => {}
-			}
-		}
-		$i = $i + 1
-	}
-	Err(NotFound)
+## What two nodes without keys have in common when one can become the other. No
+## tag starts with a space. A fragment is taken apart before this.
+vnode_kind : TeaRuntime.VNode(msg) -> Str
+vnode_kind = |v| match v {
+	TeaRuntime.VNode.Elem({ tag, .. }) => tag
+	TeaRuntime.VNode.Text(_) => " text"
+	TeaRuntime.VNode.Lazy(_) => " lazy"
+	TeaRuntime.VNode.Island(_) => " island"
+	TeaRuntime.VNode.Empty | TeaRuntime.VNode.Fragment(_) => " empty"
+}
+
+mounted_kind : Mounted -> Str
+mounted_kind = |m| match m {
+	MElem({ tag, .. }) => tag
+	MText(_) => " text"
+	MLazy(_) => " lazy"
+	MIsland(_) => " island"
+	MEmpty(_) => " empty"
 }
 
 reverse_mounted : List(Mounted) -> List(Mounted)
@@ -4734,4 +4754,24 @@ expect {
 	# The new b goes before the new c.
 	has_opcode_bytes(b1, ServiceWire.put_u32(ServiceWire.put_u32([], 1), last))
 		and s1.counters.moves == 1
+}
+
+## Children without keys among ones with keys stay in their order, each with one
+## of its own kind.
+expect {
+	keyed = |key| TeaRuntime.keyed(key, t_leaf("ui-k"))
+	view = |n|
+		if n == 0 {
+			[keyed("a"), t_leaf("ui-x"), TeaRuntime.text("1"), t_leaf("ui-y"), t_leaf("ui-x"), TeaRuntime.empty(), keyed("b")]
+		} else {
+			[keyed("b"), t_leaf("ui-x"), TeaRuntime.empty(), t_leaf("ui-x"), TeaRuntime.text("2"), t_leaf("ui-x"), keyed("a")]
+		}
+	d = Program.driver(counted_view(view))
+	(s0, b0, w0) = (d.init)([])
+	(s1, _, _) = (d.event)(s0, b0, w0, 1, 1, [])
+	(before, after) = (child_ids(s0), child_ids(s1))
+	[6, 1, 5, 4, 2].map(|at| before.get(at) ?? 0) == [0, 1, 2, 3, 4].map(|at| after.get(at) ?? 0)
+		and after.get(6) == before.get(0)
+		and !before.contains(after.get(5) ?? 0)
+		and s1.counters.removes == 1
 }
