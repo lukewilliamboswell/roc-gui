@@ -1,0 +1,17 @@
+(test "what was removed can be put back, until something new is kept"
+  (setup (storage "history" "-one\n-two\n+three"))
+  (steps
+    (click (button "Remove unpinned"))
+    (expect-visible (text "Removed 2."))
+    (expect-absent (button "Copy one"))
+    (expect-visible (button "Copy three"))
+    (expect-disabled (button "Remove unpinned") true)
+    (click (button "Put back"))
+    (expect-visible (text "3 texts kept"))
+    (click (button "Remove two"))
+    (expect-visible (text "Removed “two”."))
+    (click (textbox "Text to keep"))
+    (type "four")
+    (press "primary+Enter")
+    (expect-absent (button "Put back"))
+    (expect-visible (text "3 texts kept"))))
