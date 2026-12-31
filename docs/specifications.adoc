@@ -89,6 +89,11 @@ says.
 `(await LOCATOR)`:: Wait until the locator finds something, for up to a minute.
 Use it for what a worker job or another service answers. It is not an action, so
 the costs that follow it are those of the action before and of every answer since.
+`(await-jobs)`:: Wait until every worker job that the page asked for has ended and its
+answer is drawn, for up to a minute. Jobs that an answer asks for count too, and so do
+cancelled ones. It is not an action either. Use it before a step that judges costs, when
+nothing in sight says that the last answer came. A stream without an end never lets it
+go on.
 
 === The world outside
 

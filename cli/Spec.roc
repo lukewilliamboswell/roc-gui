@@ -43,6 +43,7 @@ Spec := [].{
 		ExpectOpened(Str),
 		ExpectEnded,
 		Await(Loc),
+		AwaitJobs,
 		ExpectVisible(Loc),
 		ExpectAbsent(Loc),
 		ExpectCount(Loc, U64),
@@ -363,6 +364,7 @@ step = |sexp| {
 		("expect-opened", [Text(text, _)]) => ExpectOpened(text)
 		("expect-ended", []) => ExpectEnded
 		("await", [at]) => Await(locator(at)?)
+		("await-jobs", []) => AwaitJobs
 		("expect-visible", [at]) => ExpectVisible(locator(at)?)
 		("expect-absent", [at]) => ExpectAbsent(locator(at)?)
 		("expect-count", [at, Int(count, _)]) if count >= 0 => ExpectCount(locator(at)?, natural(count))
@@ -413,6 +415,7 @@ forms = [
 	"(stub-http \"URL\" :status N :headers ((\"NAME\" \"VALUE\") …) :body \"TEXT\") or (stub-http \"URL\" :raw \"BYTES\")",
 	"(fail-http \"URL\" :kind \"KIND\")",
 	"(await LOCATOR)",
+	"(await-jobs)",
 	"(expect-file \"PATH\" \"TEXT\")",
 	"(expect-clipboard \"TEXT\")",
 	"(expect-opened \"URL OR FILE NAME\")",
@@ -589,6 +592,7 @@ lowered = |op, size, { shots, home, kept }| {
 		Hover(at) => ["hover"].concat(parts(at))
 		Press(chord, often) => repeated(often, ["press", chord])
 		Await(at) => ["await"].concat(parts(at))
+		AwaitJobs => ["await-jobs"]
 		Type(text) => ["type", text]
 		Scroll(at, across, down) => ["scroll", across.to_str(), down.to_str()].concat(parts(at))
 		Drag(at, across, down) => ["drag", across.to_str(), down.to_str()].concat(parts(at))
@@ -687,6 +691,8 @@ expect in_steps("(copy-file \"fixture/a.db\" \"b/#.db\" :times 3)") == "copy-fil
 expect in_steps("(write-file \"a\" \"b\" :times 3)").contains("put a # in the path")
 expect in_steps("(write-file \"#\" \"b\" :times size)").contains("needs (sizes SMALL MEDIUM LARGE)")
 expect in_steps("(cancel-files)") == "cancel-files"
+expect in_steps("(await-jobs)") == "await-jobs"
+expect in_steps("(await-jobs (text))").contains("write this step as (await-jobs)")
 expect in_steps("(stub-http \"http://a.test/\" :status 200 :headers ((\"A\" \"b\")) :body \"c\")") == "stub-http\thttp://a.test/\t200\tc\tA\tb"
 expect in_steps("(stub-http \"http://a.test/\" :status 204)") == "stub-http\thttp://a.test/\t204\t"
 expect in_steps("(stub-http \"http://a.test/\" :status 200 :body 1)").contains("an answer has :status N")

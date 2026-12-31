@@ -14,7 +14,7 @@
 
     ; The first moment is the tick that mounted the application.
     (press "alt+ArrowDown")
-    (await (list "Detail"))
+    (await (within (list "Detail") (text "The tick")))
     (expect-query (list "Detail") "tick" "report" :id "SELECT MIN(id) FROM ticks" :part 40)
     (scroll (list "Detail") 0 5000)
     (expect-query (list "Detail") "tick" "report" :id "SELECT MIN(id) FROM ticks" :part 12)
@@ -37,6 +37,6 @@
     (click (button "Closer"))
     (expect-disabled (button "Whole run") false)
     (press "alt+w")
-    (await (within (list "Moments") (button 1)))
+    (await-jobs)
     (expect-query (list "Moments") "moments" "report" :part 40)
-    (expect-work (requests-open <= 3) (jobs-faulted = 0))))
+    (expect-work (requests-open = 1) (jobs-open = 0) (jobs-faulted = 0))))
