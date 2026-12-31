@@ -9,7 +9,7 @@
 // `application/wasm` can serve OUT_DIR, which holds only files.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -81,7 +81,30 @@ if (release) {
   }
 }
 
-for (const file of ["index.html", "page.mjs", "app.mjs", "edges.mjs", "jobs.mjs", "job.mjs"]) copyFileSync(join(web, file), join(site, file));
+for (const file of ["index.html", "page.mjs", "app.mjs", "assets.mjs", "edges.mjs", "jobs.mjs", "job.mjs"]) copyFileSync(join(web, file), join(site, file));
+
+// The page knows the application's files by a list, so a path that leads to none
+// is the same mistake as on a desktop, whatever the server answers for it.
+const assets = [];
+function ship(folder) {
+  const from = join(dirname(source), "assets", folder);
+  mkdirSync(join(site, "assets", folder), { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const path = folder ? `${folder}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) ship(path);
+    else if (entry.isFile()) {
+      copyFileSync(join(from, entry.name), join(site, "assets", path));
+      assets.push(path);
+    } else {
+      console.error(`the asset ${path} is a link, which can lead elsewhere`);
+      process.exit(1);
+    }
+  }
+}
+rmSync(join(site, "assets"), { recursive: true, force: true });
+if (existsSync(join(dirname(source), "assets"))) ship("");
+writeFileSync(join(site, "assets.json"), JSON.stringify(assets.sort()));
+
 // The fonts are GPUI's own, from the pinned source that Cargo fetched.
 const gpui = metadata.packages.find((candidate) => candidate.name === "gpui");
 const fonts = join(dirname(gpui.manifest_path), "..", "..", "assets", "fonts");

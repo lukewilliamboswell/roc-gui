@@ -30,8 +30,8 @@ use std::time::Duration;
 pub struct Edges {
     pub desk: Arc<dyn Desk>,
     pub dial: Arc<dyn Dial>,
-    /// Where the application's data is.
-    pub place: Place,
+    /// Where the application's data is, if it has an identifier.
+    pub place: Option<Place>,
     /// Where the files are that it ships.
     pub assets: Option<PathBuf>,
     pub time: Time,
@@ -74,9 +74,13 @@ impl Outside {
         let access = Arc::new(access);
         let declared = Arc::new(declared);
         let order = Arc::new(Order::default());
-        let place = Arc::new(edges.place);
+        let place = edges.place.map(Arc::new);
         let storage = {
-            let on_disk = OnDisk::open(!declared.local_keys.is_empty(), &place, order.clone())?;
+            let on_disk = OnDisk::open(
+                !declared.local_keys.is_empty(),
+                place.as_deref(),
+                order.clone(),
+            )?;
             Storage::open(&declared, Box::new(on_disk), outbox.clone())?
         };
         for (key, value) in stored {

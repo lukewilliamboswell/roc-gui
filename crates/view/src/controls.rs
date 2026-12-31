@@ -168,7 +168,7 @@ impl Draw<'_> {
         let theme = &self.theme;
         let on = node.attr("pressed") == Some("true");
         let mut element = look::face(rigid(base, node), theme, state, node, on).justify_center();
-        if on {
+        if on && !look::is_plain(node) {
             element = element
                 .bg(theme.accent)
                 .border_color(theme.accent)
@@ -600,7 +600,11 @@ impl Draw<'_> {
                 click(&shared, tab, Modifiers::default(), window, cx)
             })
         });
-        let element = base.border_b_1().border_color(theme.line);
+        let element = if look::is_plain(node) {
+            base
+        } else {
+            base.border_b_1().border_color(theme.line)
+        };
         let mut element = self.styled(element, node, FlexDirection::Row, State::Idle);
         if node.attr("gap").is_none() {
             element = element.gap(px(0.));
@@ -643,16 +647,17 @@ impl Draw<'_> {
             editor.placeholder = word("placeholder");
         });
         let theme = &self.theme;
-        let mut element = base
-            .relative()
-            .items_center()
-            .px(px(10.))
-            .py(px(6.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(theme.line)
-            .bg(theme.face)
-            .text_color(theme.ink);
+        let mut element = base.relative().items_center();
+        if !look::is_plain(node) {
+            element = element
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.line)
+                .bg(theme.face)
+                .text_color(theme.ink);
+        }
         if state == State::Disabled {
             element = element.opacity(0.5);
         }

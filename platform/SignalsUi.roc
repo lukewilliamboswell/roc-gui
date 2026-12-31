@@ -1,4 +1,6 @@
 import Color
+import FileInternal
+import GivenInternal
 import Image
 import Input
 import Layout
@@ -573,6 +575,52 @@ SignalsUi := [].{
 			],
 		)
 	}
+
+	DropZoneProps(ctx) := {
+		label : Signal(ctx, Str) ?? Signals.const(""),
+		on_drop : HandlerOf(ctx, GivenInternal.Received),
+
+		## Whether folders come too, with everything that is inside.
+		folders : [Refuse, Take] ?? Refuse,
+
+		## Which files come, by the endings of their names. None is any file.
+		filters : List(FileInternal.FileFilter) ?? [],
+		style : Style.Style ?? {},
+		restyle : Restyle(ctx) ?? Fixed,
+		ref : Signal(ctx, Str) ?? Signals.const(""),
+	}
+
+	## A box that takes the files that a person drops on it from another
+	## program. It has a dashed line around it, and lights up while files are held
+	## over it. Its children are laid out from top to bottom.
+	##
+	## `on_drop` hears once for each drop. What no filter takes, folders where
+	## they are refused and what can't be read are counted in `refused`. The
+	## application gets the files as it does from `Files.pick_files`, without their
+	## paths. A drop needs a pointer, so offer a button for it too. It needs
+	## `Grants.files`, and an application without it stops when it shows this.
+	drop_zone : DropZoneProps(ctx), List(Elem(ctx)) -> Elem(ctx)
+	drop_zone = |props, kids|
+		make("gui-drop-zone", props, [word_s("label", props.label, Words.some), fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), Signals.on_files(Drop, props.on_drop)], kids)
+
+	PasteFilesProps(ctx) := {
+		on_files : HandlerOf(ctx, GivenInternal.Received),
+
+		## Whether folders come too, with everything that is inside.
+		folders : [Refuse, Take] ?? Refuse,
+
+		## Which files come, by the endings of their names. None is any file.
+		filters : List(FileInternal.FileFilter) ?? [],
+	}
+
+	## Take the files that a person copied elsewhere and pastes in the window
+	## with the primary shortcut key and V. It draws nothing, and like a shortcut
+	## it is heard whatever has the focus. Only files come here: a text goes to the
+	## field that has the focus. The last one in the window counts. What is
+	## refused, and the grant that it needs, are as for `drop_zone`.
+	paste_files : PasteFilesProps(ctx) -> Elem(ctx)
+	paste_files = |props|
+		Signals.element("gui-paste-files", [fixed("filters", Words.some(FileInternal.filter_words(props.filters))), fixed("folders", Words.on(props.folders == Take)), Signals.on_files(Paste, props.on_files)], [])
 
 	## Run a handler for a key chord anywhere in the window.
 	shortcut : List(Input.Chord), HandlerOf(ctx, Signals.Key) -> Elem(ctx)

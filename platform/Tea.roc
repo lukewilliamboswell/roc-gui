@@ -4,16 +4,16 @@ import Program as HostProgram
 import TeaRuntime
 import Wire
 
-## The Elm Architecture (TEA) for native macOS apps.
+## The Elm Architecture (TEA) for apps on the desktop and in a browser.
 ##
 ## A TEA program holds an immutable `model`, handles events in `update`, returns
 ## a declarative `View(msg)` tree built with `TeaUi`, and declares side effects
 ## as `Cmd(msg)` values and ongoing streams as `Sub(msg)` values. It compiles
-## to the same `Program.Program` and Protocol 28 host stream as `Signals`, so
-## both frontends share `libhost.a`, `Look`, `Effect`, and all platform services.
+## to the same `Program.Program` and the same stream of commands as `Signals`,
+## so both have one host, one vocabulary and the same services.
 Tea := [].{
 
-	## A macOS program driven by the TEA runtime.
+	## A program driven by the TEA runtime.
 	Program(model, msg) : HostProgram.Program(TeaRuntime.State(model, msg))
 
 	## A declarative virtual view tree producing messages of type `msg`.

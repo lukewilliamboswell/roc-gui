@@ -8,7 +8,7 @@ import Program
 import ServiceWire
 import WorkerRuntime
 
-## The macOS program owns its declarations and validates boot facts before
+## The program owns its declarations and validates boot facts before
 ## handing them to the pure engine. It stores no mounted application data.
 ProgramCore := [].{
 

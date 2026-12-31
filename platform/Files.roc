@@ -147,7 +147,7 @@ Files := [].{
 	## needs no grant. When only a job reads the file, use `asset!` there.
 	##
 	## A name that leads to no file in `assets/` is a mistake in the app, and stops it with a
-	## message, as for `Ui.asset_image`. So never use a name that a person gave, and take one
+	## message. So never use a name that a person gave, and take one
 	## out of saved data only if this version of the app still ships that file.
 	##
 	## The person has no such file, so `Workspace` answers
@@ -159,33 +159,32 @@ Files := [].{
 	## letters, digits, `-` and `_`. A quoted one is checked as the app compiles.
 	FileExtension : FileInternal.FileExtension
 
-	## A kind of file that a panel lets the user choose. A quoted ending, such
+	## A kind of file that a dialog lets the user choose. A quoted ending, such
 	## as `"csv"`, takes the files with that ending, in capitals too. `Audio`,
 	## `Image` and `Video` take the files with a usual ending of one.
 	##
-	## The panel shows every file, and one that no filter takes is counted in
+	## The dialog shows every file, and one that no filter takes is counted in
 	## `refused`. A filter looks at the name alone, so read the file and say
 	## what is wrong with it.
 	FileFilter : FileInternal.FileFilter
 
-	## What a files panel lets the user choose, as for a `Ui.file_button`.
+	## What a files dialog lets the user choose.
 	PickFilesProps : FileInternal.PickFilesProps
 
 	## The files the user chose. A folder, or a file that can't be read, is only
 	## counted in `refused`, so tell the user when that is not zero, also when
 	## there are no files. `Canceled`: the user pressed Cancel, or the window
-	## under the panel closed.
+	## under the dialog closed.
 	PickFilesResult : GivenInternal.PickFilesResult
 
-	## Why no panel opened. `Unavailable`: the app has no window for it.
+	## Why no dialog opened. `Unavailable`: the app has no window for it.
 	## `NotGranted`: the app's grants do not list `Grants.files`.
 	PickFilesError : GivenInternal.PickFilesError
 
-	## Ask the user for files, for a command in a menu or a key. For a button
-	## in a window, use `Ui.file_button`. The panel opens on the window whose
-	## input asked, after the panels that were asked for before it.
+	## Ask the user for files. The dialog opens on the window whose
+	## input asked, after the dialogs that were asked for before it.
 	##
-	## Disposal drops the answer: a panel that is still open stays until the user
+	## Disposal drops the answer: a dialog that is still open stays until the user
 	## closes it, and what they choose there is not delivered. So ask from a sender of the store
 	## (`Engine.on_post`), which stays, and not from a view that can go.
 	pick_files : PickFilesProps -> Effect.Ask(PickFilesResult, PickFilesError)
@@ -207,12 +206,12 @@ Files := [].{
 	OpenError : FolderInternal.OpenError
 
 	## The folder the user chose. `Canceled`: the user pressed Cancel, or the
-	## window under the panel closed.
+	## window under the dialog closed.
 	PickFolderResult : FolderInternal.PickFolderResult
 
 	## Why there is no folder. `NotPermitted`: the system gives the app no
 	## access to it. `TooManyHandles`: the app has 256 folders open.
-	## `Unavailable`: the app has no window for the panel, or the folder has gone.
+	## `Unavailable`: the app has no window for the dialog, or the folder has gone.
 	## `NotGranted`: the app's grants do not list `Grants.files`. `Refused`: the app has too
 	## many requests open.
 	PickFolderError : FolderInternal.PickFolderError
@@ -223,11 +222,11 @@ Files := [].{
 	pick_folder : () -> Effect.Ask(PickFolderResult, PickFolderError)
 	pick_folder = FolderInternal.pick_folder
 
-	## `suggested_name` is what the panel proposes. The user can change it.
+	## `suggested_name` is what the dialog proposes. The user can change it.
 	## Take the name from the file in the answer.
 	SaveFileProps : FileInternal.SaveFileProps
 
-	## The file as it was saved, or the user closed the panel.
+	## The file as it was saved, or the user closed the dialog.
 	SaveResult : FileInternal.SaveResult
 
 	## Why nothing was saved. `InvalidName`: the suggested name is empty,
@@ -236,17 +235,17 @@ Files := [].{
 	## since the app received it. `AccessDenied`: the app may not write
 	## there. `TooManyHandles`: the page holds as many files as it can, so
 	## it could not hold the saved one. `Unavailable`: the disk refused, or
-	## there is no window for the panel. `NotGranted`: the app's grants do not
+	## there is no window for the dialog. `NotGranted`: the app's grants do not
 	## list `Grants.files`.
 	SaveError : FileInternal.SaveError
 
-	## Ask the user where to save a copy of a file, in a save panel, and say
+	## Ask the user where to save a copy of a file, in a save dialog, and say
 	## what happened. The answer comes when the copy is on the disk. A
 	## failure or a crash leaves the file that was there whole. If only the
 	## last step failed, which makes the change last through a power cut,
 	## the new file is in place and the answer is `Unavailable`.
 	##
-	## Disposal drops the answer. A panel that is still open stays, and what the
+	## Disposal drops the answer. A dialog that is still open stays, and what the
 	## user chooses there is not written. Once they have chosen a place, the copy
 	## is finished, and quitting waits for it.
 	save_file : FileInternal.File, SaveFileProps -> Effect.Ask(SaveResult, SaveError)

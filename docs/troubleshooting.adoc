@@ -17,7 +17,7 @@ its notes name.
 == The application stops with a sentence
 
 A sentence that starts with `roc-gui:` or `contract:` says what the host or the platform
-could not accept, such as a storage key that is not declared, or a name that leads to no file
+could not accept, such as a storage key that is not declared, storage without `.with_id`, or a name that leads to no file
 in `assets/`. The exit code is 70. A crash of the application's own code ends in the same way.
 
 An option that the executable does not know ends it with the list of those that it has,

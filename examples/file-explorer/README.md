@@ -7,6 +7,7 @@ It never leaves that folder, follows no links and changes nothing.
   and each step changes several parts of it.
 - **Grants**: `files`, for the folder the person chooses, and `workers`, which list
   folders and read files beside the page.
+- **Opening**: The button, a folder that is dropped on the window, or a pasted one.
 - **Keys**: Ctrl+O chooses a folder, Ctrl+F filters, the arrows and Enter move
   through the list, and Alt with Left, Right and Up goes back, forward and up.
 

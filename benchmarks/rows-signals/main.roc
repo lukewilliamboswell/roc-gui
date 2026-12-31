@@ -19,7 +19,7 @@ main = Signals.program_store(
 		store.with_initial(cells.records, filled(1, size)).with_initial(cells.next, size + 1)
 	},
 	|_| view,
-)
+).with_id("roc-gui.benchmarks.rows-signals")
 
 Rows := [Rows]
 

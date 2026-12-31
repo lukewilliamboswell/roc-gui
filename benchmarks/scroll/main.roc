@@ -16,7 +16,7 @@ grants : Grants.Config
 grants = Grants.none
 
 main : Tea.Program(Model, Msg)
-main = Tea.program_boot({ storage_keys: ["rows"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+main = Tea.program_boot({ storage_keys: ["rows"] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_id("roc-gui.benchmarks.scroll")
 
 init : App.Boot -> (Model, Tea.Cmd(Msg))
 init = |boot| ({ stops: U64.from_str(App.boot_storage(boot, "rows") ?? "") ?? 100, saved: None }, Tea.none())

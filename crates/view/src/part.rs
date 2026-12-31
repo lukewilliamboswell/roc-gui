@@ -39,6 +39,8 @@ pub struct Held {
     pub cards: HashMap<Key, u8>,
     pub places: HashMap<Key, Place>,
     pub scrolls: HashMap<Key, Point<Pixels>>,
+    /// The scrolls that keep room for the bar along their bottom.
+    pub barred: HashSet<Key>,
     /// The first row in sight of each list, and how far into it.
     pub lists: HashMap<Key, (usize, Pixels)>,
     pub editors: HashMap<Key, editor::Held>,
@@ -68,6 +70,11 @@ pub struct Shared {
     pub focus: RefCell<HashMap<Key, FocusHandle>>,
     pub parts: RefCell<HashMap<Key, Entity<Part>>>,
     pub scrolls: RefCell<HashMap<Key, ScrollHandle>>,
+    /// The scrolls whose content is wider than they are, when last laid out.
+    /// They keep room for the bar along their bottom.
+    pub barred: RefCell<HashSet<Key>>,
+    /// Where the scrollbars are that show.
+    pub bars: RefCell<HashMap<GripId, Bounds<Pixels>>>,
     pub lists: RefCell<HashMap<Key, List>>,
     pub editors: RefCell<HashMap<Key, Entity<Editor>>>,
     /// Decoded pictures, or `None` for bytes that are no picture.
@@ -275,6 +282,8 @@ impl Shared {
         self.focus.borrow_mut().remove(&key);
         self.parts.borrow_mut().remove(&key);
         self.scrolls.borrow_mut().remove(&key);
+        self.barred.borrow_mut().remove(&key);
+        self.bars.borrow_mut().retain(|&(of, _), _| of != key);
         self.lists.borrow_mut().remove(&key);
         self.editors.borrow_mut().remove(&key);
         self.images.borrow_mut().remove(&key);
@@ -452,6 +461,7 @@ impl<'a> Draw<'a> {
             "gui-window" | "gui-column" => {
                 self.container(base, node, FlexDirection::Column, around, cx)
             }
+            "gui-drop-zone" => self.drop_zone(base, key, node, around, cx),
             "gui-row" => self.container(base, node, FlexDirection::Row, around, cx),
             "gui-stack" => self.stack(base, key, node, around, cx),
             "gui-scroll" => self.scroll(base, key, node, around, &mut extras, cx),
@@ -472,7 +482,7 @@ impl<'a> Draw<'a> {
             "gui-text-area" => self.editor(base, key, node, true, around, &mut extras, cx),
             "gui-image" => self.image(base, key, node, cx),
             "gui-canvas" => self.canvas(base, key, node),
-            // A shortcut shows nothing, and `vocabulary::check` lets nothing
+            // What only listens shows nothing, and `vocabulary::check` lets nothing
             // else this far.
             _ => return None,
         };
@@ -497,7 +507,7 @@ impl<'a> Draw<'a> {
         )
     }
 
-    fn container(
+    pub fn container(
         &self,
         base: Stateful<Div>,
         node: &Node,
@@ -715,6 +725,7 @@ fn is_container(tag: &str) -> bool {
         tag,
         "gui-window"
             | "gui-column"
+            | "gui-drop-zone"
             | "gui-row"
             | "gui-stack"
             | "gui-scroll"

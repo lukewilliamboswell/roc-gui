@@ -260,7 +260,7 @@ pub fn check(name: &str, word: &str) -> Result<()> {
         | "border-color" | "shadow-color" => color(word, false).is_some(),
         "grow" => matches!(word, "true" | "false"),
         "overflow-x" | "overflow-y" => word == "clip",
-        "wrap" => word == "true",
+        "wrap" | "plain" => word == "true",
         "text-align" => matches!(word, "center" | "end"),
         "align" => matches!(word, "start" | "center" | "end" | "baseline" | "stretch"),
         "justify" => matches!(word, "start" | "center" | "end" | "between" | "around"),
@@ -508,6 +508,11 @@ fn type_of(style: &mut StyleRefinement, node: &Node, theme: &Theme, fonts: &Font
     }
 }
 
+/// Whether the host draws nothing around the content of `node`.
+pub fn is_plain(node: &Node) -> bool {
+    node.attr("plain").is_some()
+}
+
 /// The host's own face of a control, under whatever its style says. One that
 /// is `on` has another color, which hovering does not change.
 pub fn face(
@@ -518,8 +523,15 @@ pub fn face(
     on: bool,
 ) -> Stateful<Div> {
     let over = theme.over;
+    let element = element.items_center();
+    if is_plain(node) {
+        return if state == State::Disabled {
+            element.opacity(0.5)
+        } else {
+            element
+        };
+    }
     let element = element
-        .items_center()
         .px(px(12.))
         .py(px(6.))
         .rounded(px(6.))

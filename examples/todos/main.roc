@@ -17,7 +17,7 @@ grants : Grants.Config
 grants = Grants.none
 
 main : Tea.Program(Todos.Model, Todos.Msg)
-main = Tea.program_boot({ storage_keys: ["sample", "todos"] }, { init, update, view, subscriptions: |_| Tea.no_sub() })
+main = Tea.program_boot({ storage_keys: ["sample", "todos"] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_id("roc-gui.examples.todos")
 
 ## A person starts with the todos of the last time, or with three at first. The
 ## `sample` storage key asks for a number of them instead.

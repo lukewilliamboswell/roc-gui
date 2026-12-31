@@ -15,7 +15,7 @@ main = Signals.program_store(
 	{ storage_keys: ["rows"] },
 	|boot| store.with_initial(cells.columns, columns(U64.from_str(App.boot_storage(boot, "rows") ?? "") ?? 100)),
 	|_| view,
-)
+).with_id("roc-gui.benchmarks.checkboxes")
 
 Export := [Export]
 

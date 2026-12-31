@@ -26,22 +26,28 @@ pub struct Given {
     pub open: Rc<RefCell<HashSet<u64>>>,
 }
 
-/// What the person chose, as the program gets it.
-fn received(id: u64, chosen: &js_sys::Array, filter: &Filter) -> Answer {
+/// Handles to what the person gave, and what the program reads beside them.
+/// `None` is what a page can't have.
+pub fn received(
+    chosen: impl Iterator<Item = Option<web_sys::File>>,
+    filter: &Filter,
+) -> (PageHandles, Vec<u8>) {
     let mut handles = PageHandles::default();
     let mut records = Vec::new();
     let mut refused = 0_u32;
-    for file in chosen.iter() {
-        let file: web_sys::File = file.unchecked_into();
-        let name = file.name();
+    for file in chosen {
         let has_room = (handles.tokens().len() as u32) < MOST_ON_PAGE;
         let mut record = Vec::new();
-        let is_held = has_room && filter.takes(&name) && {
-            let data = files::file(name.clone(), mime(&name), file.into());
-            put_file(&mut record, &data);
-            let held = Held::File(Part::whole(Arc::new(data)));
-            handles.mint(&FILES, held).is_ok()
-        };
+        let is_held = has_room
+            && file.is_some_and(|file| {
+                let name = file.name();
+                filter.takes(&name) && {
+                    let data = files::file(name.clone(), mime(&name), file.into());
+                    put_file(&mut record, &data);
+                    let held = Held::File(Part::whole(Arc::new(data)));
+                    handles.mint(&FILES, held).is_ok()
+                }
+            });
         if is_held {
             records.append(&mut record);
         } else {
@@ -51,10 +57,7 @@ fn received(id: u64, chosen: &js_sys::Array, filter: &Filter) -> Answer {
     let mut body = (handles.tokens().len() as u32).to_le_bytes().to_vec();
     body.extend(refused.to_le_bytes());
     body.append(&mut records);
-    Answer {
-        handles,
-        ..Answer::last(id, PICKED_FILES, body)
-    }
+    (handles, body)
 }
 
 impl Service for Given {
@@ -88,7 +91,15 @@ impl Service for Given {
             outbox.send(match chosen {
                 Err(_) => Answer::last(id, FAILED, vec![UNAVAILABLE]),
                 Ok(none) if none.is_null() => Answer::last(id, CANCELED, Vec::new()),
-                Ok(chosen) => received(id, &chosen.unchecked_into(), &filter),
+                Ok(chosen) => {
+                    let chosen: js_sys::Array = chosen.unchecked_into();
+                    let chosen = chosen.iter().map(|file| Some(file.unchecked_into()));
+                    let (handles, body) = received(chosen, &filter);
+                    Answer {
+                        handles,
+                        ..Answer::last(id, PICKED_FILES, body)
+                    }
+                }
             });
         });
         Ok(())

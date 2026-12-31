@@ -4,6 +4,8 @@
     (await (text "Not done: Missing"))
     (click (button "Asset"))
     (await (text "Have the shipped words.txt"))
+    (click (button "Asset in a job"))
+    (await (text "The job read words.txt, text/plain: Ok(\"one\ntwo\n\")"))
     (click (button "Store"))
     (await (text "Stored"))
     (click (button "Stored" 1))

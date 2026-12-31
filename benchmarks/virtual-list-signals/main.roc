@@ -16,7 +16,7 @@ main = Signals.program_store(
 	{ storage_keys: [Log.size_key] },
 	|boot| store.with_initial(cells.count, Log.size(App.boot_storage(boot, Log.size_key))),
 	|_| view,
-)
+).with_id("roc-gui.benchmarks.virtual-list-signals")
 
 Entries := [Entries]
 

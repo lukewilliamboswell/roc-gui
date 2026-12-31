@@ -69,8 +69,7 @@ and so is the code that reads them. <<resource-access>> describes the grants.
 are the browser's.
 
 | Storage
-| Local values are in `localStorage`, apart for each address that an application is
-served at. Session values last until the page goes.
+| Local values are in `localStorage`, under the application's identifier. Session values last until the page goes.
 
 | Web requests
 | `fetch` sends them without cookies. A server on another origin allows the page
@@ -83,17 +82,20 @@ with CORS headers. The browser does not say why a server gave no answer, so that
 both in answer to a click or a key.
 
 | Files
-| The person picks them in the browser's dialog, and answers and jobs bring others.
-The browser holds the bytes until something reads them.
+| The person picks them in the browser's dialog, drops them on the page or pastes
+them, and answers and jobs bring others. A dropped folder counts as refused.
+The browser holds the bytes until something reads them. `web/build.mjs` copies the
+application's `assets/` to the site with a list of them in `assets.json`, and
+`Files.asset` fetches a file from there.
 
 | Leaving
 | While a leave guard is on, the browser asks before the page goes. A page can close
 only a window that a page opened.
 |===
 
-Folders, saving, files that stay between launches, assets and changes to a file
-answer `Unavailable`. `Workspace.open_file` and `show_in_folder` answer `NotSaved`,
-because a browser does not tell where a file is. In a job, SQLite, TCP, commands,
+Folders, saving, files that stay between launches and changes to a file answer
+`Unavailable`. So do `Workspace.open_file` and `show_in_folder`, because a browser
+does not tell where a file is. In a job, SQLite, TCP, commands,
 folders and stored files end the job with `Lost(Unavailable)`, and the console names
 the function.
 

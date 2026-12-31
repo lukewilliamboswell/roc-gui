@@ -20,7 +20,7 @@ main = Signals.program_store(
 		store.with_initial(cells.queue, queue_of(count)).with_initial(cells.next, count + 1)
 	},
 	|_| view,
-)
+).with_id("roc-gui.benchmarks.incident-queue")
 
 Queue := [Queue]
 

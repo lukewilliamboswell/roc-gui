@@ -7,7 +7,8 @@
 // work, because the host can't tell one frontend from another. After each step the
 // browser's own accessibility tree must be what the view says is in sight.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { accessible, act } from "./accessible.mjs";
@@ -225,6 +226,32 @@ async function gallery(browser, shoot) {
     throw new Error("a row that is not mounted is in the accessibility tree");
   }
   await shoot("list-end");
+
+  // Files from the computer: the browser drags them over the page, and gives a
+  // paste to the page itself.
+  const drops = mkdtempSync(join(tmpdir(), "roc-gui-drops-"));
+  try {
+    const files = ["sun.svg", "notes.txt", "folder"].map((name) => join(drops, name));
+    writeFileSync(files[0], "<svg/>");
+    writeFileSync(files[1], "Notes");
+    mkdirSync(files[2]);
+    const [x, y] = await middle(browser, "group", "Drop zone");
+    const drag = (type) => browser.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
+    await drag("dragEnter");
+    await drag("dragOver");
+    await drawn(browser);
+    await both("files-over");
+    await drag("drop");
+    await hears(browser, 'text "Given: sun.svg, and 2 refused"', "after a drop");
+  } finally {
+    rmSync(drops, { recursive: true });
+  }
+  await browser.evaluate(`(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["x"], "moon.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  })()`);
+  await hears(browser, 'text "Given: moon.png"', "after a paste of a file");
 
   await click("tab", "Drawing");
   await hears(browser, 'shape "Point"', "of the drawing");

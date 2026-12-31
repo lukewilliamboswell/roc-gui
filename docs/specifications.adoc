@@ -125,6 +125,10 @@ a picture or a database. It takes `#` and `:times` too.
 `(files "PATH" ...)`:: Choose files in the dialog that is open.
 `(folder "PATH")`:: Choose a folder there.
 `(save-file-at "PATH")`:: Choose the place for a file there.
+`(drop-files LOCATOR "PATH" ...)`:: Hold files or folders of the run over the middle of
+an element, and let them go there.
+`(paste-files "PATH" ...)`:: Press the keys that paste, after files or folders of the run
+were copied in another program.
 `(cancel-files)`, `(cancel-save-file)`:: Close the dialog for files or a folder, or the
 one for a place, without a choice.
 `(stub-http "URL" :status N :headers (("NAME" "VALUE") ...) :body "TEXT")`:: What a

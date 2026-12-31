@@ -1,14 +1,17 @@
 //! Starts the application on the page's canvas.
 
 use crate::app::{App as Application, Module, sentence};
+use crate::drops::Drops;
 use crate::edges::{Edges, Jobs};
 use crate::later;
 use crate::mirror::Mirror;
 use crate::services::{self, Leaving, Surroundings};
-use gpui::{App, AppContext, ApplicationHandle, TitlebarOptions, WindowHandle, WindowOptions};
+use gpui::{
+    App, AppContext, ApplicationHandle, Task, TitlebarOptions, WindowHandle, WindowOptions,
+};
 use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
 use roc_gui_services::access::Access;
-use roc_gui_view::{AppView, Host, WindowRequest, steps};
+use roc_gui_view::{AppView, Files, Given, Host, WindowRequest, steps};
 use roc_gui_wire::batch::Effect;
 use roc_gui_wire::boot::{self, Declarations};
 use roc_gui_wire::session::Session;
@@ -49,6 +52,8 @@ struct Page {
     app: Application,
     jobs: Jobs,
     leaving: Rc<Leaving>,
+    access: Rc<Access>,
+    drops: Rc<Drops>,
     /// A stopped application still gets the page's input, and says so once.
     stopped: Cell<bool>,
 }
@@ -99,6 +104,14 @@ impl Host for Page {
         }
     }
 
+    fn may_take_files(&self) -> bool {
+        self.access.declares_files()
+    }
+
+    fn receive(&self, files: Files, _: &mut App) -> Task<Result<Given, String>> {
+        Task::ready(self.drops.receive(&files, self.access.files()))
+    }
+
     /// Browsers name the platform in several ways, and only `userAgent` is in
     /// all of them.
     fn primary_is_command(&self) -> bool {
@@ -114,6 +127,7 @@ impl Host for Page {
 
 /// The application with what it reaches.
 struct Mounted {
+    access: Rc<Access>,
     session: Session,
     services: Services,
     surroundings: Rc<Surroundings>,
@@ -137,14 +151,14 @@ fn mount(
     if !problem.is_empty() {
         return Err(problem);
     }
-    let access = Access::decode(&app.grant_table().map_err(sentence)?)?;
+    let access = Rc::new(Access::decode(&app.grant_table().map_err(sentence)?)?);
     let declared = Rc::new(Declarations::decode(
         &app.declarations().map_err(sentence)?,
     )?);
     let mut services = Services::new(outbox.clone());
     let surroundings = services::open(
         &declared,
-        access,
+        access.clone(),
         leaving.clone(),
         edges,
         jobs.clone(),
@@ -154,6 +168,7 @@ fn mount(
     let boot = boot::encode(&declared, &surroundings.facts()?)?;
     let session = Session::mount(Box::new(Module::new(app.clone())), &boot)?;
     Ok(Mounted {
+        access,
         session,
         services,
         surroundings,
@@ -420,15 +435,20 @@ pub fn start(
     log::set_max_level(log::LevelFilter::Warn);
     let outbox = Outbox::new(wake);
     let leaving = Rc::new(Leaving::new());
+    let page_edges = edges.clone();
     let mounted = mount(&app, &leaving, edges, &jobs, &outbox)?;
+    let takes_files = mounted.access.declares_files();
     watch(mounted.surroundings).map_err(sentence)?;
     let session = Rc::new(RefCell::new(mounted.session));
     let services = Rc::new(RefCell::new(mounted.services));
+    let drops = Rc::new(Drops::default());
     let page = Rc::new(Page {
         services: services.clone(),
         app,
         jobs,
         leaving,
+        access: mounted.access,
+        drops: drops.clone(),
         stopped: Cell::new(false),
     });
     let opened = Rc::new(Cell::new(None));
@@ -476,6 +496,9 @@ pub fn start(
         .detach();
     });
     mirror.listen(application.clone()).map_err(sentence)?;
+    if takes_files {
+        drops.listen(&page_edges, application.clone(), window.clone())?;
+    }
     let (asked, shown, running) = (services.clone(), window.clone(), application.clone());
     DELIVER.set(Some(Rc::new(move || {
         let Some(window) = shown.get() else { return };
@@ -493,4 +516,10 @@ pub fn start(
         mirror,
         services,
     })
+}
+
+/// The media type that a file's name says, or nothing.
+#[wasm_bindgen(js_name = mediaType)]
+pub fn media_type(name: &str) -> String {
+    roc_gui_services::page_files::mime(name)
 }

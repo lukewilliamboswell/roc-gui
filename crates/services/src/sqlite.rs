@@ -9,6 +9,7 @@ mod connection;
 use crate::access::Access;
 use crate::lock;
 use crate::place::Place;
+use crate::storage::NAMELESS;
 use connection::{CLOSED, Connection, Failure, Which, can_see_logs, is_still, now_ms};
 use roc_gui_wire::reader::Reader;
 use roc_gui_workers::blocking;
@@ -110,7 +111,8 @@ impl Destroy for Rows {
 /// Where the databases are.
 pub struct Databases {
     access: Arc<Access>,
-    place: Arc<Place>,
+    /// `None` while the application has no identifier.
+    place: Option<Arc<Place>>,
     /// The folder of those that go with this run.
     run: Mutex<Option<tempfile::TempDir>>,
 }
@@ -131,7 +133,7 @@ enum Asked {
 }
 
 impl Databases {
-    pub fn new(access: Arc<Access>, place: Arc<Place>) -> Arc<Self> {
+    pub fn new(access: Arc<Access>, place: Option<Arc<Place>>) -> Arc<Self> {
         Arc::new(Self {
             access,
             place,
@@ -143,8 +145,9 @@ impl Databases {
     /// link in it.
     fn path(&self, name: &str, lasts: bool) -> io::Result<PathBuf> {
         let folder = if lasts {
-            self.place.folder("databases")?;
-            self.place.path("databases").canonicalize()?
+            let place = self.place.as_ref().ok_or(io::ErrorKind::Unsupported)?;
+            place.folder("databases")?;
+            place.path("databases").canonicalize()?
         } else {
             let mut run = lock(&self.run);
             if run.is_none() {
@@ -203,8 +206,8 @@ impl Databases {
         })
     }
 
-    /// Open what the request names. `None` is a request that the platform
-    /// should not have made.
+    /// Open what the request names. `None` is a request that should not have
+    /// been made, and ends the job.
     pub fn open(
         self: &Arc<Self>,
         call: &Call<'_>,
@@ -225,6 +228,10 @@ impl Databases {
             Some(asked) => asked,
             None => return Ok(Some(vec![INVALID_FILE])),
         };
+        if self.place.is_none() && matches!(asked, Asked::Own { lasts: true, .. }) {
+            roc_gui_observe::notice(NAMELESS);
+            return Ok(None);
+        }
         if !DATABASES.has_room(Owner::Page, 1) {
             return Ok(Some(no_place(since)));
         }

@@ -38,6 +38,8 @@ Spec := [].{
 		TypeSize(Str),
 		Scroll(Loc, I64, I64),
 		Drag(Loc, I64, I64),
+		DropFiles(Loc, List(Str)),
+		PasteFiles(List(Str)),
 		Appearance([Dark, Light]),
 		Screenshot(Str),
 		World(World),
@@ -356,6 +358,14 @@ natural = |n| n.to_u64_try() ?? 0
 
 # ------------------------------------------------------------------- steps
 
+files : List(Sexp) -> Try(List(Str), Sexp.Problem)
+files = |args| args.map_try(
+	|arg| match arg {
+		Text(path, _) => Ok(path)
+		other => Err({ pos: Sexp.pos_of(other), message: "a file is a path in the folder of the run, such as \"notes/a.txt\"" })
+	},
+)
+
 step : Sexp -> Try(Spec.Step, Sexp.Problem)
 step = |sexp| {
 	pos = Sexp.pos_of(sexp)
@@ -372,6 +382,8 @@ step = |sexp| {
 		("type", [Text(text, _), Sym("size", _)]) => TypeSize(text)
 		("scroll", [at, Int(across, _), Int(down, _)]) => Scroll(locator(at)?, across, down)
 		("drag", [at, Int(across, _), Int(down, _)]) => Drag(locator(at)?, across, down)
+		("drop-files", [at, _, ..]) => DropFiles(locator(at)?, files(args.drop_first(1))?)
+		("paste-files", [_, ..]) => PasteFiles(files(args)?)
 		("appearance", [Sym("dark", _)]) => Appearance(Dark)
 		("appearance", [Sym("light", _)]) => Appearance(Light)
 		("screenshot", [Text(name, at)]) => if (is_file_stem(name)) Screenshot(name) else return Err({ pos: at, message: "a screenshot's name has letters, digits, - and _, and is not \"failure\"" })
@@ -380,16 +392,7 @@ step = |sexp| {
 		("copy-file", [Text(from, _), Text(to, _), .. as rest]) => World(CopyFile(from, to, numbered(to, rest, pos)?))
 		("copy-recording", [Text(name, _), Text(to, _)]) => World(CopyRecording(name, to))
 		("remove-file", [Text(path, _)]) => World(RemoveFile(path))
-		("files", [_, ..]) => World(
-			Files(
-				args.map_try(
-					|arg| match arg {
-						Text(path, _) => Ok(path)
-						other => Err({ pos: Sexp.pos_of(other), message: "a file is a path in the folder of the run, such as \"notes/a.txt\"" })
-					},
-				)?,
-			),
-		)
+		("files", [_, ..]) => World(Files(files(args)?))
 		("folder", [Text(path, _)]) => World(Folder(path))
 		("save-file-at", [Text(path, _)]) => World(SaveFileAt(path))
 		("cancel-files", []) => World(CancelFiles)
@@ -655,6 +658,8 @@ lowered = |op, size, { shots, home, kept }| {
 		TypeSize(text) => ["type", "${text}${size.to_str()}"]
 		Scroll(at, across, down) => ["scroll", across.to_str(), down.to_str()].concat(parts(at))
 		Drag(at, across, down) => ["drag", across.to_str(), down.to_str()].concat(parts(at))
+		DropFiles(at, paths) => ["drop-files", paths.len().to_str()].concat(paths).concat(parts(at))
+		PasteFiles(paths) => ["paste-files"].concat(paths)
 		Appearance(Dark) => ["appearance", "dark"]
 		Appearance(Light) => ["appearance", "light"]
 		Screenshot(name) => ["capture", "${shots}/${name}.png"]

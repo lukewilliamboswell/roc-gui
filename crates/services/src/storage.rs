@@ -11,6 +11,10 @@ use roc_gui_workers::service::{Answer, Outbox, Service};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// What is said of an application that stores something and has no identifier.
+pub const NAMELESS: &str = "the application stores data and has no identifier to keep it \
+     under, so it needs one, as in `Tea.program({ .. }).with_id(\"com.example.notes\")`";
+
 pub const KINDS: [u16; 6] = [2, 17, 102, 103, 104, 105];
 
 const VALUE: u16 = 3;
@@ -190,7 +194,7 @@ mod tests {
 
     fn open(place: &Place) -> (Storage, Arc<Order>) {
         let order = Arc::new(Order::default());
-        let on_disk = OnDisk::open(true, place, order.clone()).unwrap();
+        let on_disk = OnDisk::open(true, Some(place), order.clone()).unwrap();
         let storage = Storage::open(&declared(), Box::new(on_disk), outbox()).unwrap();
         (storage, order)
     }
@@ -239,8 +243,15 @@ mod tests {
         assert!(storage.command(call(102, vec![9, 0, 0, 0, 1])).is_err());
         let mut declared = declared();
         declared.local_keys.push("k".repeat(86));
-        let on_disk = OnDisk::open(true, &place, Arc::default()).unwrap();
+        let on_disk = OnDisk::open(true, Some(&place), Arc::default()).unwrap();
         assert!(Storage::open(&declared, Box::new(on_disk), outbox()).is_err());
+    }
+
+    #[test]
+    fn only_an_application_with_an_identifier_has_local_values() {
+        assert!(OnDisk::open(false, None, Arc::default()).is_ok());
+        let said = OnDisk::open(true, None, Arc::default()).err().unwrap();
+        assert!(said.contains(".with_id("), "{said}");
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub const MAX_LANGUAGES: usize = 16;
 pub const MAX_LANGUAGE_BYTES: usize = 64;
 const MAX_ENTRY_PATHS: u32 = 4096;
 const MAX_ENTRY_PATH_BYTES: usize = 2048;
+const MAX_ID_BYTES: usize = 128;
 
 /// How a program's first page comes about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,6 +50,8 @@ pub struct Declarations {
     pub startup: Startup,
     /// Whether the program registered worker tasks.
     pub has_workers: bool,
+    /// What the application is called among all applications.
+    pub id: Option<String>,
 }
 
 fn strings(reader: &mut Reader<'_>) -> Result<Vec<String>> {
@@ -143,6 +146,21 @@ fn startup(reader: &mut Reader<'_>) -> Result<Startup> {
     })
 }
 
+/// The name of a folder is made of it, so it can't lead anywhere else.
+fn id(bytes: &[u8]) -> Result<String> {
+    let is_letter = |byte: &u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-');
+    let is_part = |part: &[u8]| !part.is_empty() && part.iter().all(is_letter);
+    let is_id = bytes.len() <= MAX_ID_BYTES
+        && bytes.contains(&b'.')
+        && bytes.split(|&byte| byte == b'.').all(is_part);
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    if is_id {
+        Ok(text)
+    } else {
+        Err(format!("{text:?} can't be an application's identifier"))
+    }
+}
+
 fn is_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.starts_with("//")
@@ -176,17 +194,16 @@ impl Declarations {
                 12 => out.env_vars = env_vars(&mut body)?,
                 14 => out.startup = startup(&mut body)?,
                 15 => out.has_workers = true,
+                16 => out.id = Some(id(body.rest())?),
                 other => return Err(format!("unknown declaration section {other}")),
             }
-            if !body.done() {
+            if tag != 16 && !body.done() {
                 return Err(format!("declaration section {tag} has trailing bytes"));
             }
         }
-        let expected: &[u8] = if out.has_workers {
-            &[2, 6, 10, 11, 12, 14, 15]
-        } else {
-            &[2, 6, 10, 11, 12, 14]
-        };
+        let mut expected = vec![2, 6, 10, 11, 12, 14];
+        expected.extend(out.has_workers.then_some(15));
+        expected.extend(out.id.is_some().then_some(16));
         if seen != expected {
             return Err(format!(
                 "declaration sections are {seen:?}, not {expected:?}"
@@ -501,6 +518,14 @@ mod tests {
                 .unwrap()
                 .has_workers
         );
+        with_workers.push((16, b"com.example.a-1"));
+        let decoded = Declarations::decode(&declared(&with_workers)).unwrap();
+        assert_eq!(decoded.id.as_deref(), Some("com.example.a-1"));
+        let long = [b'a'; 129];
+        for wrong in [&b""[..], b"a", b"a..b", b"../a", b"a.B", b"a.b/c", &long] {
+            with_workers[7].1 = wrong;
+            assert!(Declarations::decode(&declared(&with_workers)).is_err());
+        }
         assert!(Declarations::decode(&declared(&all[1..])).is_err());
         let mut swapped = all;
         swapped.swap(0, 1);

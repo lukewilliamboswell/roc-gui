@@ -50,6 +50,7 @@ pub const STYLE: &[&str] = &[
     "justify",
     "wrap",
     "text-align",
+    "plain",
 ];
 
 /// What an attribute's value can be.
@@ -449,6 +450,28 @@ pub const ELEMENTS: &[Element] = &[
         inside: Inside::Nothing,
         role: Some(Role::GraphicsObject),
         role_name: "shape",
+        ..PLAIN
+    },
+    Element {
+        tag: "gui-drop-zone",
+        attrs: &[
+            ("label", Word::Text),
+            ("filters", Word::Text),
+            ("folders", ON),
+        ],
+        events: &["drop"],
+        role: Some(Role::Group),
+        role_name: "group",
+        ..PLAIN
+    },
+    Element {
+        tag: "gui-paste-files",
+        attrs: &[("filters", Word::Text), ("folders", ON)],
+        styled: false,
+        events: &["paste"],
+        inside: Inside::Nothing,
+        role: None,
+        role_name: "paste-files",
         ..PLAIN
     },
     Element {

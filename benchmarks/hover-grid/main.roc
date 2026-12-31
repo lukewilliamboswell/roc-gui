@@ -18,7 +18,7 @@ main = Signals.program_store(
 	{ storage_keys: ["cells"] },
 	|boot| store.with_initial(cells.count, U64.from_str(App.boot_storage(boot, "cells") ?? "") ?? 1000),
 	|_| view,
-)
+).with_id("roc-gui.benchmarks.hover-grid")
 
 Hover := [Hover]
 

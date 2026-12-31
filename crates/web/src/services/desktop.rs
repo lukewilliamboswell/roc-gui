@@ -24,7 +24,7 @@ const NOT_COPIED: u16 = 266;
 const OPENED: u16 = 260;
 const NOT_OPENED: u16 = 261;
 const INVALID_URL: u8 = 1;
-const NOT_SAVED: u8 = 4;
+const UNAVAILABLE: u8 = 2;
 
 const MOST_TEXT: usize = 1 << 20;
 const MOST_PICTURE: u64 = 32 << 20;
@@ -122,8 +122,7 @@ impl Desktop {
         Ok(())
     }
 
-    /// A browser keeps to itself where a file is on the disk, so each is one
-    /// that has no place there, as a file that a job made has none.
+    /// A browser keeps to itself where a file is on the disk.
     fn open_file(&self, id: u64, call: &Call) -> Result<(), String> {
         page_part(&call.handles, 0, 0)?;
         let is_granted = if call.kind == OPEN_FILE {
@@ -132,7 +131,7 @@ impl Desktop {
             self.access.files()
         };
         self.outbox.send(if is_granted {
-            Answer::last(id, NOT_OPENED, vec![NOT_SAVED])
+            Answer::last(id, NOT_OPENED, vec![UNAVAILABLE])
         } else {
             Answer::last(id, NOT_GRANTED, Vec::new())
         });

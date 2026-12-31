@@ -90,7 +90,8 @@ choose = Tea.send(Files.pick_files({ filters: ["csv"] }), |answer| Chosen(answer
 
 The system's own dialog opens. The answer holds the files that the person chose, or
 says that they closed the dialog, which is an ordinary outcome too. No second
-question follows, because the choice was the permission.
+question follows, because the choice was the permission. Files that the person drops on
+the window or pastes into it come in the same way.
 
 A `File` or `Folder` is a value that you keep in the model and give to a worker job.
 

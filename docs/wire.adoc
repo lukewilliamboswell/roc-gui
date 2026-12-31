@@ -203,6 +203,14 @@ with boot sections. A section is `tag:u8 length:u32 body`, and sections ascend.
 The location is a path with its query and fragment, not a whole address. There
 are 1 to 16 languages of at most 64 bytes.
 
+The declarations also have section 15, which is empty and there when the
+application has worker tasks, and section 16, its identifier. The identifier is
+two parts or more of small letters, digits and hyphens with a dot between them,
+in at most 128 bytes. What the application stores is kept under it: in the folder
+`roc-gui/<identifier>` of the user's data on a desktop, and with it in front of
+each key in a browser. An application that stores something and has none stops
+with a sentence that says so.
+
 An application sees only the storage keys and environment variables that it
 declares. A run that is driven by steps gets fixed facts, so that it repeats
 exactly.
@@ -271,6 +279,8 @@ equals its default is left out.
 | `image` | `source`, `label`, `fit`, `grayscale`, `tooltip` |
 | `canvas` | `label` | `pointer`, `hover`, `wheel`, `size`
 | `shortcut` | `keymap-down` | `keydown`
+| `drop_zone` | `label`, `filters`, `folders` | `drop`
+| `paste_files` | `filters`, `folders` | `paste`
 |===
 
 Some elements exist only inside one container:
@@ -327,6 +337,18 @@ scroll or a list does, so an application can move its selection with the arrows.
 character, such as a letter alone, is left to the text field that has the
 focus.
 
+=== Dropped and pasted files
+
+A `drop_zone` takes the files that a person lets go over it, and shows meanwhile that
+it would. A `paste_files` takes files that were copied in another program, wherever the
+focus is. The last one on the page has them, and an open dialog has only its own. Copied
+text still goes to the field that has the focus.
+
+Both need `Grants.files`, and the page may not show them without it. The host opens what
+was given as it opens what a person picks in a dialog. The program gets handles and never
+a path. `filters` names the kinds of files that are taken, one to a line, and `folders`
+says that folders are too. What is not taken is counted in the event.
+
 === Long lists
 
 A `list` makes elements only for the rows in sight and a few around them. Rows
@@ -369,6 +391,9 @@ length is a whole number of pixels, or `fill`. A color is `#rrggbb`, or
 element that grows or fills may become smaller than its content, and one with a
 size keeps it.
 
+A control or a panel has a face of the host's own, which the style changes part
+by part. With `plain` it has none, and only what the style says is drawn.
+
 In `Signals`, `style` is fixed and `restyle` follows a signal. Only the
 properties whose words change are sent.
 
@@ -395,9 +420,9 @@ fails while they differ.
 
 A window and a headless run open the same view on the same tree, and both
 receive input as platform events. A step that clicks finds the element by role
-and name, takes the middle of where it was laid out, and sends pointer events
-there. An element that is covered or off screen is therefore missed, as it
-would be by a person.
+and name, takes the middle of the part of it that is in sight and beside the
+scrollbars, and sends pointer events there. An element that is covered or off
+screen is therefore missed, as it would be by a person.
 
 A captured image draws the live tree again in an offscreen window. It does not
 show what only the first window knows, such as where the pointer is.
