@@ -69,7 +69,7 @@ view = |{ count, shape, read }|
 				up_to(count).map(
 					|id| {
 						seen = read.contains(id)
-						Tea.keyed(id.to_str(), Tea.lazy("${word_of(shape)} ${if (seen) "read" else "new"}", || message(id, shape, seen)))
+						Tea.lazy("${word_of(shape)} ${if (seen) "read" else "new"}", || message(id, shape, seen))
 					},
 				),
 			),
