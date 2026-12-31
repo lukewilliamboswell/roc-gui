@@ -32,6 +32,8 @@ pub struct Script {
     /// What the run may reach outside of itself: `tcp`, `cmd`, `http`.
     pub live: Vec<String>,
     pub servers: Vec<Server>,
+    /// The size of the window, in place of what the application asks for.
+    pub window: Option<(f32, f32)>,
     pub steps: Vec<Line>,
 }
 
@@ -286,6 +288,15 @@ impl Script {
                     file: file.into(),
                     args: args.iter().map(|&arg| arg.into()).collect(),
                 });
+            }
+            ["window", width, height] => {
+                let side = |text: &str| match text.parse::<u16>() {
+                    Ok(side @ 100..=10_000) => Ok(f32::from(side)),
+                    _ => Err(format!(
+                        "a window is 100 to 10000 wide and high, not {text}"
+                    )),
+                };
+                self.window = Some((side(width)?, side(height)?));
             }
             ["storage", key, value] => self.storage.push((key.into(), value.into())),
             ["env", name, value] => self.env.push((name.into(), value.into())),
