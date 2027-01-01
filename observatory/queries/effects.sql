@@ -19,9 +19,9 @@ FROM named GROUP BY service, event ORDER BY service, MIN(CASE event WHEN 'reques
 --    capture ended.
 SELECT asked.request,
        COALESCE(asked.service, (SELECT service FROM effects WHERE ticket = asked.ticket AND event = 'waiting')) AS service,
-       t.tick_id AS tick, ROUND(asked.at_ns / 1e6, 2) AS at_ms,
+       t.tick_id AS tick, ROUND(asked.at_ns / 1e4) / 1e2 AS at_ms,
        COALESCE(ended.event, 'open') AS outcome,
-       ROUND((ended.at_ns - asked.at_ns) / 1e6, 3) AS took_ms,
+       ROUND((ended.at_ns - asked.at_ns) / 1e3) / 1e3 AS took_ms,
        (SELECT COUNT(*) FROM effects WHERE request = asked.request AND event = 'updated') AS updates,
        ended.bytes AS answer_bytes
 FROM effects AS asked

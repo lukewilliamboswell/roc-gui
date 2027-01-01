@@ -22,10 +22,10 @@ ranked AS (
     FROM durations
 )
 SELECT work, n AS count,
-       ROUND(MAX(CASE WHEN rank = (n * 50 + 99) / 100 THEN ns END) / 1e6, 3) AS p50_ms,
-       ROUND(MAX(CASE WHEN rank = (n * 95 + 99) / 100 THEN ns END) / 1e6, 3) AS p95_ms,
-       ROUND(MAX(ns) / 1e6, 3) AS max_ms,
-       ROUND(SUM(ns) / 1e6, 3) AS total_ms
+       ROUND(MAX(CASE WHEN rank = (n * 50 + 99) / 100 THEN ns END) / 1e3) / 1e3 AS p50_ms,
+       ROUND(MAX(CASE WHEN rank = (n * 95 + 99) / 100 THEN ns END) / 1e3) / 1e3 AS p95_ms,
+       ROUND(MAX(ns) / 1e3) / 1e3 AS max_ms,
+       ROUND(SUM(ns) / 1e3) / 1e3 AS total_ms
 FROM ranked GROUP BY at, work ORDER BY at;
 
 -- 2. Amounts.
@@ -36,4 +36,4 @@ SELECT
     (SELECT SUM(alloc_calls) FROM turns) AS allocations,
     (SELECT SUM(alloc_bytes) FROM turns) AS allocated_bytes,
     (SELECT MAX(made) FROM (SELECT SUM(count) AS made FROM frame_elements GROUP BY frame_id)) AS most_frame_elements,
-    (SELECT ROUND(MAX(peak_resident_bytes) / 1048576.0, 1) FROM samples) AS peak_memory_mib;
+    (SELECT ROUND(MAX(peak_resident_bytes) * 10 / 1048576.0) / 10.0 FROM samples) AS peak_memory_mib;

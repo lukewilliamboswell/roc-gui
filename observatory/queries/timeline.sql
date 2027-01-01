@@ -9,7 +9,7 @@ work (what, id, start_ns, end_ns) AS (
 ),
 span (low, high) AS (SELECT COALESCE(?1, 0), COALESCE(?2, (SELECT MAX(end_ns) FROM work)))
 SELECT what, (MAX(start_ns, low) - low) * 120 / (high - low + 1) AS stretch, COUNT(*) AS count, id,
-       ROUND(MAX(end_ns - start_ns) / 1e6, 3) AS longest_ms
+       ROUND(MAX(end_ns - start_ns) / 1e3) / 1e3 AS longest_ms
 FROM work JOIN span ON end_ns >= low AND start_ns <= high
 GROUP BY what, stretch ORDER BY stretch, what;
 

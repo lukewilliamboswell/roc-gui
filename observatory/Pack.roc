@@ -154,11 +154,34 @@ statement = |text| {
 	Ok({ title, note, sql: body, holes })
 }
 
+## Whether a statement rounds to decimal places. The programs that ask the
+## queries hold different versions of SQLite, which don't agree on a value that
+## is halfway, such as 0.0195. Halfway to a whole number is exact, so a query
+## rounds to one and divides after it.
+rounds_to_places : Str -> Bool
+rounds_to_places = |sql|
+	sql.split_on("ROUND(").drop_first(1).any(
+		|rest| rest.to_utf8().fold(
+			{ depth: 1.U64, found: Bool.False },
+			|{ depth, found }, byte|
+				if depth == 0 {
+					{ depth, found }
+				} else match byte {
+					'(' => { depth: depth + 1, found }
+					')' => { depth: depth - 1, found }
+					',' => { depth, found: found or depth == 1 }
+					_ => { depth, found }
+				},
+		).found,
+	)
+
 is_title : Str -> Bool
 is_title = |line| ["1", "2", "3", "4", "5", "6", "7", "8", "9"].any(|n| line.starts_with("-- ${n}. "))
 
 expect Pack.all.all(|{ question, statements, .. }| question.ends_with("?") and !statements.is_empty())
 expect Pack.all.all(|{ statements, .. }| statements.all(|{ title, sql, .. }| !title.is_empty() and (sql.starts_with("SELECT") or sql.starts_with("WITH"))))
+expect files.all(|(_, text)| !rounds_to_places(text))
+expect rounds_to_places("SELECT ROUND(MAX(a, b) / 1e6, 3)") and !rounds_to_places("SELECT ROUND(MAX(a, b) / 1e3) / 1e3, c")
 expect Pack.find("moments").statements.map(|{ holes, .. }| holes) == [5]
 expect Pack.find("summary").statements.map(|{ title, .. }| title) == ["Durations", "Amounts"]
 expect Pack.find("frame").statements.first().map_ok(|{ title, note, .. }| (title, note)) == Ok(("The frame", "other_ms is what its stages do not hold, such as solving the layout."))

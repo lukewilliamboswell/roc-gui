@@ -14,8 +14,8 @@ page AS (
     ORDER BY CASE WHEN ?3 = 'longest' THEN start_ns - end_ns ELSE start_ns END, id
     LIMIT COALESCE(?4, 200) OFFSET COALESCE(?5, 0)
 )
-SELECT p.what || ' ' || p.id AS moment, ROUND(p.start_ns / 1e6, 2) AS at_ms,
-       ROUND((p.end_ns - p.start_ns) / 1e6, 3) AS ms,
+SELECT p.what || ' ' || p.id AS moment, ROUND(p.start_ns / 1e4) / 1e2 AS at_ms,
+       ROUND((p.end_ns - p.start_ns) / 1e3) / 1e3 AS ms,
        CASE p.what
            WHEN 'tick' THEN (
                SELECT t.kind || COALESCE(' ' || t.event || ' on ' || t.element, '')

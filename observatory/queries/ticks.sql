@@ -8,13 +8,13 @@ turned (tick_id, turns, roc_ns, apply_ns) AS (
 ),
 synced (tick_id, ns) AS (SELECT tick_id, SUM(end_ns - start_ns) FROM syncs GROUP BY tick_id)
 SELECT t.id AS tick, t.cause,
-       ROUND(t.start_ns / 1e6, 2) AS at_ms,
-       ROUND((t.end_ns - t.start_ns) / 1e6, 3) AS total_ms,
+       ROUND(t.start_ns / 1e4) / 1e2 AS at_ms,
+       ROUND((t.end_ns - t.start_ns) / 1e3) / 1e3 AS total_ms,
        r.turns,
-       ROUND(r.roc_ns / 1e6, 3) AS application_ms,
-       ROUND(r.apply_ns / 1e6, 3) AS apply_ms,
-       ROUND(s.ns / 1e6, 3) AS sync_ms,
-       ROUND((t.end_ns - t.start_ns - r.roc_ns - r.apply_ns - s.ns) / 1e6, 3) AS other_ms
+       ROUND(r.roc_ns / 1e3) / 1e3 AS application_ms,
+       ROUND(r.apply_ns / 1e3) / 1e3 AS apply_ms,
+       ROUND(s.ns / 1e3) / 1e3 AS sync_ms,
+       ROUND((t.end_ns - t.start_ns - r.roc_ns - r.apply_ns - s.ns) / 1e3) / 1e3 AS other_ms
 FROM ticks AS t
 LEFT JOIN turned AS r ON r.tick_id = t.id
 LEFT JOIN synced AS s ON s.tick_id = t.id

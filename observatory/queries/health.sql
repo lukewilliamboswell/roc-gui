@@ -30,5 +30,5 @@ SELECT key, value FROM metadata WHERE key <> 'final_state' ORDER BY rowid;
 
 -- 4. What recording cost.
 SELECT rows_written, transactions, queue_high_water AS most_rows_waiting,
-       ROUND(writer_active_ns / 1e6, 2) AS writer_ms
+       ROUND(writer_active_ns / 1e4) / 1e2 AS writer_ms
 FROM recorder_health;
