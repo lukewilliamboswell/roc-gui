@@ -2,32 +2,32 @@
   "schema_version": 1,
   "kind": "roc-gui-link-inputs",
   "repository": "lukewilliamboswell/roc-gui",
-  "release": "link-inputs-sha256-ddb2a8d8064e7b0ccb364ab6104fb074bbd54344291babbb7466fd967e517610",
+  "release": "link-inputs-sha256-b84be4e948dd3187feff3aa6ef06cf09058bbd6f04334b0da1442ce4e1b0ce42",
   "manifest": {
     "asset": "build-input-release.json",
-    "sha256": "ddb2a8d8064e7b0ccb364ab6104fb074bbd54344291babbb7466fd967e517610"
+    "sha256": "b84be4e948dd3187feff3aa6ef06cf09058bbd6f04334b0da1442ce4e1b0ce42"
   },
   "source": {
-    "input_fingerprint": "4714853885a8e38d67cf17058b48ece53a8825fc80ca72ec3be42639018f75cc",
+    "input_fingerprint": "bb4f36c90dcd998c010c4228459680f67d7621fd55cd8dfd9784a6ff163884b5",
     "ref": "refs/heads/integration/wire",
     "repository": "lukewilliamboswell/roc-gui",
-    "sha": "5f995cebab278ff26214dd631bd31fb689bf45ca",
+    "sha": "16f542ee063393bf6f982d175a288640c9613c6e",
     "workflow": "lukewilliamboswell/roc-gui/.github/workflows/link-inputs.yml"
   },
   "targets": {
     "arm64mac": {
       "asset": "link-inputs-arm64mac.tar",
-      "sha256": "8562f16bef636bdc291723d8b5befd453d305cb2024339b7382faeeb3e6a9afc",
-      "size": 563200
+      "sha256": "fc5b4d9e635b094ef87b9ca4348e3d902776480f25b4dab72d0bbb78347b1dcc",
+      "size": 573440
     },
     "x64glibc": {
       "asset": "link-inputs-x64glibc.tar",
-      "sha256": "d64bf05f28ea1ecd76c036fa3140f42b4119c953c3f0ea576d78c533c57cc86b",
+      "sha256": "5fba32dcd790b96f1532d3f73caed7b4997d44ff207ad157c9870eb985c81445",
       "size": 6389760
     },
     "x64mingw": {
       "asset": "link-inputs-x64mingw.tar",
-      "sha256": "333a5cb4ef543a49717d24bacefe42fbb99c5f9aa3a16cca6a2529157426d344",
+      "sha256": "80df77c4a48a06aedebc845e0e371f7acbb20b847d19ef1639367b115cbdc66f",
       "size": 15605760
     }
   }
