@@ -1,10 +1,9 @@
 #!/usr/bin/env roc-stable
 app [main!] {
-	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	roc: "nightly-2026-11-20-3b29392",
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
+	roc: "0.1.0",
 }
 import cli.Cmd
-import cli.Env
 import cli.OsStr
 import cli.Path
 import cli.Stderr
@@ -13,12 +12,11 @@ import cli.Stderr
 main! = |raw_args| match raw_args.map(OsStr.display) {
 	["linux", first, second] => {
 		sandbox!()?
-		for name in ["alsa_interface", "freetype", "glibc", "unwind", "xkbcommon"] {
+		for name in ["glibc", "unwind", "xkbcommon"] {
 			native!("build_${name}", ["--output", first])?
 			native!("build_${name}", ["--rebuild", "--output", second])?
 		}
 		compare_archives!(first, second)?
-		native!("blueprint_admission", ["${first}/freetype-x64glibc.tar", "--output", "${first}/freetype-x64glibc.tar.blueprint.json"])?
 		native!("check_linux_reproduction", [first])
 	}
 	["macos", first, second] => {
@@ -53,13 +51,7 @@ main! = |raw_args| match raw_args.map(OsStr.display) {
 		compare!("${resource_first}/roc-gui.res", "${resource_second}/roc-gui.res")?
 		compare!("${candidate}/roc-gui.res", "${resource_first}/roc-gui.res")
 	}
-	["probe-tag"] => {
-		recipe : { probe_roc_version : Str }
-		recipe = Json.parse(Path.read_utf8!("dependencies/windows-gnu-runtime.json")?) ?? return fail!("invalid runtime probe recipe")
-		output = Env.var_str!("GITHUB_OUTPUT")?
-		Path.append_utf8!(Path.utf8(output), "tag=${recipe.probe_roc_version}\n")
-	}
-	_ => fail!("usage: blueprint run link-inputs -- linux FIRST SECOND | macos FIRST SECOND | windows-cross FIRST SECOND RESOURCE_FIRST RESOURCE_SECOND OUTPUT | windows-native FIRST SECOND RESOURCE_FIRST RESOURCE_SECOND CANDIDATE | probe-tag")
+	_ => fail!("usage: blueprint run link-inputs -- linux FIRST SECOND | macos FIRST SECOND | windows-cross FIRST SECOND RESOURCE_FIRST RESOURCE_SECOND OUTPUT | windows-native FIRST SECOND RESOURCE_FIRST RESOURCE_SECOND CANDIDATE")
 }
 
 sandbox! = || {

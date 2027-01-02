@@ -5,8 +5,9 @@ External inputs and `libhost.a` are built by independent CI producers, published
 as content-addressed release assets with signed provenance, and admitted
 through reviewed locks that record their exact identities, hashes, and sizes.
 
-- FreeType: see `third_party/licenses/freetype/`.
-- glibc and admitted Linux sources: see `third_party/licenses/glibc/`.
+- glibc and admitted Linux sources: see `dependencies/glibc/`, and
+  `third_party/licenses/glibc/` for the notices that glibc collects. Zig, which
+  builds them, and LLVM have theirs in `third_party/licenses/unwind/`.
 - LLVM libunwind and its Zig distribution: see `third_party/licenses/unwind/`.
 - xkbcommon: see `third_party/licenses/xkbcommon/`.
 - The Windows GNU runtime -- MinGW-w64 startup and CRT support, Zig's compiler
@@ -22,39 +23,22 @@ through reviewed locks that record their exact identities, hashes, and sizes.
   Apache-2.0), the `windows-targets` import libraries (MIT or Apache-2.0), and
   Zig's bundled MinGW-w64 definitions (public domain).
 - GPUI-derived host code: see `third_party/licenses/LICENSE-GPUI`.
-- GPUI and the Zed crates it is built with: Cargo fetches them from the
-  reviewed fork <https://github.com/lukewilliamboswell/zed> at the exact
-  revision pinned in `crates/host/Cargo.toml` and `Cargo.lock`. They are
-  licensed under Apache-2.0; see each crate's `LICENSE-APACHE`.
+- GPUI, and the forks of `calloop` and `khronos-egl` that it asks Linux
+  applications to use: Cargo fetches them from
+  <https://github.com/zed-industries> at the exact revisions in `Cargo.toml` and
+  `Cargo.lock`. GPUI is licensed under Apache-2.0; see each crate's own license file.
+- IBM Plex Sans and Lilex, which the web build copies from GPUI's pinned source with
+  their licenses: SIL Open Font License 1.1.
 - Documentation fonts are supplied by the locked `roc-docs` utility. Its
   bundled notices are available through `roc-docs --licenses` and the shared
   tools release's `roc-docs-LICENSES.txt`. Generated sites carry the SIL Open
   Font License 1.1 notices for Space Grotesk and Plus Jakarta Sans under
   `_roc-docs/fonts/` beside the font files.
-- Lucide icons, used as the artwork of several examples -- including the
-  attention mark in `examples/system-monitor/icons/` and the attention and USB
-  marks in `examples/device-configurator/icons/`: see the `NOTICE.md`
-  beside each `examples/*/icons/` directory, which records every file's source
-  URL and licence. Lucide is licensed under the ISC License, whose text is at
+- Lucide icons in some examples: see the `NOTICE.md` beside each
+  `examples/*/icons/` directory, which records every file's source URL and
+  licence. Lucide is licensed under the ISC License, whose text is at
   `third_party/licenses/lucide/LICENSE`; the files derived from Feather carry
-  the MIT License as well. Each file is redistributed with one edit, its
-  `stroke` colour, because a standalone SVG has no inherited colour to resolve
-  `currentColor` against; the geometry is otherwise unmodified, and each file's
-  notice states the change.
-- "Horsehead and Flame nebula in Orion" by Taavi Niittee, used as the cover art
-  in `examples/music-player/assets/art/`. It is dedicated to the public domain
-  under CC0 1.0 Universal and is redistributed here in the unmodified
-  960-pixel-wide rendition Wikimedia Commons serves of the original.
-  `examples/music-player/assets/NOTICE.md` records the file page, the licence
-  fields the Commons API reports for it, and the digest of the vendored copy.
-- Four recordings of public-domain piano music by Chopin and Schubert, used as
-  the demonstration library in `examples/music-player/library/`. Each is
-  published on Wikimedia Commons under CC0 1.0 Universal, and each was
-  identified by the SHA-1 of its download so the licence quoted is the one on
-  that exact file page. They are redistributed as ten-second mono excerpts,
-  transcoded to PCM WAV because the host builds Rodio with the `wav` feature
-  only; `examples/music-player/library/NOTICE.md` records every file page, the
-  licence fields the Commons API reports, and the exact transcoding command.
+  the MIT License as well. Each file's notice states how it was changed.
 
 Dependency producer archives carry the notices applicable to their payload and
 the corresponding sources required by their redistribution terms. Host releases

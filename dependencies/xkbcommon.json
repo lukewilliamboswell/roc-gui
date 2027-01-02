@@ -28,7 +28,7 @@
     "-Denable-docs=false",
     "-Denable-wayland=false",
     "-Denable-xkbregistry=false",
-    "-Denable-x11=true",
+    "-Denable-x11=false",
     "-Dxkb-config-root=/usr/share/X11/xkb",
     "-Dx-locale-root=/usr/share/X11/locale"
   ]

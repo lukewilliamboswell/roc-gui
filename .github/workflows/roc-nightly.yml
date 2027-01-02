@@ -1,0 +1,22 @@
+name: Roc nightly
+
+# The same published examples on the latest Roc nightly, to find a compiler
+# defect before it reaches a numbered release. No other check depends on it.
+on:
+  schedule:
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  compatibility:
+    permissions:
+      contents: read
+      issues: write
+    uses: lukewilliamboswell/roc-automation/.github/workflows/release-compatibility.yml@5972e4b0211283afbe4dc159477dc81e0975ac76
+    with:
+      roc-version: latest-nightly
+      runners: '["ubuntu-24.04", "macos-15", "windows-2025"]'
+      setup-command: '["python3", "scripts/runtime_prerequisites.py"]'
+      case-timeout-ms: '300000'

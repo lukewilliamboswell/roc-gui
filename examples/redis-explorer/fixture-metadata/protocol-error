@@ -1,3 +1,0 @@
-tcp=127.0.0.1:36376
-server=fixture_protocol.py
-server-port=36376

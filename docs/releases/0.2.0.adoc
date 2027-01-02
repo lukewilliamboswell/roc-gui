@@ -6,7 +6,7 @@ This release updates GPUI and adopts the November 20 Roc nightly for the reposit
 
 [source,roc]
 ----
-app [State, main] { pf: platform "{package-url}" }
+app [State, main] { pf: platform "{platform-url}" }
 ----
 
 Download the examples ZIP for complete applications with this platform URL

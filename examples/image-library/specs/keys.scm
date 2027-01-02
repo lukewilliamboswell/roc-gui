@@ -1,0 +1,23 @@
+(test "the arrows move through the pictures"
+  (steps
+    (copy-file "fixture/day.png" "p/a#.png" :times 12)
+    (press "primary+o")
+    (folder "p")
+    (await (text "12 pictures"))
+    (press "ArrowRight")
+    (expect-focused (button "a1.png"))
+    (press "ArrowRight")
+    (expect-focused (button "a10.png"))
+    ; Five stand side by side.
+    (press "ArrowDown")
+    (expect-focused (button "a4.png"))
+    (press "ArrowUp")
+    (press "Enter")
+    (await (image "a10.png"))
+    (press "ArrowRight")
+    (await (image "a11.png"))
+    (press "primary+f")
+    (type "a2")
+    (expect-visible (text "1 picture"))
+    (type "x")
+    (expect-visible (text "No picture is called “a2x”."))))

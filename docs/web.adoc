@@ -1,0 +1,253 @@
+[#web]
+= Applications in a browser
+
+A Roc GUI application runs in web browsers as two WebAssembly modules on one
+HTML page. Application source code does not change, and the browser host
+renders the same node tree through the same GPUI view as the native host.
+
+[cols="1,1,3",options="header"]
+|===
+| Module | Built from | Contents
+
+| `app.wasm`
+| Your application, `platform/`, and `crates/web/app`
+| The compiled Roc program. Imports only the host functions required by worker
+jobs.
+
+| `host_bg.wasm`
+| `crates/web`
+| GPUI, `crates/view`, `crates/wire`, and browser service adapters.
+|===
+
+`web/page.mjs` loads both WebAssembly modules and bundled fonts, then mounts
+the application. `web/app.mjs` copies wire buffers between module memories,
+`web/edges.mjs` bridges browser APIs, and `web/jobs.mjs` manages worker jobs.
+
+== Building for the web
+
+Each release ships `roc-gui-web-<version>.zip` containing the static web
+runtime (everything except your compiled application). Extract the archive from
+the matching release and build your application into it:
+
+[source,sh]
+----
+unzip roc-gui-web-VERSION.zip -d site
+gui build my-app --web site
+----
+
+This writes `app.wasm`, copies `assets/` into the site directory, and generates
+`assets.json`. Rebuilding after edits replaces only those generated files and
+leaves the rest of `site/` untouched. The CLI refuses a target directory
+missing the web runtime files, an `assets/` path that overlaps the
+application's own directory, or symlinked assets.
+
+Web builds optimize for size by default. Pass `--opt dev` for faster iteration
+with a larger module. Keep the `licenses/` directory and the license files
+under `fonts/` when deploying, as they cover bundled runtime code and fonts.
+
+`site/` contains plain static files and can be served by any HTTP server that
+sets `Content-Type: application/wasm` for `.wasm` files. Deploy over HTTPS so
+browser clipboard APIs work. See <<web-jobs>> for the headers required if you
+support older browsers without WebAssembly JS Promise Integration (JSPI). To
+preview locally:
+
+[source,sh]
+----
+python3 -m http.server --directory site
+----
+
+=== Building from a repository checkout
+
+`web/build.mjs` compiles the web host from source and then builds an
+application into the output directory:
+
+[source,sh]
+----
+node web/build.mjs examples/counter-tea/main.roc out/counter
+node web/serve.mjs out/counter
+----
+
+Building from source requires Node.js, Roc, Cargo with the
+`wasm32-unknown-unknown` target, and the exact `wasm-bindgen` version pinned in
+`Cargo.lock`. Override tool paths with the `CARGO`, `ROC`, and `WASM_BINDGEN`
+environment variables.
+
+Pass `--release` to optimize both WebAssembly modules for size (requires
+`wasm-opt`).
+
+== How a turn runs
+
+. The GPUI canvas receives an input event and `crates/view` resolves the
+  listener.
+. The host calls `App.event` in `web/app.mjs` with the encoded payload.
+. `App` allocates buffer space in `app.wasm` via `app_reserve`, copies the
+  payload in, and invokes `app_event`.
+. The Roc module executes the turn and retains the output batch. `App` copies
+  the batch back to the host, which applies it to the UI tree.
+
+`crates/web/app/src/lib.rs` defines the exported bridge functions, and the
+`wasm32` target in `platform/main.roc` lists them. The Roc ABI layer reuses the
+same `abi.rs` logic as the native host.
+
+[#web-services]
+== Services in a browser
+
+`crates/web/src/services` implements the same service interface, grant checks,
+and error tags as the native host (see <<resource-access>>).
+
+[cols="1,3",options="header"]
+|===
+| Service | Browser behavior
+
+| Time and environment
+| Timers, wall clock, time zone, languages, locale formatting, and media
+queries come from browser APIs.
+
+| Storage
+| Local storage uses `localStorage` prefixed by the application ID. Session
+values live in memory until the page unloads.
+
+| HTTP requests
+| Uses `fetch` without cookies. Cross-origin servers must allow the page via
+CORS headers. Because browsers obscure network failure reasons, failed fetches
+return `Unavailable` in the `browser` domain. Declared HTTP origins are also
+enforced by the page's `connect-src` CSP policy, which constrains redirects
+(note that CSP treats an `http` origin as covering `https` on the same host).
+
+Because JavaScript cannot inspect redirect targets, browsers follow redirects
+to any granted origin and forward custom headers. To prevent leaking
+application headers to a different origin, requests carrying custom headers
+never follow redirects (even same-origin) and fail with `Unavailable`.
+
+| Clipboard and URLs
+| Copies text and PNG images and opens links in a new tab. Browsers require a
+recent user gesture (click or keypress) for both.
+
+| Files
+| Supports the browser file picker, drag-and-drop, and clipboard paste, plus
+file handles from HTTP responses and workers. Dropped folders are counted as
+refused. Files stay in browser memory until read. `gui build --web` copies
+`assets/` and writes `assets.json` so `Files.asset` can fetch bundled assets.
+
+| Leaving the page
+| `Tea.guard_leave` triggers the browser's unload confirmation prompt. A web
+page can close only windows it opened itself. Browsers do not wait for worker
+jobs on unload, so `on_quit: Finish` has no effect; keep the leave guard
+enabled while saving.
+|===
+
+Web browsers do not provide SQLite file access, raw TCP sockets, subprocess
+execution, or launching external desktop apps. Any application declaring
+`Grants.sqlite`, `Grants.tcp`, `Grants.cmd`, or `Grants.open_files` refuses to
+start and displays the unsupported grant name on the page. If an application
+targets both desktop and web, split the entry points into separate `main.roc`
+files with target-appropriate `grants` and share the rest of the modules.
+
+Under `Grants.files`, browser builds support picking, dropping, pasting, and
+reading files. Folder pickers, save dialogs, persistent stored files, file
+watching, and `Workspace.show_in_folder` return `Unavailable`. Inside a worker
+job, calling folder or stored-file APIs terminates the job with
+`Lost(Unavailable)` and logs the function name to the browser console.
+
+There is no runtime access panel in the browser. Closing the tab ends the
+session, and users clear stored data through browser site settings.
+
+[#web-jobs]
+== Worker jobs
+
+Each worker job runs in a dedicated Web Worker with its own instance of
+`app.wasm`, keeping the UI thread responsive and memory isolated. Cancelling a
+job terminates its Web Worker. Up to 32 jobs execute concurrently (including
+waiting jobs), and up to 1,024 additional jobs queue behind them. Preparations
+re-initialize per query on the web.
+
+When a job sleeps or produces stream updates faster than the page consumes
+them, it must suspend mid-call. On browsers with WebAssembly JS Promise
+Integration (JSPI), the runtime suspends the Wasm stack directly. On browsers
+without JSPI, the worker blocks using `Atomics.wait`, which requires
+cross-origin isolation headers:
+
+[source,http]
+----
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+----
+
+Serve with `node web/serve.mjs --isolated DIR` to include these headers
+locally. If neither JSPI nor cross-origin isolation is available, jobs that
+block terminate with `Lost(Unavailable)`, while non-blocking jobs still run.
+
+== Crashes and logging
+
+A Roc crash traps `app.wasm`. The module stores the error message in Wasm
+memory so `web/app.mjs` can read it after the trap. The host ends the session,
+renders the error message in an element with `role="alert"`, logs it to the
+console, and stops calling the trapped module. Reload the page to restart.
+
+`dbg` output is flushed to the browser console after each turn.
+
+== Rendering, fonts, and HiDPI
+
+GPUI renders via WebGPU when available, falling back to WebGL 2 otherwise. The
+canvas always fills the viewport, so window `width` and `height` props are
+ignored, while `title` updates `document.title`.
+
+Web canvases cannot access locally installed system fonts. The web build
+bundles IBM Plex Sans (UI text) and Lilex (`Monospace`), each in regular,
+italic, and bold weights, from GPUI's pinned source along with their licenses.
+The browser supplies fallback glyphs for emoji and CJK scripts.
+
+The canvas renders at native device pixel ratio and adapts automatically to
+browser zoom and display changes.
+
+== Accessibility
+
+Because HTML canvases are opaque to screen readers, `crates/web/src/mirror.rs`
+maintains a transparent DOM overlay mirroring every visible node's role, name,
+value, and state. Closed menus, collapsed split panes, and unmounted list rows
+are omitted.
+
+`AppView::follow` updates the mirror after each frame, reading only the nodes
+reported as changed by `AppView::news`.
+
+Clicks, focus changes, and value edits initiated by assistive technology route
+through `AppView::ask`, following the same path as direct pointer and keyboard
+input.
+
+Browser focus tracks the view's focused element, forwarding keystrokes to
+GPUI's hidden `<textarea>`. When a text field is focused, that `<textarea>`
+takes the field's accessible name and tracks the caret rectangle so IME
+candidate windows open in the right position.
+
+[#web-check]
+== Automated browser checks
+
+`web/check.mjs` drives built counters and galleries in headless Chromium using
+mouse, keyboard, IME composition, and the accessibility tree. After every step,
+it verifies that the accessibility tree matches the view's visible tree, that
+`Tea` and `Signals` peers produce identical trees, and that both counters do
+identical work. Galleries are checked in light and dark appearance at two
+device scale factors:
+
+[source,sh]
+----
+CHROME=path/to/chrome-headless-shell \
+  node web/check.mjs out/counter-tea out/counter-signals \
+    out/gallery-tea out/gallery-signals
+----
+
+Pass `--webgl` to test the WebGL 2 backend instead of WebGPU, and `--shots DIR`
+to save screenshots. Both backends run with software rendering, so no GPU is
+required.
+
+`web/check-services.mjs` exercises `examples/service-check` against a local
+test server on port 8123 across all three worker modes (JSPI, cross-origin
+isolated blocking workers, and neither). It also verifies that
+`examples/desktop-check` refuses to start and `examples/no-grants` receives
+`NotGranted` for undeclared services:
+
+[source,sh]
+----
+CHROME=path/to/chrome-headless-shell \
+  node web/check-services.mjs out/service-check out/desktop-check out/no-grants
+----

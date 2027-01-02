@@ -2,15 +2,10 @@
 """Hand one staged native host from the CI job that produced it to every job
 that exercises it.
 
-`decide` names how this checkout's host is produced:
-
-- `built`: the release producer (`prepare_host_build.py`) builds it once, with
-  evidence, beside the locked linker inputs.
-- `development`: the linker inputs themselves are not yet released, so
-  `blueprint run build` stages them from their recipes.
-
-A host whose source fingerprint and linker-input lock match an earlier run's is
-restored from the cache that run saved, already sealed; `decide` is not asked.
+The release producer (`prepare_host_build.py`) builds the host once, with
+evidence, and `stage-built` puts it beside the locked linker inputs. A host
+whose source fingerprint and linker-input lock match an earlier run's is
+restored from the cache that run saved, already sealed.
 
 `seal` records the staged `platform/targets/<target>` with the source
 fingerprint it was produced from and the digest of every file. `admit` accepts
@@ -33,7 +28,6 @@ from host_build_identity import HOST_FILES, TARGETS, source_fingerprint
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "ci-host.json"
-MODES = ("built", "development")
 
 
 def native_target() -> str:
@@ -63,11 +57,6 @@ def stage(target: str, hosts: Path, root: Path = ROOT, *,
         staged_target.rename(destination)
 
 
-def decide(root: Path = ROOT) -> str:
-    from link_input_artifacts import development_requires_source_inputs
-    return "development" if development_requires_source_inputs(root) else "built"
-
-
 def inventory(directory: Path) -> dict:
     files = {}
     for path in sorted(directory.rglob("*")):
@@ -82,28 +71,25 @@ def inventory(directory: Path) -> dict:
     return files
 
 
-def seal(mode: str, output: Path, root: Path = ROOT) -> None:
+def seal(output: Path, root: Path = ROOT) -> None:
     """Copy the staged host into `output` with its manifest."""
-    if mode not in MODES:
-        raise ValueError(f"unknown host mode: {mode}")
     target = native_target()
     staged = root / "platform/targets" / target
     output.mkdir(parents=True, exist_ok=False)
     shutil.copytree(staged, output / "targets" / target)
-    manifest = {"schema_version": 1, "target": target, "mode": mode,
+    manifest = {"schema_version": 1, "target": target,
                 "source_fingerprint": source_fingerprint(root),
                 "files": inventory(output / "targets" / target)}
     (output / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f"Sealed {mode} platform/targets/{target}/libhost.a "
+    print(f"Sealed platform/targets/{target}/libhost.a "
           f"sha256 {manifest['files']['libhost.a']['sha256']}")
 
 
-def admit(artifact: Path, root: Path = ROOT) -> str:
+def admit(artifact: Path, root: Path = ROOT) -> None:
     """Stage a sealed host for this checkout, or refuse it."""
     manifest = json.loads((artifact / MANIFEST).read_text())
     target = native_target()
-    if (manifest.get("schema_version") != 1 or manifest.get("target") != target
-            or manifest.get("mode") not in MODES):
+    if manifest.get("schema_version") != 1 or manifest.get("target") != target:
         raise ValueError("sealed host is for another target or schema")
     if manifest["source_fingerprint"] != source_fingerprint(root):
         raise ValueError("sealed host was produced from different host sources")
@@ -121,34 +107,29 @@ def admit(artifact: Path, root: Path = ROOT) -> str:
         if destination.exists():
             shutil.rmtree(destination)
         staged.rename(destination)
-    print(f"Admitted {manifest['mode']} platform/targets/{target}/libhost.a "
+    print(f"Admitted platform/targets/{target}/libhost.a "
           f"sha256 {manifest['files']['libhost.a']['sha256']}")
-    return manifest["mode"]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("decide", help="print built or development")
     commands.add_parser("fingerprint", help="print the host source fingerprint")
     staging = commands.add_parser("stage-built",
                                   help="stage prepare_host_build.py outputs beside the locked link inputs")
     staging.add_argument("--host-output", type=Path, required=True)
     sealing = commands.add_parser("seal", help="record the staged host for other jobs")
-    sealing.add_argument("--mode", choices=MODES, required=True)
     sealing.add_argument("--output", type=Path, required=True)
     admission = commands.add_parser("admit", help="stage a sealed host after verifying it")
     admission.add_argument("artifact", type=Path)
     args = parser.parse_args()
-    if args.command == "decide":
-        print(decide())
-    elif args.command == "fingerprint":
+    if args.command == "fingerprint":
         print(source_fingerprint())
     elif args.command == "stage-built":
         stage(native_target(), args.host_output.resolve())
     elif args.command == "seal":
-        seal(args.mode, args.output.resolve())
+        seal(args.output.resolve())
     else:
         admit(args.artifact.resolve())
 

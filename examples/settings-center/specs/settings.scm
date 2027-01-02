@@ -1,0 +1,45 @@
+(test "a setting takes effect at once, and all can be taken back"
+  (steps
+    (expect-visible (text "Appearance"))
+    (screenshot "appearance-light")
+
+    ; By pointer, and by keyboard alone.
+    (click (select "Theme"))
+    (click (option "Dark"))
+    (expect-value (select "Theme") "dark")
+    (screenshot "appearance-dark")
+    (press "Tab")
+    (expect-focused (slider "Text size"))
+    (press "ArrowRight" :times 4)
+    (expect-value (slider "Text size") "18")
+    (press "Tab")
+    (press "Space")
+    (expect-value (switch "Compact rows") "true")
+    (screenshot "appearance-large-compact")
+
+    (click (button "Dates and times"))
+    (expect-visible (text "For example: 3 May 2028, 14:30"))
+    (click (switch "24-hour clock"))
+    (click (select "Day format"))
+    (click (option "2028-05-03"))
+    (expect-visible (text "For example: 2028-05-03, 2:30 PM"))
+
+    (click (button "Reading"))
+    (click (switch "Wrap long lines"))
+    (click (switch "Monospaced text"))
+    (screenshot "reading-dark")
+
+    ; Escape leaves everything as it is.
+    (click (button "Reset settings…"))
+    (expect-focused (button "Cancel"))
+    (press "Escape")
+    (expect-absent (dialog "Reset settings?"))
+    (expect-value (switch "Monospaced text") "true")
+    (click (button "Reset settings…"))
+    (click (button "Reset"))
+    (expect-value (switch "Monospaced text") "false")
+    (expect-value (switch "Wrap long lines") "true")
+    (click (button "Appearance"))
+    (expect-value (select "Theme") "system")
+    (expect-value (slider "Text size") "14")
+    (expect-value (switch "Compact rows") "false")))

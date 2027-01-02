@@ -1,0 +1,33 @@
+[package]
+name = "roc-gui-workers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Worker jobs that wait without holding a thread"
+
+[dependencies]
+roc-gui-handles.workspace = true
+roc-gui-wire.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+corosensei = { version = "0.3", default-features = false }
+getrandom = "0.3"
+polling = "3.12"
+roc-gui-observe.workspace = true
+roc-gui-reactor.workspace = true
+roc-gui-scheduler.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+socket2 = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+corosensei = { version = "0.3", default-features = false, features = ["default-stack"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -27,10 +28,10 @@ class CiHostTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.artifact = self.base / "artifact"
-        ci_host.seal("built", self.artifact, self.producer)
+        ci_host.seal(self.artifact, self.producer)
 
     def test_a_sealed_host_is_admitted_byte_for_byte(self):
-        self.assertEqual(ci_host.admit(self.artifact, self.consumer), "built")
+        ci_host.admit(self.artifact, self.consumer)
         admitted = self.consumer / "platform/targets/x64glibc"
         self.assertEqual((admitted / "libhost.a").read_bytes(), b"host")
         self.assertEqual(ci_host.inventory(admitted),
@@ -55,6 +56,15 @@ class CiHostTests(unittest.TestCase):
         with mock.patch.object(ci_host, "native_target", return_value="arm64mac"):
             with self.assertRaisesRegex(ValueError, "another target"):
                 ci_host.admit(self.artifact, self.consumer)
+
+    def test_the_required_check_waits_for_every_job(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        jobs = re.split(r"^  ([a-z0-9-]+):$", workflow.partition("\njobs:\n")[2], flags=re.M)
+        bodies = dict(zip(jobs[1::2], jobs[2::2]))
+        needs = re.search(r"^    needs:\n((?:      - .+\n)+)", bodies.pop("ci"), flags=re.M)[1]
+        # The documentation is deployed after a merge, when nothing waits for it.
+        bodies.pop("deploy-docs")
+        self.assertEqual(sorted(re.findall(r"- (.+)", needs)), sorted(bodies))
 
 
 if __name__ == "__main__":

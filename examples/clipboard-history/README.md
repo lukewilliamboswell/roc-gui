@@ -1,37 +1,19 @@
 # Clipboard History
 
-A clipboard history that reads nothing until it is asked to. Start capture
-acquires the clipboard and a 25 ms timer; each tick reads a snapshot and records
-it if its sequence number is new. Entries are held in memory only, deduplicated
-by text, capped at 500, searchable, pinnable, deletable, and restorable to the
-clipboard. Clear unpinned keeps the pinned ones. Discard next copy arms a
-one-shot band: the next changed value is read to learn that it changed and then
-dropped, never entering the history.
+Stores text snippets you paste into it so you can search, pin, remove, and copy
+them back to the clipboard across launches. Because Roc GUI never permits
+reading the system clipboard in the background, the app records only snippets
+you explicitly paste into it.
 
-It exercises the `Clipboard` and `Timer` modules together — one long-lived task
-that re-arms itself on every tick — and shows authority as a designed state
-rather than an error string: not asked yet, refused, watching, and paused each
-have their own sentence, and the status line carries a tone so a refusal never
-reads like a report.
-
-## Running
+Built with `Signals` so each UI section reacts only to the cells it reads, while
+storage and clipboard writes run through outbox cells. Requires
+`Grants.clipboard`.
 
 ```sh
-python3 build.py
-roc build --output=clipboard-history examples/clipboard-history/main.roc
-./clipboard-history -- --host-cap-clipboard
+gui dev examples/clipboard-history
+gui test examples/clipboard-history
 ```
 
-The grant is what lets the window read the system clipboard at all. Launched
-without it, Start capture is refused and the list says so, names the flag, and
-states that nothing was read; pressing Start again gives the same refusal rather
-than stacking a second one.
-
-## Assets
-
-`icons/` holds three vendored SVG icons; `icons/NOTICE.md` records their source,
-licence and the one edit made to each, alongside `THIRD_PARTY_LICENSES.md`.
-
-## Specifications
-
-The [specifications](specs/) exercise capture authority, refusal, bounded history and retirement.
+Shortcuts: `Ctrl+N` focuses the new-snippet field, `Ctrl+Enter` saves the
+entry, `Ctrl+F` focuses search, arrow keys navigate the list, and `Enter`
+copies the selected snippet.

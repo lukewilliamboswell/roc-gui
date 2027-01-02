@@ -128,9 +128,9 @@ def compose_notices(target, source, evidence_root, output, cache, root=ROOT):
     crates = crate_cache(evidence, cache, evidence_root)
     toolchains = json.loads((policy / "toolchains.json").read_text())
     rust = toolchains["rust"]["targets"][target]
-    zig = toolchains["zig"]
+    zig = toolchain_license_inventory.selected_toolchains(toolchains, target).get("zig")
     rust_archive = verified_download(rust["source_url"], rust["sha256"], cache / (rust["sha256"] + ".tar.xz"), rust.get("size"))
-    zig_archive = verified_download(zig["source_url"], zig["sha256"], cache / (zig["sha256"] + ".tar.xz"), zig["size"])
+    zig_archive = None if zig is None else verified_download(zig["source_url"], zig["sha256"], cache / (zig["sha256"] + ".tar.xz"), zig["size"])
     # A cross-compiled host runs one distribution's compiler and links another's
     # standard library, so the target component carries notices of its own.
     component = rust.get("target_component")

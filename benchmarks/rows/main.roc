@@ -1,124 +1,103 @@
-app [State, main] { pf: platform "../../platform/main.roc" }
+app [grants, main] { pf: platform "../../platform/main.roc" }
 
-import pf.Gui
+import pf.App
+import pf.Grants
+import pf.Tea
+import pf.TeaUi as Ui
+import Records
 
-RowState : { id : U64, value : U64 }
+## A table of records, each of which can be counted up, selected and deleted.
+## `rows-signals` is the same application written with cells.
+Model : { records : List(Records.Record), next : U64, selected : U64 }
 
-State : { next_id : U64, rows : List(RowState), selected : U64 }
+Msg : [Fill, Add, Bump(U64), BumpTenths, Select(U64), Delete(U64), SwapEnds, Clear]
 
-make_rows : U64, U64 -> List(RowState)
-make_rows = |first_id, count| {
-	var $rows = []
-	for _ in List.repeat({}, count) {
-		$rows = $rows.append({ id: first_id + $rows.len(), value: 0 })
+grants : Grants.Config
+grants = Grants.none
+
+main : Tea.Program(Model, Msg)
+main = Tea.program_boot({ storage_keys: [Records.size_key] }, { init, update, view, subscriptions: |_| Tea.no_sub() }).with_id("roc-gui.benchmarks.rows")
+
+init : App.Boot -> (Model, Tea.Cmd(Msg))
+init = |boot| (filled(1, Records.size(App.boot_storage(boot, Records.size_key))), Tea.none())
+
+filled : U64, U64 -> Model
+filled = |first, count| { records: Records.fresh(first, count), next: first + count, selected: 0 }
+
+update : Model, Msg -> (Model, Tea.Cmd(Msg))
+update = |model, msg| {
+	next = match msg {
+		# As many new records as there are now, or a hundred.
+		Fill => filled(model.next, if (model.records.is_empty()) 100 else model.records.len())
+		Add => { ..model, records: model.records.concat(Records.fresh(model.next, 1)), next: model.next + 1 }
+		Bump(id) => { ..model, records: model.records.map(|record| if (record.id == id) Records.bump(record) else record) }
+		BumpTenths => { ..model, records: model.records.map_with_index(|record, at| if (at % 10 == 0) Records.bump(record) else record) }
+		Select(selected) => { ..model, selected }
+		Delete(id) => { ..model, records: model.records.drop_if(|record| record.id == id), selected: if (model.selected == id) 0 else model.selected }
+		SwapEnds => { ..model, records: swapped(model.records) }
+		Clear => { ..model, records: [], selected: 0 }
 	}
-	$rows
+	(next, Tea.none())
 }
 
-create : U64 -> State
-create = |count| { next_id: count + 1, rows: make_rows(1, count), selected: 0 }
-
-append_rows : State, U64 -> State
-append_rows = |state, count| {
-	added = make_rows(state.next_id, count)
-	{ ..state, next_id: state.next_id + count, rows: state.rows.concat(added) }
-}
-
-update_every_tenth : State -> State
-update_every_tenth = |state| {
-	var $rows = []
-	for row in state.rows {
-		index = $rows.len()
-		next = if index % 10 == 0 {
-			{ ..row, value: row.value + 1 }
+## The second record in the place of the one before the last, and the reverse.
+swapped : List(Records.Record) -> List(Records.Record)
+swapped = |records| {
+	count = records.len()
+	if count < 4 {
+		return records
+	}
+	records.map_with_index(
+		|record, at| if at == 1 {
+			records.get(count - 2) ?? record
+		} else if at + 2 == count {
+			records.get(1) ?? record
 		} else {
-			row
-		}
-		$rows = $rows.append(next)
-	}
-	{ ..state, rows: $rows }
-}
-
-delete_row : State, U64 -> State
-delete_row = |state, id| {
-	var $rows = []
-	for row in state.rows {
-		if row.id != id {
-			$rows = $rows.append(row)
-		}
-	}
-	{
-		..state,
-		rows: $rows,
-		selected: if state.selected == id {
-			0
-		} else {
-			state.selected
+			record
 		},
-	}
-}
-
-swap_rows : State, U64, U64 -> State
-swap_rows = |state, left, right| {
-	left_row = state.rows.get(left) ?? crash "left swap row is missing"
-	right_row = state.rows.get(right) ?? crash "right swap row is missing"
-	a = state.rows.set(left, right_row) ?? crash "left swap index is missing"
-	b = a.set(right, left_row) ?? crash "right swap index is missing"
-	{ ..state, rows: b }
-}
-
-render_row : RowState -> Gui.Elem(State)
-render_row = |row| Gui.row(
-	{},
-	[
-		Gui.text("Row ${row.id.to_str()}: ${row.value.to_str()}"),
-		Gui.button({
-			caption: "Select",
-			label: "Select row ${row.id.to_str()}",
-			on_press: |state, _| if state.selected == row.id {
-				Gui.Action.none()
-			} else {
-				Gui.Action.update({ ..state, selected: row.id })
-			},
-		}),
-		Gui.button({
-			caption: "Delete",
-			label: "Delete row ${row.id.to_str()}",
-			on_press: |state, _| Gui.Action.update(delete_row(state, row.id)),
-		}),
-	],
-)
-
-render : State -> Gui.Elem(State)
-render = |state| {
-	var $rendered = []
-	for row in state.rows {
-		$rendered = $rendered.append(render_row(row))
-	}
-	Gui.col(
-		{},
-		[
-			Gui.row(
-				{},
-				[
-					Gui.button({ caption: "Create 100", label: "Create 100 rows", on_press: |_, _| Gui.Action.update(create(100)) }),
-					Gui.button({ caption: "Create 1,000", label: "Create 1,000 rows", on_press: |_, _| Gui.Action.update(create(1000)) }),
-					Gui.button({ caption: "Create 10,000", label: "Create 10,000 rows", on_press: |_, _| Gui.Action.update(create(10000)) }),
-					Gui.button({ caption: "Create 100,000", label: "Create 100,000 rows", on_press: |_, _| Gui.Action.update(create(100000)) }),
-					Gui.button({ caption: "Append 1,000", label: "Append 1,000 rows", on_press: |value, _| Gui.Action.update(append_rows(value, 1000)) }),
-					Gui.button({ caption: "Update every tenth", label: "Update every tenth row", on_press: |value, _| Gui.Action.update(update_every_tenth(value)) }),
-					Gui.button({ caption: "Swap", label: "Swap rows 2 and 999", on_press: |value, _| Gui.Action.update(swap_rows(value, 1, 998)) }),
-					Gui.button({ caption: "Swap small", label: "Swap rows 2 and 99", on_press: |value, _| Gui.Action.update(swap_rows(value, 1, 98)) }),
-					Gui.button({ caption: "Swap far", label: "Swap rows 2 and 9999", on_press: |value, _| Gui.Action.update(swap_rows(value, 1, 9998)) }),
-					Gui.button({ caption: "Clear", label: "Clear rows", on_press: |value, _| Gui.Action.update({ ..value, rows: [], selected: 0 }) }),
-				],
-			),
-			Gui.text("Rows: ${state.rows.len().to_str()}"),
-			Gui.text("Selection: ${state.selected.to_str()}"),
-			Gui.col({}, $rendered),
-		],
 	)
 }
 
-main : Gui.Program(State)
-main = Gui.run({ init: |_access| { next_id: 1, rows: [], selected: 0 }, render })
+view : Model -> Tea.View(Msg)
+view = |{ records, selected, .. }|
+	Ui.window(
+		{ title: "Records", width: Records.window.width, height: Records.window.height, style: Records.page },
+		[
+			Ui.row(
+				{ label: "Actions" },
+				[
+					Ui.button("Fill", { on_press: Fill }),
+					Ui.button("Add", { on_press: Add }),
+					Ui.button("Count every tenth", { on_press: BumpTenths }),
+					Ui.button("Swap ends", { on_press: SwapEnds }),
+					Ui.button("Clear", { on_press: Clear }),
+				],
+			),
+			Ui.row(
+				{ style: { justify: Between } },
+				[
+					Ui.text(Records.total(records.len()), {}),
+					Ui.text(Records.selection(selected), { style: Records.quiet }),
+				],
+			),
+			Ui.list(
+				{ label: "Records", row_height: 36, style: Records.table },
+				records.map(|record| row(record, record.id == selected)),
+			),
+		],
+	)
+
+row : Records.Record, Bool -> Tea.View(Msg)
+row = |record, selected| {
+	name = Records.name(record)
+	Ui.row(
+		{ key: Key(record.id.to_str()), style: Records.row(selected) },
+		[
+			Ui.text(name, { style: Records.cell }),
+			Ui.text(record.count.to_str(), { style: Records.number }),
+			Ui.button("Count", { label: "Count ${name}", on_press: Bump(record.id), style: Records.small }),
+			Ui.button("Select", { label: "Select ${name}", on_press: Select(record.id), style: Records.small }),
+			Ui.button("Delete", { label: "Delete ${name}", on_press: Delete(record.id), style: Records.small }),
+		],
+	)
+}

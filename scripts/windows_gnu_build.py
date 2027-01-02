@@ -3,12 +3,15 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
 import zipfile
+
+from host_build_identity import RUST
 
 ROOT = Path(__file__).resolve().parents[1]
 TRIPLE = "x86_64-pc-windows-gnullvm"
@@ -20,10 +23,11 @@ SDK = "10.0.26100.0"
 FXC_SHA = "3c1d8f3aa0d1c970732f14d61d3a4b5dfa8ca4b7c81d567643f39f6cef412010"
 COMPILER_SHA = "8d48f0096f75c46d9c2180ed0fb12c1cb8124b3f3cc6e1262538819cbb23404c"
 SIGNER = "B835FC295FFB94EA2FCA23B0E9C1EDA3FBA4E07D"
-ZIG_URL = "https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip"
-ZIG_SHA = "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"
-ZIG_SIZE = 97217739
-ZIG_DIRECTORY = "zig-x86_64-windows-0.16.0"
+ZIG_VERSION = "0.17.1"
+ZIG_DIRECTORY = f"zig-x86_64-windows-{ZIG_VERSION}"
+ZIG_URL = f"https://ziglang.org/download/{ZIG_VERSION}/{ZIG_DIRECTORY}.zip"
+ZIG_SHA = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+ZIG_SIZE = 100343666
 
 
 def identity(path):
@@ -68,6 +72,15 @@ def cargo_messages(path):
             yield json.loads(line)
 
 
+def shader_outputs(path):
+    """What GPUI's Direct3D renderer compiled its shaders into. Cargo names the
+    folder of that build script in its messages."""
+    return [file for message in cargo_messages(path)
+            if message.get("reason") == "build-script-executed"
+            and re.search(r"[/#]gpui_renderer_d3d11[@#]", message["package_id"])
+            for file in sorted(Path(message["out_dir"]).iterdir()) if file.is_file()]
+
+
 def native_link(path):
     """Return the native libraries rustc named for the host and the build
     scripts' search paths, from a build's Cargo messages, in rustc's order."""
@@ -110,15 +123,15 @@ def missing_prerequisites(which=shutil.which, exists=None, environ=None, output=
             if not exists(sdk / tool):
                 missing.append(f"{sdk / tool}: the Windows SDK {SDK} shader compiler pair")
     if which("rustup") is None:
-        missing.append("rustup on PATH: the build pins the 1.98.1 toolchain through it")
+        missing.append(f"rustup on PATH: the build pins the {RUST} toolchain through it")
     else:
         toolchains = output(["rustup", "toolchain", "list"])
-        if not any(line.startswith("1.98.1-x86_64-pc-windows-msvc") for line in toolchains.splitlines()):
-            missing.append("the 1.98.1-x86_64-pc-windows-msvc toolchain: `rustup toolchain install 1.98.1`")
+        if not any(line.startswith(f"{RUST}-x86_64-pc-windows-msvc") for line in toolchains.splitlines()):
+            missing.append(f"the {RUST}-x86_64-pc-windows-msvc toolchain: `rustup toolchain install {RUST}`")
         else:
-            targets = output(["rustup", "target", "list", "--installed", "--toolchain", "1.98.1"])
+            targets = output(["rustup", "target", "list", "--installed", "--toolchain", RUST])
             if TRIPLE not in targets.split():
-                missing.append(f"the {TRIPLE} target: `rustup target add --toolchain 1.98.1 {TRIPLE}`")
+                missing.append(f"the {TRIPLE} target: `rustup target add --toolchain {RUST} {TRIPLE}`")
     if which("gh") is None:
         missing.append("the GitHub CLI (`gh`), authenticated: the signed dependency releases "
                        "are downloaded through it")
@@ -209,7 +222,7 @@ def zig_toolchain(tool_dir):
     with zipfile.ZipFile(archive) as source:
         source.extractall(tool_dir)
     zig = tool_dir / ZIG_DIRECTORY / "zig.exe"
-    if subprocess.check_output([str(zig), "version"], text=True).strip() != "0.16.0":
+    if subprocess.check_output([str(zig), "version"], text=True).strip() != ZIG_VERSION:
         raise ValueError("Zig toolchain version mismatch")
     return zig
 
@@ -221,7 +234,7 @@ def cargo_environment(tool_dir, zig, fxc, cargo_target):
     # beside this build keeps the build directory's own name in the archive
     # rather than whoever ran it.
     cache = Path(tool_dir).parent / "zig-cache"
-    env.update(RUSTUP_TOOLCHAIN="1.98.1", CARGO_TARGET_DIR=str(cargo_target),
+    env.update(RUSTUP_TOOLCHAIN=RUST, CARGO_TARGET_DIR=str(cargo_target),
                GPUI_FXC_PATH=str(fxc), ROC_GUI_WINDOWS_ZIG=str(zig),
                ZIG_LOCAL_CACHE_DIR=str(cache), ZIG_GLOBAL_CACHE_DIR=str(cache))
     for variable, mode in (("CC", "cc"), ("CXX", "c++"), ("AR", "ar")):
@@ -262,8 +275,8 @@ def execute(output, *, jobs=2, cargo_target=None, debug=False, extra_env=None):
     env.update(extra_env or {})
     versions = {"rustc": subprocess.check_output(["rustc", "-vV"], env=env, text=True),
                 "cargo": subprocess.check_output(["cargo", "-V"], env=env, text=True),
-                "zig": "0.16.0"}
-    if "release: 1.98.1\n" not in versions["rustc"]:
+                "zig": ZIG_VERSION}
+    if f"release: {RUST}\n" not in versions["rustc"]:
         raise ValueError("Rust toolchain version mismatch")
     # rustc reports the native libraries the static library leaves to the
     # final link; the Windows import library is derived from them.
@@ -286,12 +299,9 @@ def execute(output, *, jobs=2, cargo_target=None, debug=False, extra_env=None):
                    cwd=ROOT / "crates/host/windows", check=True)
     shaders = output / "shaders"
     shaders.mkdir()
-    # gpui_windows owns the build script that compiles the HLSL shaders.
-    for directory in (cargo_target / TRIPLE / profile / "build").glob("gpui_windows-*/out"):
-        for path in directory.iterdir():
-            if path.is_file():
-                shutil.copyfile(path, shaders / (directory.parent.name + "-" + path.name))
-    if not debug and not list(shaders.glob("*-shaders_bytes.rs")):
+    for path in shader_outputs(output / "cargo.jsonl"):
+        shutil.copyfile(path, shaders / path.name)
+    if not debug and not list(shaders.glob("*.cso")):
         raise ValueError("optimized GPUI shader evidence missing")
     receipt = {"schema_version": 1, "target": "x64mingw", "rust_target": TRIPLE, "profile": profile,
                "versions": versions, "zig_archive_sha256": ZIG_SHA, "tools": inventory,

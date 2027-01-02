@@ -1,0 +1,431 @@
+[#wire-protocol]
+= The wire protocol
+
+The application and host communicate across a narrow binary boundary. The
+application emits command batches that build and mutate a retained node tree,
+and the host delivers encoded events back. Only raw byte buffers and
+reference-counted resource handles cross the boundary.
+
+The host does not know which frontend built the application: `Tea` and
+`Signals` compile to the same `Program` interface and produce identical node
+trees for identical UIs. See <<how-roc-gui-works>> for the surrounding
+architecture.
+
+== Turn lifecycle
+
+Each turn begins with one host event and produces one command batch:
+
+. The user clicks an element. GPUI resolves the target, and `crates/view` looks
+  up the node's `click` listener.
+. The host calls `roc_engine_event` with the node ID, handler ID, and encoded
+  payload.
+. Roc returns a command batch, which the host decodes and applies to the node
+  tree.
+. `crates/view` ingests the changed nodes, starts any requested effects, and
+  paints the next frame.
+
+Turns run sequentially on the UI thread. On each call, the host passes back the
+previous turn's command and work buffers so steady-state turns reuse existing
+allocations.
+
+== Command batches
+
+A batch begins with a 1-byte flags field followed by packed little-endian
+commands. Bit 0 (`flags = 1`) indicates that the final command in the batch is
+a page `TRANSITION`; no other batch may contain `TRANSITION`.
+
+Base opcodes follow protocol 28 of `roc-signals` (specified in Appendix B of
+its `design.md`). Roc GUI adds one opcode:
+
+[cols="1,2,4",options="header"]
+|===
+| Opcode | Fields | Behavior
+
+| 38 `UNLISTEN`
+| `node:u32 event:str`
+| Removes the node's listener for `event` without removing the node. No-op if
+no matching listener is attached.
+|===
+
+Because the host owns a native retained tree rather than a browser DOM, a few
+protocol-28 fields are restricted:
+
+* Element tag names are plain strings with namespace `0` and empty prefix.
+  Attributes use namespace `0` or XML namespace `3`. Template and row
+  containers always use namespace `0`.
+* Dynamic properties map to specific attributes: `1` = `value`, `2` =
+  `checked`, `3` = `pointer-zone`, `4` = `keymap-down`, and `5` = `keymap-up`.
+  All other browser-specific property IDs are rejected.
+* Template rows may assign a bound name to an element as a `REF` target. Bound
+  names and node IDs share one integer namespace; `0xffffffff` is reserved.
+
+=== Node placement and identity
+
+Insertion commands specify a parent node ID and a `before` sibling ID. When
+`before` is non-zero, it determines the insertion point and the engine may pass
+`0` for the parent. When both are `0`, the node appends to the root.
+
+Node IDs identify reusable slots: after `REMOVE`, the application may reuse a
+slot ID for a new node. To prevent stale state from leaking across reuses, the
+host assigns every created node a monotonic internal key that is never reused.
+Focus, layout cache, and accessibility state attach to that key.
+
+`REMOVE` deletes a node and its entire subtree. `RELEASE` leaves the node and
+its slot intact but detaches document-level key listeners owned by the node or
+its template row.
+
+=== Templates and rows
+
+A template defines a reusable subtree containing typed holes. `INST`
+instantiates a row from a template ID. Redefining a template affects only
+future instantiations; existing rows keep the definition they were created
+with. Hole values follow in declaration order, each typed as text, attribute,
+property, listener, node ID, or bound name. The host validates the entire row
+before inserting any part of it into the tree.
+
+=== Protocol limits
+
+[cols="2,1",options="header"]
+|===
+| Resource | Maximum
+
+| Total nodes in tree | 1,048,576
+| Tree nesting depth (including rows) | 256
+| Expanded template bytes across all rows | 256 MiB
+| Queued deferred tasks | 4,096
+| Request IDs and tickets | 1 to 9,007,199,254,740,991
+|===
+
+Every element count in a batch is bounds-checked against remaining input bytes
+before allocating memory.
+
+== Event listeners
+
+`LISTEN` binds an event name, payload kind, and policy bitmask to a node.
+Requesting a payload kind incompatible with the event name is a contract error.
+
+[cols="1,1,3,4",options="header"]
+|===
+| Kind | Name | Allowed events | Payload layout
+
+| 0 | Tap | Any except key events | Empty (used by `Tea` when no payload is needed)
+| 1 | Text | Any except key events | Raw UTF-8 text (no length prefix)
+| 2 | Files | `change`, `drop`, `paste`
+| `count:u32 refused:u32`, followed by `size:u64 name:str mime:str` per file or
+`name:str` per folder. Matching handles pass alongside in order.
+| 3 | Pointer | `pointerdown`, `pointermove`, `pointerup`, `pointercancel`
+| `id:u32 device:u8 button:u8 buttons:u16 modifiers:u8 primary:u8 zone:u8`. If
+`zone == 1`, followed by `x:u16 y:u16 name:str` (coordinates in ten-thousandths
+of zone size).
+| 4 | Key | `keydown`, `keyup`
+| `flags:u8 key:str code:str`, followed by matched chord `modifiers:u8 key:str`
+| 5 | Bool | `change`, `close`, `toggle` | `on:u8`
+| 6 | Scroll | `scroll` | `top:u32 left:u32`
+| 7 | Size | `size` | `width:u32 height:u32`
+| 8 | Seen | `seen` | `in-view:u8 thousandths:u16`
+| 9 | Paste | `paste` | `0` followed by text, or `1` alone if payload exceeds limit
+| 10 | Click | `click`
+| `modifiers:u8 link:u8`. If `link == 1`, followed by `href:str target:str download:u8`.
+|===
+
+For key and click events, modifier bits are `1` Ctrl, `2` Alt, `4` Shift, and
+`8` Meta (Command/Windows). Key flags add `16` for auto-repeat and `32` during
+IME composition; matched chords add `16` for the platform primary modifier.
+Pointer events use a distinct modifier layout: `1` Shift, `2` Ctrl, `4` Alt,
+and `8` Meta.
+
+[cols="1,1,3,3",options="header"]
+|===
+| Bit | Name | Effect | Valid for
+
+| 1 | Prevent | Suppress default host handling | Kinds 0–3, 5, 9, 10
+| 2 | Stop | Stop propagation to ancestor nodes | Kinds 0–3, 5, 9, 10, and keys
+| 4 | Capture | Capture pointer until release | `pointerdown`
+| 8 | Paced | Coalesce to latest value per frame | `pointermove`; required on
+`scroll`, `size`, and `seen`
+| 16 | Document | Listen window-wide regardless of focus | Keys
+| 32 | Ahead | Report visibility one viewport early | `seen`
+| 64 | Edited | Treat transmitted text as the control's live value | Text
+|===
+
+Key listeners require a keymap property (`keymap-down` or `keymap-up`) listing
+which chords match and whether matched keys are suppressed from default host
+handling.
+
+== Service requests and responses
+
+`SERVICE_FX` dispatches a request immediately. `SERVICE_WAIT` allocates a
+request ticket to be sent later via `SERVICE_SEND` or discarded via
+`SERVICE_DROP`. `CANCEL` aborts an active request, and `SERVICE_CMD` fires a
+one-way command expecting no reply.
+
+Responses encode as `32:u8 last:u8 tag:u16 handles:u32 length:u32 body`. A
+frame with `last = 1` closes the request. Requests specifying a progress
+interval (16 ms minimum) may also receive non-final progress frames (`tag = 26`,
+`last = 0`) with body `direction:u8 done:u64 known:u8 total:u64` (`direction`:
+`1` upload, `2` download).
+
+When multiple responses are ready, the host delivers them all in one turn by
+calling `roc_engine_collect` for each response and `roc_engine_settle` once, so
+the view updates once.
+
+== Contract errors and crashes
+
+The host validates every decoded byte. An unknown opcode, element tag,
+attribute, event, or style value terminates the session immediately with a
+diagnostic naming the invalid item. Invalid commands are never skipped silently
+because rendering partial state would mislead the user.
+
+A rejected command does not execute, though earlier commands in the same batch
+have already mutated the tree. Because the tree no longer matches any state the
+application described, the host tears down the session: it clears the tree,
+drops pending effects and deferred tasks, and returns the same error on any
+subsequent call. Validation failures in `crates/view` trigger the same
+teardown, leaving stale view keys pointing to empty nodes.
+
+If Roc itself crashes, no batch is returned. The previous tree remains intact
+and readable, and the session closes.
+
+Desktop binaries print the error message and exit with code 70 (compared to
+exit code 1 for specification failures and exit code 2 for invalid CLI
+arguments or unsupported grants). Browser builds display the error message in
+an alert banner and stop delivering events.
+
+== Startup and boot sections
+
+At launch, the host reads the application's declarations, seals its `grants`,
+and mounts it with ordered boot sections (`tag:u8 length:u32 body`, in
+ascending tag order):
+
+[cols="1,2,1,2",options="header"]
+|===
+| Tag | Section | Tag | Section
+
+| 1 | Location (path, query, fragment) | 8 | Random seed
+| 2 | Declared local storage keys | 9 | Preferred languages (1–16, max 64 B each)
+| 3 | Online flag | 10 | Time zone
+| 4 | Visibility flag | 11 | Declared session storage keys
+| 5 | Locale / region formatting | 12 | Declared environment variables
+| 6 | Declared media queries | 13 | Mount root
+| 7 | Wall clock time | 14 | Startup profile
+|===
+
+Declarations may also include section 15 (empty marker indicating registered
+worker tasks) and section 16 (application identifier: at least two
+dot-separated segments of lowercase letters, digits, and hyphens, up to 128
+bytes). Persistent storage lives under `roc-gui/<identifier>` in the OS
+app-data directory on desktop, or as a key prefix in browser `localStorage`.
+Attempting persistent storage without declaring an identifier exits with a
+contract error.
+
+Applications receive only the storage keys and environment variables they
+declare. Specification runs supply deterministic boot values so runs repeat
+identically.
+
+Runtime environment snapshots include sections 1–11; environment variables,
+mount root, and startup profile stay fixed from boot.
+
+=== Pre-rendered startup catalog
+
+An application declaring a fixed catalog of startup paths mounts in three
+phases:
+
+. The host mounts with neutral boot facts and the target path in section 14.
+  The initial batch begins with `STARTUP`, ends with `STARTUP_ACK`, and builds
+  the initial page.
+. The host sends event `[254]` to node `0xffffffff`, and the application replies
+  with a batch ending in `STARTUP_COMPLETE`.
+. Normal event delivery begins, and the application may request a live
+  environment snapshot.
+
+=== Deferred tasks
+
+`OPPORTUNITY` schedules or cancels an idle callback. The host delivers deferred
+tasks oldest-first, one per turn, by sending `[255]` followed by
+`generation:u64` to node `0xffffffff`.
+
+[#vocabulary]
+== Element vocabulary
+
+`TeaUi` and `SignalsUi` expose identical builders and emit identical elements.
+Controls take their subject first and props second; containers take props first
+and children last. See `examples/gallery-tea` and `examples/gallery-signals`
+for every element.
+
+Wire element tags prefix the hyphenated builder name with `gui-` (for example,
+`text_field` becomes `gui-text-field`). Attributes equal to their defaults are
+omitted from the wire.
+
+[cols="2,4,2",options="header"]
+|===
+| Builder | Attributes | Events
+
+| `window` | `title`, `open-width`, `open-height`, `appearance` |
+| `column`, `row`, `stack` | `label`, `tooltip` | `pointer`, `inside`, `size`
+| `scroll` | `label`, `axis` |
+| `split`
+| `label`, `size`, `min`, `max`, `step`, `axis`, `pane`, `collapsible`,
+`collapsed`
+| `resize`
+| `divider`, `spacer` | |
+| `list` | `label`, `start`, `count`, `row-height`, `reveal` | `window`
+| `popover` | `label`, `show`, `placement` | `close`
+| `dialog` | `label` | `close`
+| `text`, `rich_text` | `tooltip` |
+| `button`, `content_button` | `label`, `tooltip`, `enabled`, `pressed` | `click`
+| `text_field`, `text_area`
+| `value`, `label`, `placeholder`, `enabled`, `read-only`, `tooltip`
+| `input`, plus `submit` (`text_field`)
+| `checkbox`, `switch` | `checked`, `label`, `enabled`, `tooltip` | `change`
+| `slider`
+| `value`, `min`, `max`, `step`, `label`, `enabled`, `tooltip`
+| `change`
+| `select` | `value`, `label`, `placeholder`, `enabled`, `tooltip` | `change`
+| `tabs` | `value`, `label` | `change`, `close`
+| `menu` | `caption`, `label`, `enabled`, `tooltip` |
+| `menu_item` | `enabled` | `click`
+| `image` | `source`, `label`, `fit`, `grayscale`, `tooltip` |
+| `canvas` | `label` | `pointer`, `hover`, `wheel`, `size`
+| `shortcut` | `keymap-down` | `keydown`
+| `drop_zone` | `label`, `filters`, `folders` | `drop`
+| `paste_files` | `filters`, `folders` | `paste`
+|===
+
+Child-only elements are valid only inside their owning parent:
+
+* `gui-span` inside `gui-text` (from `rich_text`)
+* `gui-option` (with `value`) inside `gui-select`
+* `gui-tab` (with `value` and `closable`) inside `gui-tabs`
+* `gui-shape` (with `draw`, `key`, `label`, `text`, `fill`, `stroke`,
+  `stroke-width`) inside `gui-canvas`
+
+`crates/view/src/vocabulary.rs` defines the authoritative host table of allowed
+tags, attribute enums, child constraints, and accessibility roles.
+
+=== Accessible names and host-local state
+
+`label` supplies the accessible name for screen readers and test locators;
+otherwise, the element's displayed text is used. The host reports checked,
+pressed, disabled, expanded, and current value states to assistive technology.
+
+Controls are application-driven: user input requests a new value via events,
+and the view displays what Roc sets. The host stores only transient interaction
+state that applications do not need to manage: open select/menu popups, scroll
+offsets, and text cursor, selection, and undo history.
+
+Text fields echo typed characters locally while sending the full updated text
+in `input`. If Roc writes back a modified value, the field adopts it and keeps
+the cursor position. Active IME compositions stay local until committed.
+
+=== Keyboard navigation
+
+Tab and Shift+Tab move focus in document order. Once keyboard navigation
+begins, the focused control renders a focus ring using `focus-color`; text
+fields always show focus indication.
+
+[cols="1,3",options="header"]
+|===
+| Control | Keys
+
+| Button, checkbox, switch | Enter or Space
+| Slider, split | Arrow keys step; Home/End jump to bounds; Enter toggles a
+collapsible split pane
+| Select, menu | Enter, Space, or Down opens; Arrows move; Enter selects; Escape
+closes
+| Tabs | Arrow keys, Home, End
+| Scroll, list | Arrow keys, Page Up, Page Down, Home, End
+| Dialog, popover | Escape fires `close`
+|===
+
+Dialogs trap focus and keyboard shortcuts while open and restore focus on
+close. `shortcut` elements capture matching keys globally before scroll views
+or lists handle them (allowing arrow-key list navigation), except that
+unmodified printable characters still go to a focused text field.
+
+=== File drop and paste
+
+`drop_zone` highlights while files hover over it and emits `drop` on release.
+`paste_files` listens globally for pasted file lists (if multiple exist, the
+last mounted one receives the paste; an open dialog restricts delivery to its
+own `paste_files`). Plain text pastes still route to focused text inputs.
+
+Both require `Grants.files` and fail validation if mounted without it. The host
+opens dropped or pasted entries through the same handle mechanism as native
+dialogs—never exposing raw paths. `filters` lists accepted types one per line,
+`folders` opts into accepting directories, and rejected entries are counted in
+the event payload.
+
+=== Virtualized lists
+
+`list` constructs GPUI elements only for visible rows plus a small overscan
+margin. Rows may vary in height; `row-height` provides the estimated height for
+unmeasured rows.
+
+For windowed lists, `count` gives total logical rows and `start` gives the
+index of the first provided child. As scrolling approaches a loaded boundary,
+the host emits `window` with the requested `start` and `count`. Insertions or
+removals above the viewport anchor to the top visible row so the viewport does
+not jump.
+
+=== Text-encoded event payloads
+
+Events carrying structured data beyond a simple tap use whitespace-delimited
+text payloads parsed into typed values by `Input.roc`:
+
+[cols="1,3",options="header"]
+|===
+| Event | Format
+
+| `pointer` | `down` / `move` / `up` / `cancel`, `x`, `y`, optional hit shape `key`
+| `hover` | `over`, `x`, `y`, optional shape `key`; or `left`
+| `wheel` | `x`, `y`, horizontal delta, vertical delta, optional shape `key`
+| `inside`, checkbox/switch `change` | `true` or `false`
+| Other `change` events | Numeric value or option `value`
+| `resize` | Pixel size plus `open` or `folded`
+| `window` | `start` and `count`
+| Tabs `close` | Tab `value`
+|===
+
+Coordinates are integer pixels relative to the element's top-left corner.
+
+=== Style encoding
+
+Every box element accepts the attributes listed in `Style.names`. Lengths
+encode as pixel integers or `fill`. Colors encode as `#rrggbb` or
+`#rrggbb/#rrggbb` (light/dark pair). Layout follows flexbox: fixed-size items
+hold their dimension, while `fill` or `grow` items may shrink below content
+size.
+
+Controls and panels start with host default chrome that individual style
+attributes override; `plain` removes all default chrome. In `Signals`, `style`
+is static and `restyle` diffs individual style properties so only changed
+attributes cross the wire.
+
+Window appearance follows the OS theme unless overridden by `appearance`, which
+selects the active branch of adaptive color pairs and control styling. Media
+queries for `(prefers-color-scheme: dark)` continue to report the OS
+preference.
+
+=== Paint isolation
+
+Any container whose size is fully determined by its parent and style (not its
+content) renders as an independent view boundary, so changes inside it lay out
+and repaint without invalidating surrounding elements.
+
+=== Adding a new element
+
+. Add matching builders to `TeaUi` and `SignalsUi` (`roc test scripts/src/Parity.roc` enforces parity).
+. Register the tag, attributes, child rules, and role in `crates/view/src/vocabulary.rs`.
+. Implement rendering and input handling in `crates/view`.
+. Add the element to both gallery examples along with a specification exercising it.
+
+== Unified view for windows and tests
+
+Windowed runs and headless runs instantiate the same GPUI view over the same
+node tree and receive input through platform events. Specification clicks
+locate the element by role and name, compute the center of its visible,
+unobscured region (excluding scrollbars), and dispatch real pointer events
+there—so covered or scrolled-out elements fail just as they would for a user.
+
+Offscreen screenshots re-render the live tree in an offscreen window; transient
+window-only state such as cursor hover position is not included.

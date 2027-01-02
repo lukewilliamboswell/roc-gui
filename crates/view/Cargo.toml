@@ -1,0 +1,17 @@
+[package]
+name = "roc-gui-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+roc-gui-observe.workspace = true
+roc-gui-wire.workspace = true
+unicode-segmentation = "1.12"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+roc-gui-wire = { workspace = true, features = ["build"] }
+gpui_platform = { workspace = true, features = ["test-support"] }

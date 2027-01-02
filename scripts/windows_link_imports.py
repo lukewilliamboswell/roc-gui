@@ -43,6 +43,9 @@ APPLICATION_PREFIX = "roc_"
 # from nightly-2026-10-20 its allocator calls NtAllocateVirtualMemory and
 # NtFreeVirtualMemory in ntdll.
 APPLICATION_ABI = ("kernel32", "ntdll")
+# Libraries that MinGW has under the name of their DLL alone. Rust's standard
+# library links this one for `WaitOnAddress`.
+MINGW_NAMES = {"synchronization": "api-ms-win-core-synch-l1-2-0"}
 IMPORT_CODE, IMPORT_DATA = 0, 1
 # Archive index and name-table members, which are not objects.
 SPECIAL_MEMBERS = frozenset({"/", "//", "/SYM64/", "/<ECSYMBOLS>/"})
@@ -122,14 +125,14 @@ def link_closure(roots, archives):
     `roots` are always linked. `archives` are searched repeatedly, in order,
     until no member defines a symbol that is still undefined.
     """
-    defined, undefined, imports, taken = set(), set(), [], set()
+    defined, wanted, imports, taken = set(), set(), [], set()
 
     def add(member):
+        defined.update(member[1])
+        wanted.difference_update(member[1])
         if member[0] == "object":
-            defined.update(member[1])
-            undefined.update(member[2])
+            wanted.update(member[2] - defined)
         else:
-            defined.update(member[1])
             imports.append(member[2])
 
     for member in roots:
@@ -139,11 +142,11 @@ def link_closure(roots, archives):
         progress = False
         for archive, contents in enumerate(archives):
             for index, member in enumerate(contents):
-                if (archive, index) not in taken and member[1] & (undefined - defined):
+                if (archive, index) not in taken and not wanted.isdisjoint(member[1]):
                     taken.add((archive, index))
                     add(member)
                     progress = True
-    return imports, undefined - defined
+    return imports, wanted
 
 
 def provider_imports(libraries):
@@ -169,11 +172,11 @@ def system_libraries(zig, names, work):
     cache = work / "zig-cache"
     environment = {"ZIG_GLOBAL_CACHE_DIR": str(cache), "ZIG_LOCAL_CACHE_DIR": str(cache)}
     subprocess.run([str(zig), "cc", "-target", "x86_64-windows-gnu", "-mcpu=baseline", str(source),
-                    *("-l" + name for name in names), "-o", str(work / "probe.exe")],
+                    *("-l" + MINGW_NAMES.get(name, name) for name in names), "-o", str(work / "probe.exe")],
                    env=dict(os.environ, **environment), check=True, capture_output=True)
     found = {}
     for name in names:
-        libraries = sorted(cache.rglob(name + ".lib"))
+        libraries = sorted(cache.rglob(MINGW_NAMES.get(name, name) + ".lib"))
         if len(libraries) != 1:
             raise ValueError("Zig produced no single import library for " + name)
         found[name] = libraries[0]
@@ -319,7 +322,7 @@ def derive(host, runtime, native, search, zig, output):
 RUNTIME_ARCHIVES = ("libmingw32.lib", "zigc.lib", "compiler_rt.lib", "unwind.lib", "ubsan_rt.lib")
 
 
-def prepare(raw_host, messages, runtime, zig, output):
+def prepare(raw_host, messages, runtime, zig, output, *, is_local=False):
     """Separate the host's own import members and derive the import library.
 
     Writes `libhost.a`, `windows-imports.lib`, and `windows-imports.def` into
@@ -335,7 +338,7 @@ def prepare(raw_host, messages, runtime, zig, output):
     # Prebuilt Rust libraries carry DWARF even when our release profile has
     # debug disabled. Roc's fast development linker can leave PE section
     # gaps when moving that DWARF (roc-lang/roc#13338).
-    stripped = strip_debug(host, "x64mingw", ROOT)
+    stripped = strip_debug(host, "x64mingw", ROOT, is_local=is_local)
     archive = receipt["archives"][host.name]
     strip = stripped["archives"][host.name]
     if strip["input"] != archive["output"]:

@@ -58,12 +58,14 @@ def distribution_notices(archive, recipe):
 def selected_toolchains(recipe, target):
     """Keep the compiler-host and cross-target standard library pins distinct."""
     rust = recipe["rust"]["targets"][target]
-    selected = {"rust": rust, "zig": recipe["zig"]}
-    if target == "x64mingw":
-        if (rust.get("compiler_host") != "x86_64-pc-windows-msvc"
-                or rust.get("rust_target") != "x86_64-pc-windows-gnullvm"
+    # Nothing of Zig is in the modules of a web page.
+    selected = {"rust": rust} if target == "wasm32" else {"rust": rust, "zig": recipe["zig"]}
+    cross = {"x64mingw": ("x86_64-pc-windows-msvc", "x86_64-pc-windows-gnullvm"),
+             "wasm32": ("x86_64-unknown-linux-gnu", "wasm32-unknown-unknown")}
+    if target in cross:
+        if ((rust.get("compiler_host"), rust.get("rust_target")) != cross[target]
                 or "target_component" not in rust):
-            raise ValueError("GNU runtime notices require explicit compiler-host and target component identities")
+            raise ValueError("runtime notices of a cross-compiled target require explicit compiler-host and target component identities")
         selected["rust-target"] = rust["target_component"]
     return selected
 
@@ -85,6 +87,8 @@ def collect(recipe_path, target, rust_archive, zig_archive, destination, rust_ta
         raise ValueError("unsafe toolchain version")
     selected = selected_toolchains(recipe, target)
     archives = {"rust": rust_archive, "zig": zig_archive}
+    if ("zig" in selected) != (zig_archive is not None):
+        raise ValueError("missing or unexpected Zig source archive")
     if "rust-target" in selected:
         if rust_target_archive is None:
             raise ValueError("missing pinned Rust target standard-library component")
@@ -95,8 +99,8 @@ def collect(recipe_path, target, rust_archive, zig_archive, destination, rust_ta
     # Original Zig sources preserve notices embedded in standard-library and
     # compiler-runtime files, including components not covered by its root MIT
     # license. A source archive is not a claim that every component was linked.
-    zig_sources = zig_archive.read_bytes()
-    if hashlib.sha256(zig_sources).hexdigest() != selected["zig"]["sha256"]:
+    zig_sources = zig_archive.read_bytes() if zig_archive is not None else None
+    if zig_sources is not None and hashlib.sha256(zig_sources).hexdigest() != selected["zig"]["sha256"]:
         raise ValueError("Zig source archive changed during collection")
     destination.parent.mkdir(parents=True, exist_ok=True)
     result = {"schema_version": 1, "target": target,
@@ -115,10 +119,11 @@ def collect(recipe_path, target, rust_archive, zig_archive, destination, rust_ta
                 output.parent.mkdir(parents=True, exist_ok=True)
                 output.write_bytes(data)
                 result["files"][relative] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
-        relative = "sources/zig-" + recipe["zig"]["version"] + ".tar.xz"
-        (stage / relative).parent.mkdir()
-        (stage / relative).write_bytes(zig_sources)
-        result["files"][relative] = {"sha256": selected["zig"]["sha256"], "size": len(zig_sources)}
+        if zig_sources is not None:
+            relative = "sources/zig-" + recipe["zig"]["version"] + ".tar.xz"
+            (stage / relative).parent.mkdir()
+            (stage / relative).write_bytes(zig_sources)
+            result["files"][relative] = {"sha256": selected["zig"]["sha256"], "size": len(zig_sources)}
         (stage / "inventory.json").write_text(json.dumps(result, indent=2) + "\n")
         stage.rename(destination)
     return result
@@ -128,10 +133,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recipe", type=Path, default=Path(__file__).resolve().parents[1] /
                         "dependencies/gui-host-notices/toolchains.json")
-    parser.add_argument("--target", choices=("x64glibc", "arm64mac", "x64win", "x64mingw"), required=True)
+    parser.add_argument("--target", choices=("x64glibc", "arm64mac", "x64mingw", "wasm32"), required=True)
     parser.add_argument("--rust-archive", type=Path, required=True)
     parser.add_argument("--rust-target-archive", type=Path)
-    parser.add_argument("--zig-source-archive", type=Path, required=True)
+    parser.add_argument("--zig-source-archive", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     collect(args.recipe, args.target, args.rust_archive, args.zig_source_archive, args.output, args.rust_target_archive)

@@ -1,19 +1,26 @@
-; A setting's name no longer carries its category on the front, so a search has
-; to reach the category and the summary as well as the name. Searching
-; "Privacy" finds the three Privacy settings by their category; searching a word
-; that appears only in a summary finds the one setting it describes.
-(test "search the settings catalogue"
-  (grants
-    (app-data "app-data-fixture/default"))
+(test "a search finds settings of every section"
   (steps
-    (expect-visible (role virtual-list :name "Matching settings"))
-    (expect-visible (role column :name "Setting Color theme"))
-    (replace-text (role textbox :name "Search settings") "Privacy")
-    (expect-visible (text "3 of the settings match “Privacy”"))
-    (expect-visible (role column :name "Setting Crash reports"))
-    (expect-visible (role column :name "Setting Recent files"))
-    (expect-not-visible (role column :name "Setting Color theme"))
-    (replace-text (role textbox :name "Search settings") "stack trace")
-    (expect-visible (text "1 of the settings matches “stack trace”"))
-    (expect-visible (role column :name "Setting Crash reports"))
-    (expect-visible (text "Send a stack trace after an unexpected exit"))))
+    (press "primary+f")
+    (expect-focused (textbox "Search settings"))
+    (type "CLOCK")
+    (expect-visible (text "1 setting has “CLOCK”"))
+    (expect-visible (switch "24-hour clock"))
+    (expect-absent (select "Theme"))
+    (press "primary+f")
+    (type "text")
+    (expect-visible (text "2 settings have “text”"))
+    (expect-visible (group "Setting Text size"))
+    (expect-visible (group "Setting Monospaced text"))
+    (screenshot "found")
+    (press "primary+f")
+    (type "printer")
+    (expect-visible (text "No setting has “printer”"))
+    (click (button "Clear the search"))
+    (expect-value (textbox "Search settings") "")
+    (expect-visible (select "Theme"))
+    ; A section ends the search.
+    (press "primary+f")
+    (type "clock")
+    (click (button "Closing"))
+    (expect-value (textbox "Search settings") "")
+    (expect-visible (switch "Ask about unsaved changes"))))

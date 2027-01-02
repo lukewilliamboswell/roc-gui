@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build, admit, cache, and install the unified native linker-input release."""
+"""Compose, lock, cache and install the native linker-input release.
+
+`install` admits exactly the bytes link-inputs.lock.json records. Whether that
+release still matches this checkout's producers is a separate question, which
+`require_current` answers for the workflows that publish.
+"""
 
 from __future__ import annotations
 
@@ -12,10 +17,8 @@ import subprocess
 import tempfile
 import re
 
-import blueprint_admission
-
 from dependency_archive import write_archive
-from dependency_artifacts import fetch, unpack_verified
+from dependency_artifacts import fetch, nix_source_inventory, unpack_verified
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "link-inputs.lock.json"
@@ -26,39 +29,39 @@ HEX160 = re.compile(r"[0-9a-f]{40}")
 TARGETS = ("x64glibc", "arm64mac", "x64mingw")
 COMPONENTS = {
     "x64glibc": (
-        ("alsa", "x64glibc"), ("freetype", "x64glibc"), ("glibc", "x64glibc"),
-        ("unwind", "x64glibc"), ("xkbcommon", "x64glibc"),
+        ("glibc", "x64glibc"), ("unwind", "x64glibc"), ("xkbcommon", "x64glibc"),
     ),
     "arm64mac": (("macos-interfaces", "macos-sysroot"),),
     # The Windows host derives its DLL import library from its own link, so
     # the target's external inputs are only the GNU runtime and its resource.
     "x64mingw": (("windows-gnu-runtime", "x64mingw"),),
 }
+# What each Linux component links and the notices that travel with it.
+LINUX_FILES = {
+    "glibc": (("crt1.o", "libc.so", "libm.so", "libc_nonshared.a"),
+              ("COPYING.LIB", "LICENSES", "LICENSE-ZIG", "LICENSE-LLVM", "LICENSE-LINUX-GPL-2.0",
+               "LICENSE-LINUX-GPL-1.0", "LICENSE-LINUX-LGPL-2.0", "LICENSE-LINUX-LGPL-2.1",
+               "LICENSE-LINUX-Linux-syscall-note", "LICENSE-LINUX-MIT", "LICENSE-LINUX-BSD-3-Clause")),
+    "unwind": (("libunwind.a",), ("LICENSE.TXT", "LICENSE-ZIG")),
+    "xkbcommon": (("libxkbcommon.so",), ("LICENSE",)),
+}
 SOURCE_PATHS = (
     "dependencies/nixpkgs-pin.nix", "scripts/nix_link_inputs.py", "scripts/dependency_artifacts.py",
     "test/dependencies", "scripts/test_unwind_rust.py", "scripts/test_linux_link_inputs.py",
     "scripts/check_linux_reproduction.py",
-    "dependencies/alsa-interface.json", "dependencies/freetype.json", "dependencies/glibc",
+    "dependencies/glibc",
     "dependencies/glibc.json", "dependencies/linux", "dependencies/macos-interfaces",
-    "dependencies/unwind", "dependencies/unwind.json", "dependencies/windows-gnu-runtime",
+    "dependencies/unwind.json", "dependencies/windows-gnu-runtime",
     "dependencies/windows-gnu-runtime.json", "dependencies/xkbcommon", "dependencies/xkbcommon.json",
     "crates/host/windows/roc-gui.rc", "crates/host/windows/roc-gui.manifest.xml",
-    "scripts/build_alsa_interface.py", "scripts/build_freetype.py", "scripts/build_glibc.py",
+    "scripts/build_glibc.py",
     "scripts/build_macos_interfaces.py", "scripts/build_macos_stubs.py", "scripts/build_unwind.py",
     "scripts/build_windows_gnu_runtime.py", "scripts/build_windows_resource.py",
     "scripts/windows_runtime_validation.py", "scripts/audit_windows_archive.py",
     "scripts/test_windows_gnu_runtime_artifact.py",
     "scripts/build_xkbcommon.py", "scripts/dependency_archive.py", "scripts/link_input_artifacts.py",
     ".github/workflows/link-inputs.yml",
-    "scripts/link_inputs.roc", "scripts/build.roc", "scripts/native_build.py", "scripts/run_cargo.py",
-)
-
-
-# Shared files and the reviewed native package pin remain producer inputs.
-# Exclude only paths whose ownership has moved wholly to the FreeType Build.
-FREETYPE_ONLY = (
-    "dependencies/freetype.json", "scripts/build_freetype.py",
-    "test/dependencies/freetype.c", "dependencies/linux/zig-toolchain.cmake",
+    "scripts/link_inputs.roc",
 )
 
 
@@ -70,35 +73,51 @@ class UncommittedLinkInputs(ValueError):
     """Local producer edits cannot be represented by a release fingerprint."""
 
 
-def development_requires_source_inputs(root=ROOT):
-    """Require current reviewed authority; source builds require --source-inputs."""
-    read_lock(root / "link-inputs.lock.json", root=root)
-    return False
-
-
 def source_fingerprint(root=ROOT):
     """Hash the committed tree records for every input that may affect the set."""
-    paths = SOURCE_PATHS + tuple(":(exclude)" + path for path in FREETYPE_ONLY)
-    changed = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *paths], cwd=root).returncode
+    changed = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *SOURCE_PATHS], cwd=root).returncode
     if changed not in (0, 1):
         raise ValueError("could not inspect linker-input producer changes")
     untracked = subprocess.check_output(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", *paths], cwd=root)
+        ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", *SOURCE_PATHS], cwd=root)
     if changed or untracked:
         raise UncommittedLinkInputs("linker-input releases require clean committed producer inputs")
     tree = subprocess.check_output(
         ["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD", "--", *SOURCE_PATHS], cwd=root)
-    excluded = {path.encode() for path in FREETYPE_ONLY}
-    records = [record for record in tree.split(b"\0") if record and record.split(b"\t", 1)[1] not in excluded]
-    tree = b"\0".join(records) + (b"\0" if records else b"")
     if not tree:
         raise ValueError("linker-input source inventory is empty")
     return hashlib.sha256(tree).hexdigest()
 
 
+def _expected_files(manifest):
+    """The files, notices and corresponding sources a component must hold."""
+    name, target = manifest["name"], manifest["target"]
+    if name == "macos-interfaces":
+        libraries = json.loads((ROOT / "dependencies/macos-interfaces/interfaces.json").read_text())["libraries"]
+        return {f"targets/{target}/{path}" for path in
+                (*(library["path"] for library in libraries), "interfaces.json", "manifest.json", "PROVENANCE.md")}
+    if name == "windows-gnu-runtime":
+        recipe = json.loads((ROOT / "dependencies/windows-gnu-runtime.json").read_text())
+        files, notices = recipe["files"], recipe["notices_sha256"]
+        sources = {f"sources/{name}/{path}" for path in (*manifest["build"]["reproduction_sha256"], "source.tar.xz")}
+    else:
+        files, notices = LINUX_FILES[name]
+        sources = nix_source_inventory(name)
+    return ({f"targets/{target}/{path}" for path in files}
+            | {f"licenses/{name}/{path}" for path in notices} | sources)
+
+
+def unpack_component(archive, name, target, tree):
+    """Unpack a component only if its libraries, notices and sources are complete."""
+    manifest = unpack_verified(archive, {"name": name, "target": target}, tree)
+    if set(manifest["files"]) != _expected_files(manifest):
+        raise ValueError(f"incomplete or unexpected {name} component")
+    return manifest
+
+
 def _component_files(archive, name, target, stage):
     tree = stage / f"{name}-{target}"
-    manifest = unpack_verified(archive, {"name": name, "target": target}, tree)
+    manifest = unpack_component(archive, name, target, tree)
     return manifest, {path: (tree / path).read_bytes() for path in manifest["files"]}
 
 
@@ -123,11 +142,6 @@ def compose(components, output, resource=None, *, root=ROOT, source=None):
     output.mkdir(parents=True, exist_ok=False)
     archives = {}
     fingerprint = source_fingerprint(root)
-    archive = components / "freetype-x64glibc.tar"
-    freetype = blueprint_admission.read_record(archive.with_suffix(".tar.blueprint.json"))
-    blueprint_admission.verify_bytes(archive, freetype)
-    blueprint_admission.check_current(freetype, root=root)
-    component_builds = {"freetype": freetype}
     with tempfile.TemporaryDirectory(prefix="roc-gui-link-inputs-") as temporary:
         stage = Path(temporary)
         for target in TARGETS:
@@ -136,8 +150,6 @@ def compose(components, output, resource=None, *, root=ROOT, source=None):
             for name, component_target in COMPONENTS[target]:
                 archive = components / f"{name}-{component_target}.tar"
                 manifest, payload = _component_files(archive, name, component_target, stage)
-                if name == "freetype" and manifest["schema_version"] != 5:
-                    raise ValueError("new linker-input releases require a Blueprint FreeType candidate")
                 identities[name] = {key: value for key, value in manifest.items() if key != "files"}
                 for path, data in payload.items():
                     destination = _unified_path(path, name, component_target, target)
@@ -153,7 +165,7 @@ def compose(components, output, resource=None, *, root=ROOT, source=None):
             archive = output / f"link-inputs-{target}.tar"
             write_archive(archive, {
                 "schema_version": 1, "name": "link-inputs", "target": target,
-                "input_fingerprint": fingerprint, "components": identities, "component_builds": component_builds,
+                "input_fingerprint": fingerprint, "components": identities,
             }, files)
             archives[target] = archive
     source = source or {
@@ -165,8 +177,7 @@ def compose(components, output, resource=None, *, root=ROOT, source=None):
         "input_fingerprint": fingerprint,
     }
     manifest = {
-        "schema_version": 2, "kind": "roc-gui-link-inputs", "source": source,
-        "component_builds": component_builds,
+        "schema_version": 1, "kind": "roc-gui-link-inputs", "source": source,
         "assets": {target: {"asset": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                             "size": path.stat().st_size} for target, path in archives.items()},
     }
@@ -175,14 +186,10 @@ def compose(components, output, resource=None, *, root=ROOT, source=None):
     return manifest
 
 
-def read_lock(path=LOCK, *, root=ROOT):
+def read_lock(path=LOCK):
     value = json.loads(path.read_text())
-    version = value.get("schema_version")
-    fields = {"schema_version", "kind", "repository", "release", "manifest", "source", "targets"}
-    if version == 2:
-        fields.add("component_builds")
-    if (set(value) != fields
-            or version != 2 or value["kind"] != "roc-gui-link-inputs"
+    fields = {"kind", "repository", "release", "manifest", "source", "targets"}
+    if (not fields <= set(value) or value["kind"] != "roc-gui-link-inputs"
             or value["repository"] != REPOSITORY or set(value["targets"]) != set(TARGETS)):
         raise ValueError("invalid unified linker-input lock")
     if (not re.fullmatch(r"link-inputs-sha256-[0-9a-f]{64}", value["release"])
@@ -202,18 +209,15 @@ def read_lock(path=LOCK, *, root=ROOT):
                 or not HEX256.fullmatch(record["sha256"])
                 or type(record["size"]) is not int or not 0 < record["size"] <= 2 * 1024 ** 3):
             raise ValueError("invalid unified linker-input target record")
-    if version == 2:
-        builds = value["component_builds"]
-        if not isinstance(builds, dict) or set(builds) != {"freetype"}:
-            raise ValueError("missing FreeType admission in linker-input lock")
-        try:
-            blueprint_admission.check_current(builds["freetype"], root=root)
-        except blueprint_admission.StaleAdmission as error:
-            raise StaleLinkInputs(str(error)) from error
-    fingerprint = source_fingerprint(root)
-    if source["input_fingerprint"] != fingerprint:
-        raise StaleLinkInputs("linker-input lock is stale for this checkout")
     return value
+
+
+def require_current(path=LOCK, *, root=ROOT):
+    """Refuse a lock whose release other producer inputs than this checkout's made."""
+    lock = read_lock(path)
+    if lock["source"]["input_fingerprint"] != source_fingerprint(root):
+        raise StaleLinkInputs("linker-input lock is stale for this checkout")
+    return lock
 
 
 def _entry(lock, target):
@@ -237,8 +241,6 @@ def install(target, destination, lock_path=LOCK, cache=CACHE):
         manifest = unpack_verified(archive, entry, tree)
         if manifest.get("input_fingerprint") != lock["source"]["input_fingerprint"]:
             raise ValueError("linker-input archive has a different producer fingerprint")
-        if lock["schema_version"] == 2 and manifest.get("component_builds") != lock["component_builds"]:
-            raise ValueError("linker-input archive has different component admission evidence")
         source = tree / "targets" / target
         if not source.is_dir():
             raise ValueError("linker-input archive has no selected target payload")
@@ -262,8 +264,3 @@ def install(target, destination, lock_path=LOCK, cache=CACHE):
                         target_path.unlink()
                 path.replace(target_path)
     return lock
-
-
-def cache_key(target, lock_path=LOCK):
-    lock = read_lock(lock_path)
-    return lock["targets"][target]["sha256"]

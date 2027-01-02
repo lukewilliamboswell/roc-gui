@@ -1,0 +1,32 @@
+name: Release compatibility
+
+# Runs the published examples of the latest release on the latest numbered Roc
+# release.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      roc-version:
+        description: Exact Roc release; empty selects the latest numbered one
+        type: string
+        default: ''
+      release-tag:
+        description: Exact release of this repository; empty selects the latest
+        type: string
+        default: ''
+
+permissions: {}
+
+jobs:
+  compatibility:
+    permissions:
+      contents: read
+      issues: write
+    uses: lukewilliamboswell/roc-automation/.github/workflows/release-compatibility.yml@5972e4b0211283afbe4dc159477dc81e0975ac76
+    with:
+      roc-version: ${{ inputs.roc-version || '' }}
+      release-tag: ${{ inputs.release-tag || '' }}
+      runners: '["ubuntu-24.04", "macos-15", "windows-2025"]'
+      setup-command: '["python3", "scripts/runtime_prerequisites.py"]'
+      case-timeout-ms: '300000'

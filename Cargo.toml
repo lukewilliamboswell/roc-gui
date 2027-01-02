@@ -1,13 +1,55 @@
 [workspace]
-members = ["crates/host"]
-default-members = ["crates/host"]
+members = ["crates/observe", "crates/wire", "crates/view", "crates/handles", "crates/reactor", "crates/scheduler", "crates/workers", "crates/services", "crates/host", "crates/web", "crates/web/app"]
 resolver = "3"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "UPL-1.0"
+publish = false
+
+[workspace.dependencies]
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false, features = ["image"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f", default-features = false }
+loom = "0.7"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+roc-gui-handles = { path = "crates/handles" }
+roc-gui-reactor = { path = "crates/reactor" }
+roc-gui-scheduler = { path = "crates/scheduler" }
+roc-gui-observe = { path = "crates/observe" }
+roc-gui-view = { path = "crates/view" }
+roc-gui-workers = { path = "crates/workers" }
+roc-gui-services = { path = "crates/services" }
+roc-gui-wire = { path = "crates/wire" }
+
+# The last two patches are the ones GPUI's README asks Linux applications to carry.
+[patch.crates-io]
+# GPUI takes this revision itself. The patch leaves one copy for everyone.
+async-task = { git = "https://github.com/Veykril/async-task", rev = "e91a66cfe9fbdbebe189d86a30d7957cececdc71" }
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
 
 [profile.dev]
 debug = 0
 panic = "abort"
 
+# The recorder hashes the whole program and writes thousands of rows, which
+# would dominate what it measures if these were not optimised.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
 [profile.release]
 panic = "abort"
 lto = "thin"
 strip = "debuginfo"
+
+# A page downloads its modules, so size comes first.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "none"

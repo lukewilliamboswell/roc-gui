@@ -14,22 +14,23 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
-      - docs/releases/**
-      - link-inputs.lock.json
-      - scripts/release_suite.roc
-      - scripts/suite_archive.py
-      - scripts/archived_semantic.py
-      - sbom/**
+      - .github/workflows/host-candidate.yml
+      - .github/workflows/web-host.yml
+      - .github/actions/sbom-release/**
       - Blueprint.roc
       - Blueprint.lock
+      - docs/releases/**
+      - link-inputs.lock.json
+      - sbom/**
+      - scripts/build_gui.py
       - scripts/bundle_platform.py
-      - scripts/release.roc
-      - scripts/sbom_composition.roc
       - scripts/native_inventory.py
-      - scripts/merge_sbom_evidence.roc
-      - .github/actions/sbom-release/**
-      - scripts/release_notes.roc
-      - scripts/src/Notes.roc
+      - scripts/release.roc
+      - scripts/release_version.roc
+      - scripts/sbom_composition.roc
+      - scripts/test_gui.py
+      - scripts/test_web.py
+      - scripts/web_archive.py
 
 permissions: {}
 
@@ -38,8 +39,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Resolve the nightly and the version once, and refuse a release that is not
-  # ready: off the default branch, already tagged, or without notes.
+  # Refuse a release that is not ready: off the default branch, already
+  # tagged, or without notes.
   validate:
     name: Validate the release
     runs-on: ubuntu-24.04
@@ -47,18 +48,14 @@ jobs:
     permissions:
       contents: read
     outputs:
-      nightly-tag: ${{ steps.nightly.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - id: nightly
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: echo "tag=$(gh api repos/roc-lang/nightlies/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - id: version
         env:
           EVENT: ${{ github.event_name }}
@@ -69,23 +66,21 @@ jobs:
         run: blueprint run release-version
 
   check:
-    name: Roc pins, scripts and applications
+    name: Pins, policy, bindings, scripts and applications
     needs: validate
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-roc
-        with:
-          nightly-tag: ${{ needs.validate.outputs.nightly-tag }}
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
         with:
           cache: 'true'
-          cache-workload: check
+          cache-workload: scripts
       - run: blueprint run check
 
   # Each target's host is built fresh on its own system from the release
@@ -107,11 +102,10 @@ jobs:
       os: ${{ matrix.os }}
       target: ${{ matrix.target }}
       release: true
-      nightly-tag: ${{ needs.validate.outputs.nightly-tag }}
 
   candidate:
     name: Host candidate
-    needs: [validate, host]
+    needs: host
     permissions:
       contents: read
     strategy:
@@ -125,19 +119,25 @@ jobs:
     with:
       os: ${{ matrix.os }}
       target: ${{ matrix.target }}
-      nightly-tag: ${{ needs.validate.outputs.nightly-tag }}
+
+  web:
+    name: Web host
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/web-host.yml
+    with:
+      release: true
 
   # Bundle once from those hosts and the locked linker inputs, and build
   # everything else a release holds from that bundle.
   build:
     name: Build the release
-    needs: [validate, check, candidate]
+    needs: [validate, check, candidate, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
-      assets: ${{ steps.sbom.outputs.assets }}
-      subjects: ${{ steps.sbom.outputs.subjects }}
-      producing-attempt: ${{ github.run_attempt }}
+      sha256sums: ${{ steps.sbom.outputs.sha256sums }}
     permissions:
       contents: read
       attestations: read
@@ -145,51 +145,44 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-roc
+      - uses: ./.github/actions/setup-native-test
         with:
-          nightly-tag: ${{ needs.validate.outputs.nightly-tag }}
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+          target: x64glibc
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: gui-host-*
           merge-multiple: true
           path: ${{ runner.temp }}/hosts
-      - uses: ./.github/actions/setup-native-test
-        with:
-          target: x64glibc
       - id: release
-        name: Assemble the release through Roc tasks
+        name: Assemble the release
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/headless_wayland.py -- blueprint run release-build -- "$RELEASE_VERSION" dist "$RUNNER_TEMP/hosts" .release-out/cache
+        run: blueprint run release-build -- "$RELEASE_VERSION" "$RUNNER_TEMP/hosts" .release-out/cache
       - id: sbom
         uses: ./.github/actions/sbom-release
         with:
           version: ${{ needs.validate.outputs.version }}
-          bundle: ${{ steps.release.outputs.bundle }}
+          bundle: ${{ steps.release.outputs.platform }}
+          tool: ${{ steps.release.outputs.tool }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-candidate
-          path: |
-            ${{ steps.sbom.outputs.assets }}
-            dist/sbom-evidence.json
+          path: dist
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-notes
-          path: .release-out/cache/release-notes.md
+          path: .release-out/release-notes.md
           if-no-files-found: error
           retention-days: 30
 
+  # Nothing is built here but applications, against the exact bundle.
   test:
     name: Test the exact bundle (${{ matrix.target }})
-    needs: [validate, host, build]
+    needs: [validate, build]
     runs-on: ${{ matrix.os }}
-    # Every example and benchmark is built from the bundle and every one of
-    # their specifications runs. The Windows runner is the slowest by a wide
-    # margin, so this budget follows it rather than the Linux job.
     timeout-minutes: 180
     permissions:
       contents: read
@@ -200,50 +193,49 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            target: x64glibc
-          - os: macos-15
-            target: arm64mac
-          - os: windows-2025
-            target: x64mingw
+          - { os: ubuntu-24.04, target: x64glibc }
+          - { os: macos-15, target: arm64mac }
+          - { os: windows-2025, target: x64mingw }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-roc
-        with:
-          nightly-tag: ${{ needs.validate.outputs.nightly-tag }}
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6c796f299012707d2e9bad23fd6449ed93f1f475
+      - uses: lukewilliamboswell/roc-automation/actions/setup-roc@5972e4b0211283afbe4dc159477dc81e0975ac76
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-candidate
           path: dist
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: runner.os != 'Windows'
-        with:
-          repository: lukewilliamboswell/roc-automation
-          ref: f2c40def4ca269e4a29b4096edc86f600251aa5d
-          path: .roc-automation
-          persist-credentials: false
-      - name: Verify transferred final artifact SBOM bindings
-        # This verifier uses POSIX descriptor checks. The publisher repeats
-        # the complete artifact-set check in its dedicated Linux job.
-        if: runner.os != 'Windows'
+      - name: Verify the transferred files
         env:
-          INPUT_SUBJECTS: ${{ needs.build.outputs.subjects }}
-          INPUT_ASSETS: ${{ needs.build.outputs.assets }}
-          INPUT_PRODUCING_ATTEMPT: ${{ needs.build.outputs.producing-attempt }}
-          INPUT_VERSION: ${{ needs.validate.outputs.version }}
-        run: python3 .roc-automation/actions/sbom-sidecars/verify_transferred.py
-      - name: Install native runtime prerequisites
-        run: python3 scripts/nightly_prerequisites.py
-      - name: Test the immutable published suite against the exact candidate bundle
+          SUMS: ${{ needs.build.outputs.sha256sums }}
+        run: |
+          cd dist
+          printf '%s\n' "$SUMS" | sha256sum --check --strict
+          test "$(printf '%s\n' "$SUMS" | wc -l)" -eq "$(find . -type f | wc -l)"
+      - name: Install what a program needs to run
+        run: python3 scripts/runtime_prerequisites.py
+      - name: Run the published examples as a user would
         env:
-          RP_OUTPUT: dist
           RP_CASE_TIMEOUT_MS: '300000'
           RP_DIRECTORY: ${{ runner.temp }}/archive-test
-          RP_REPOSITORY: lukewilliamboswell/roc-gui
-        run: blueprint run test-archive
+        run: blueprint run release-package -- test-archive
+      - name: Use the published tool as someone without a checkout would
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: python3 scripts/test_gui.py dist "$VERSION"
+      - name: Build a web page with the published tool and files, and drive it in Chromium
+        if: matrix.target == 'x64glibc'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: CHROME=$(command -v google-chrome) python3 scripts/test_web.py dist "$VERSION"
+      - name: Run every specification against the platform in the bundle
+        run: |
+          bundle=$(cd dist && ls *.tar.zst | grep -v '^gui-')
+          (cd "$RUNNER_TEMP" && roc unbundle "$GITHUB_WORKSPACE/dist/$bundle")
+          rm -r platform
+          mv "$RUNNER_TEMP/${bundle%.tar.zst}" platform
+          blueprint run test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -252,13 +244,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Publication executes only pinned shared controller code on inert files.
-  # It never checks out or runs the candidate product sources.
+  # Publication runs only pinned shared code on inert files. It never checks
+  # out or runs the sources of the candidate.
   publish:
     name: Publish the tested release
     if: github.event_name == 'workflow_dispatch'
     needs: [validate, build, test]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     environment: release
     permissions:
       contents: write
@@ -273,25 +266,19 @@ jobs:
         with:
           name: release-notes
           path: notes
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: lukewilliamboswell/roc-automation
-          ref: f2c40def4ca269e4a29b4096edc86f600251aa5d
-          path: .roc-automation
-          persist-credentials: false
-      - name: Verify transferred final artifact SBOM bindings
+      - name: Verify the transferred files
         env:
-          INPUT_SUBJECTS: ${{ needs.build.outputs.subjects }}
-          INPUT_ASSETS: ${{ needs.build.outputs.assets }}
-          INPUT_PRODUCING_ATTEMPT: ${{ needs.build.outputs.producing-attempt }}
-          INPUT_VERSION: ${{ needs.validate.outputs.version }}
-        run: python3 .roc-automation/actions/sbom-sidecars/verify_transferred.py
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+          SUMS: ${{ needs.build.outputs.sha256sums }}
+        run: |
+          cd dist
+          printf '%s\n' "$SUMS" | sha256sum --check --strict
+          test "$(printf '%s\n' "$SUMS" | wc -l)" -eq "$(find . -type f | wc -l)"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
-          subject-path: ${{ needs.build.outputs.assets }}
-      - uses: lukewilliamboswell/roc-automation/actions/publish-release@6c796f299012707d2e9bad23fd6449ed93f1f475
+          subject-path: dist/*
+      - uses: lukewilliamboswell/roc-automation/actions/publish-release@5972e4b0211283afbe4dc159477dc81e0975ac76
         with:
           version: ${{ needs.validate.outputs.version }}
           prerelease: ${{ needs.validate.outputs.prerelease }}
           notes-file: notes/release-notes.md
-          assets: ${{ needs.build.outputs.assets }}
+          assets: dist/*

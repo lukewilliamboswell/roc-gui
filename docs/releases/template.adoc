@@ -1,0 +1,46 @@
+= roc-gui VERSION
+
+One or two sentences summarizing what changed for users or what they must
+update.
+
+== Use this release
+
+[source,roc]
+----
+app [grants, main] { pf: platform "{platform-url}" }
+----
+
+Download the examples ZIP for complete applications preconfigured with this
+platform URL. From any example directory, build and run it:
+
+[source,sh]
+----
+roc build --opt=dev --output=my-app main.roc
+./my-app
+----
+
+Install the matching `gui` CLI to run, test, and record applications, using the
+`gui-….tar.zst` URL from the release assets below:
+
+[source,sh]
+----
+roc install gui "<url>"
+roc run gui help
+----
+
+`roc-gui-web-VERSION.zip` contains the static web runtime. Unpack it and build
+an application into it with `gui build APP --web FOLDER`.
+
+The bundle supports Linux x86-64 (glibc), macOS (Apple silicon), and Windows
+x86-64. On Linux, install Fontconfig, libxkbcommon, and a Vulkan driver from
+your distribution.
+
+== Upgrade
+
+List changes required for applications upgrading from the previous release.
+Remove this section if no migration is needed.
+
+== What changed
+
+Add one subsection per user-visible change, named after the new capability or
+resolved issue.

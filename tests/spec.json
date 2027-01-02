@@ -1,0 +1,298 @@
+{
+  "apps": [
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Animation StudioAdd rectangleAdd ellipseUndoRedoLayers (2)Title cardAccentInspectorTitle cardKindRectanglePosition80, 70Size240 × 120Keyframes0Keyframes in document: 0−10Play+10Add keyframeFrame 0 of 120Ready\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/animation-studio/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Only what you put here is kept. It stays on this computer.KeepRemove unpinnedNothing is kept yet.0 texts kept\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/clipboard-history/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Counter0−Reset+\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/counter-signals/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Counter0−Reset+\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/counter-tea/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Look into a SQLite databaseDatabase Browser reads the file that you choose and never writes to it.Choose a database…\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/database-browser/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps",
+            "--assets",
+            "assets"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Nothing yetChoose filesAssetOpen the fileDatabaseOpen as database\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/desktop-check/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Look into a folderFile Explorer sees the folder that you choose and what is inside it, and nothing else. It never changes a file.Choose a folder…Or drop one here.\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/file-explorer/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text ControlsTextContainersDrawingPressDisabledBoldLearn moreReport4 pagesI agreeAlways onWirelessVolume40AppleBananaCherryAppleBananaCherryRenameArchiveRemove…DetailsA popover floats beside its anchor.I agree here tooHintThis one shows on hover and on focus.Nothing has happened yet.\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/gallery-signals/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text ControlsTextContainersDrawingPressDisabledBoldLearn moreReport4 pagesI agreeAlways onWirelessVolume40AppleBananaCherryAppleBananaCherryRenameArchiveRemove…DetailsA popover floats beside its anchor.I agree here tooHintThis one shows on hover and on focus.Nothing has happened yet.\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/gallery-tea/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text GETPOSTPUTPATCHDELETEHEADOPTIONShttp://localhost:80805 seconds30 secondsNo limitSendHistoryClearWhat you send is listed here until you close the window.HeadersAdd a headerNone but those that every request has.BodyA GET request has no body.Send a request to see the answer.\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/http-workbench/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Look at the pictures of a folderImage Library reads the pictures in the folder that you choose. It never changes a file.Choose a folder…\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/image-library/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps",
+            "--assets",
+            "assets"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text asset words.txtChooseChoose a folderSaveWatchRememberCopyOpenShowOpen a siteFetchUploadDatabase\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/no-grants/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--help"
+          ],
+          "exit_code": 2,
+          "name": "starts and says which options it knows",
+          "stderr": "roc-gui: unknown option \"--help\"\noptions:\n  --headless    run without a display\n  --steps       read steps from standard input, run them and quit\n  --record FILE record what the run costs to a new SQLite file\n  --film FILE   show the steps as an animated PNG\n  --assets DIR  read the files that the application ships from here\n  --data DIR    keep what the application stores here\n",
+          "stdin": "",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/redis-explorer/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps",
+            "--assets",
+            "assets"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text Nothing yetStarted for nobody, lightKeep a noteRead the noteForget the noteDraftRefreshWait a secondTickFetchFetch moreFetch elsewhereFetch badlyPostUploadStopCopyOpen the siteWrite a mailOpen badlyShow the fileUnsavedQuitQuit nowChoose filesChoose a folderSave a copyReadDigestWatchStoreStoredRemoveRememberRememberedForget the fileAssetCountStore in a jobAsset in a jobSave twiceSave for longListStep insideEscape\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/service-check/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text AppearanceReadingDates and timesClosingProfileReset settings…AppearanceNo profile yetThemeLight, dark, or as the system isAs the systemLightDarkText sizeThe size of the text in this window14Compact rowsLess space between one setting and the next\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/settings-center/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--help"
+          ],
+          "exit_code": 2,
+          "name": "starts and says which options it knows",
+          "stderr": "roc-gui: unknown option \"--help\"\noptions:\n  --headless    run without a display\n  --steps       read steps from standard input, run them and quit\n  --record FILE record what the run costs to a new SQLite file\n  --film FILE   show the steps as an animated PNG\n  --assets DIR  read the files that the application ships from here\n  --data DIR    keep what the application stores here\n",
+          "stdin": "",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/system-check/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--help"
+          ],
+          "exit_code": 2,
+          "name": "starts and says which options it knows",
+          "stderr": "roc-gui: unknown option \"--help\"\noptions:\n  --headless    run without a display\n  --steps       read steps from standard input, run them and quit\n  --record FILE record what the run costs to a new SQLite file\n  --film FILE   show the steps as an animated PNG\n  --assets DIR  read the files that the application ships from here\n  --data DIR    keep what the application stores here\n",
+          "stdin": "",
+          "stdout": ""
+        }
+      ],
+      "path": "examples/terminal-workspace/main.roc"
+    },
+    {
+      "cases": [
+        {
+          "args": [
+            "--headless",
+            "--steps"
+          ],
+          "exit_code": 0,
+          "name": "opens its window",
+          "stderr": "",
+          "stdin": "find\twindow*\t\n",
+          "stdout": "@1 find\n|count 1\n|text 3 open. Commas separate several todos.AllOpenDoneWater the plantsEditRemoveReturn the booksEditRemoveCall the garageEditRemove3 of 3 openRemove done\n|enabled true\n|shown true\n|focused false\n@done\n"
+        }
+      ],
+      "path": "examples/todos/main.roc"
+    }
+  ],
+  "dependencies": [],
+  "release": "working-tree",
+  "schema_version": 1
+}

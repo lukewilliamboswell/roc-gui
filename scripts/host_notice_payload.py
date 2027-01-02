@@ -8,7 +8,7 @@ import re
 import tarfile
 
 from cargo_build_evidence import derive, evidence_files, same_checkout_lock
-from host_build_identity import HOST_FILES, validate_outputs
+from host_build_identity import CARGO_MODULES, HOST_FILES, validate_outputs
 from dependency_archive import write_archive
 from rust_license_inventory import EMBEDDED_NOTICE, INVENTORY_SCHEMA
 from toolchain_license_inventory import selected_toolchains, component_version
@@ -38,6 +38,9 @@ def validate_normalization(receipt, target, original_host, host_bytes, outputs=N
     macOS strip debug identity; Windows separates the host's own import members,
     reindexes and strips what remains, and derives the import library.
     """
+    if target == "wasm32":
+        validate_page_receipt(receipt, original_host, host_bytes, outputs, raw_outputs)
+        return
     host_name = original_host["name"]
     schema = receipt.get("schema_version")
     if target == "x64mingw":
@@ -104,6 +107,31 @@ def validate_normalization(receipt, target, original_host, host_bytes, outputs=N
             elif name != host_name and raw_outputs is not None and (
                     {"sha256": digest(data), "size": len(data)} != raw_outputs[name]):
                 raise ValueError("packaged host output differs from its captured build receipt")
+
+
+def validate_page_receipt(receipt, original_host, host_bytes, outputs, raw_outputs):
+    """Bind a page's files to the module of Cargo's that they were made from.
+
+    The archive that Roc links is released as Cargo wrote it.
+    """
+    names = set(HOST_FILES["wasm32"]) - {original_host["name"]}
+    if (receipt.get("schema_version") != 1 or receipt.get("target") != "wasm32"
+            or receipt.get("operation") != "bind-and-optimize-page-v1"
+            or receipt.get("archive") != {k: original_host[k] for k in ("sha256", "size")}
+            or receipt["archive"] != {"sha256": digest(host_bytes), "size": len(host_bytes)}
+            or receipt.get("module") != original_host.get("module")
+            or set(receipt.get("page", {})) != names
+            or set(receipt.get("tools", {})) != {"wasm-bindgen", "wasm-opt"}):
+        raise ValueError("page receipt differs from Cargo's outputs or the page's inventory")
+    for tool in receipt["tools"].values():
+        if not re.fullmatch(r"[0-9a-f]{64}", tool.get("sha256", "")) or not tool.get("version"):
+            raise ValueError("page receipt has an invalid tool identity")
+    if raw_outputs is not None and receipt["module"] != raw_outputs[CARGO_MODULES["wasm32"]]:
+        raise ValueError("page receipt differs from the captured build receipt")
+    if outputs is not None:
+        observed = {name: {"sha256": digest(data), "size": len(data)} for name, data in outputs.items()}
+        if observed != dict(receipt["page"], **{original_host["name"]: receipt["archive"]}):
+            raise ValueError("packaged page differs from its receipt")
 
 
 def validate_packaged_outputs(build, target, fingerprint, cargo_host, outputs, normalization=None):
@@ -400,7 +428,8 @@ def compose(target, evidence_root, crate_root, toolchain_root, policy_root, host
     required = {"notices/" + name + "/" + p for name, pin in selected_toolchains(toolchain_recipe, target).items()
                 for p in pin["notices"]}
     zig_source = "sources/zig-" + toolchain_recipe["zig"]["version"] + ".tar.xz"
-    required.add(zig_source)
+    if "zig" in selected_toolchains(toolchain_recipe, target):
+        required.add(zig_source)
     if set(toolchains["files"]) != required:
         raise ValueError("toolchain notice inventory is incomplete")
     for name, entry in toolchains["files"].items():
@@ -450,7 +479,7 @@ def compose(target, evidence_root, crate_root, toolchain_root, policy_root, host
         "are not fabricated crate-specific copyright notices. Original notices and declarations "
         "are retained separately.\n\n"
         f"The same release contains {source_output.name}, with the complete selected original "
-        "crate sources, Zig sources, and build evidence. NOTICE.json records its exact digest "
+        f"crate sources, {'' if target == 'wasm32' else 'Zig sources, '}and build evidence. NOTICE.json records its exact digest "
         "and the corresponding packages. Retain the notice archive when redistributing the host.\n"
     ).encode()
     return {"NOTICE.md": explanation, "NOTICE.json": (json.dumps(manifest, indent=2) + "\n").encode(),

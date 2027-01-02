@@ -2,62 +2,78 @@
 
 == `roc build` cannot find `libhost.a`
 
-Run `blueprint run build` from the repository root. It creates
-`platform/targets/x64glibc/libhost.a`, the archive selected by the platform's
-`x64glibc` target. Rebuild it after Rust host changes.
+In a repository checkout, build the host first:
 
-== The Windows build rejects the SDK's shader tools
+[source,sh]
+----
+blueprint run build -- --host-only
+----
 
-`blueprint run build` compiles GPUI's shaders with the Windows SDK's `fxc.exe` and its
-`d3dcompiler_47.dll`. CI and release builds admit only the reviewed pair, by
-hash and signing certificate, recorded in `scripts/windows_gnu_build.py`. A
-development machine receives SDK servicing updates that re-sign and re-hash
-that pair, so a local build admits any validly Microsoft-signed pair instead
-and records the identities it loaded; it says so as it builds. Set
-`ROC_GUI_PINNED_SHADER_TOOLS=1` to require the reviewed pins locally as well.
-Either way an unsigned or altered pair is refused, and a refusal names the SDK
-directory it examined.
+This produces `platform/targets/<target>/libhost.a` (`x64glibc`, `arm64mac`, or
+`x64mingw`). Re-run it after any change to the Rust host crates.
 
-== An application stops building after a Roc update
+== An application stops compiling after updating Roc
 
-The platform follows the latest Roc nightly. A checkout builds with a current
-nightly; `roc version` names the one on the machine. A released platform names
-the nightly it was built and tested with in its release notes, and a newer
-nightly can reject code that an older one accepted. Update the platform to its
-latest release, or build with the nightly its notes name.
+Roc GUI tracks the latest numbered Roc release (`roc version` prints yours).
+Each published release's notes state the exact Roc version it was built and
+tested against; newer compilers may reject older code. Upgrade to the latest
+roc-gui release or switch to the Roc version listed in your release's notes.
 
-== The executable rejects an argument
+== The application exits with an error message
 
-Host arguments belong after the executable name. Supported options include
-`--host-help`, `--host-run-spec PATH`, `--host-run-window-spec PATH`,
-`--host-smoke`, `--host-stats-record`, and the `--host-stats-*=VALUE` recording
-controls described in the observatory chapter. `--host-help` lists them all.
-The host rejects unknown arguments.
+An error starting with `roc-gui:` or `contract:` reports a runtime contract
+violation—such as reading an undeclared storage key, using persistent storage
+without `.with_id`, or opening a missing file in `assets/`. Contract errors and
+application crashes exit with code 70.
 
-== A click locator is missing or ambiguous
+Declaring a grant that the current OS does not support exits before opening a
+window with code 2 (see <<resource-access>> for platform support). Passing an
+unrecognized CLI flag also exits with code 2 and prints valid flags.
 
-Check the `label` field passed to `Gui.button`. A role locator uses this
-semantic name, not the visible text. Names must be unique among the buttons
-present at that step. If a preceding click replaced a boundary, locate
-the new button by name rather than retaining an old host node identity.
+== A service returns `NotGranted`
 
-== A specification passes but performance columns are `NULL`
+Either the capability is missing from `grants` in `main.roc`, or the user
+withdrew it in the access panel (`Ctrl+Shift+A` / `Cmd+Shift+A`). See
+<<resource-access>> for the full grant list.
 
-Run `semantic_health` and `capture_health` first. If both are complete, `NULL`
-means the selected backend did not perform or instrument that work. Semantic
-headless runs do not open a window, so GPUI layout, paint, and presentation
-cannot be inferred from them.
+== A specification cannot find an element
 
-== A comparison is rejected
+Locators match element role and exact accessible name (`label` if set,
+otherwise visible text). Failure reports suggest the nearest matching names. To
+inspect the full rendered tree, add `(expect-dump _)` and run
+`gui test --update`.
 
-Compare captures for the same specification and benchmark policy, built for a
-compatible target, backend, profile, recorder policy, and machine properties.
-Generate both serially and use `--aa` to measure normal variation. The analyzer
-rejects incomplete captures before calculating ratios.
+`click` also requires the element to be inside the viewport. If the error says
+the element is offscreen, scroll to it before clicking.
 
-== The documentation build cannot render diagrams
+== A specification's network or command request hangs or fails
 
-Run `blueprint run docs` with the locked native renderer. Keep Mermaid source
-in the manual and use the supported syntax in the
+Specifications block live external access by default: `Tcp` and `Cmd` return
+`Unavailable(NoFixture)`, and unstubbed HTTP requests wait indefinitely. Add a
+`stub-http` step, configure a mock `(server ...)` in `setup`, or opt into real
+I/O with `(live-effects ...)`. See <<specification-language-reference>>.
+
+== A capture query prints `-`
+
+`-` means the metric was not measured or does not apply to that run. Run
+`gui observe query CAPTURE health` to see what is missing and why.
+
+== Windows build rejects SDK shader tools
+
+`blueprint run build` compiles GPUI shaders using `fxc.exe` and
+`d3dcompiler_47.dll` from the Windows SDK. CI and release builds accept only
+the pinned hashes and signing certificate recorded in
+`scripts/windows_gnu_build.py`. Because Windows Update periodically re-signs
+SDK binaries on developer machines, local builds allow any validly
+Microsoft-signed pair and log the loaded identities. Set
+`ROC_GUI_PINNED_SHADER_TOOLS=1` to enforce the CI pin locally. Unsigned or
+tampered binaries are always rejected, with the inspected SDK directory printed
+in the error.
+
+== Documentation build fails on a Mermaid diagram
+
+Run `blueprint run docs` so the locked native renderer processes diagrams. Keep
+Mermaid blocks inline and stick to the syntax listed in the
 https://lukewilliamboswell.github.io/roc-automation/roc-docs.html#images-and-diagrams[diagram reference].
-A rejected block names the source and diagnostic; correct that source and rebuild.
+When rendering fails, the diagnostic names the offending source block; fix the
+diagram syntax and rebuild.

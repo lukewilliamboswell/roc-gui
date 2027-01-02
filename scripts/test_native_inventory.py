@@ -7,7 +7,7 @@ import unittest
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from native_inventory import cargo_graph, checked_archive, linker_source, linker_component
+from native_inventory import ROOTS, cargo_graph, checked_archive, linker_source, linker_component
 
 
 class NativeInventoryTests(unittest.TestCase):
@@ -32,6 +32,17 @@ class NativeInventoryTests(unittest.TestCase):
         self.assertIn('static.crates.io', transitive['download'])
         self.assertEqual(transitive['license'], 'Unlicense OR MIT')
         self.assertIn('Unlicense/MIT', transitive['modified'])
+
+    def test_the_roots_of_a_page_share_one_edge_to_a_package(self):
+        shared = {'id': 'shared', 'name': 'shared', 'version': '1.0.0', 'crate_sha256': 'a' * 64, 'declared_license': 'MIT',
+                  'source': 'registry+https://github.com/rust-lang/crates.io-index'}
+        roots = ROOTS['wasm32']
+        metadata = {'packages': [{'id': name, 'name': name, 'source': None, 'targets': [{'kind': ['staticlib']}]} for name in roots] +
+                    [{**shared, 'targets': [{'kind': ['lib']}]}],
+                    'resolve': {'nodes': [{'id': name, 'deps': [{'pkg': 'shared', 'dep_kinds': [{'kind': kind}]}]}
+                                          for name, kind in zip(roots, ['build', None])]}}
+        _, edges = cargo_graph({'packages': [shared]}, metadata, 'host', 'wasm32')
+        self.assertEqual([(e['from'], e['scope']) for e in edges], [('host', 'runtime')])
 
     def test_native_inventory_refuses_swapped_archive_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:

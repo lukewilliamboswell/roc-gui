@@ -1,19 +1,25 @@
-name: Install the Roc GUI toolchain
-description: Install Blueprint, Zig and the Roc nightly this run resolved once.
-inputs:
-  nightly-tag:
-    description: The roc-lang/nightlies tag the run's first job resolved
-    required: true
+name: Set up the host's toolchain
+description: Install what a native host builds with that rust-toolchain.toml does not name.
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/setup-roc
-      with:
-        nightly-tag: ${{ inputs.nightly-tag }}
     - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
       with:
-        version: 0.16.0
+        version: 0.17.1
         use-cache: false
+    # Tests of the view draw, with software graphics on a runner.
+    - name: Install Linux build dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers
+    - name: Install the Windows GNU host target
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        rustup show active-toolchain
+        rustup target add x86_64-pc-windows-gnullvm
     - name: Ensure Xcode can compile Metal shaders
       if: runner.os == 'macOS'
       shell: bash

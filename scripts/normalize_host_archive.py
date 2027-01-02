@@ -13,7 +13,9 @@ def identity(data):
     return {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
 
 
-def normalize(host, target, source_root):
+def normalize(host, target, source_root, *, is_local=False):
+    """`is_local` is for a host that stays on this machine. Only a release
+    build moves Cargo out of the user's home, whose paths Rust records."""
     if host.name != "libhost.a" or not host.is_file() or host.is_symlink():
         raise ValueError("normalization requires the captured Cargo host")
     original = identity(host.read_bytes())
@@ -36,7 +38,8 @@ def normalize(host, target, source_root):
         raise ValueError("missing native strip tool")
     subprocess.run([str(tool), *args], cwd=host.parent, check=True, timeout=300)
     final = host.read_bytes()
-    reject_private_paths(final, source_root)
+    if not is_local:
+        reject_private_paths(final, source_root)
     return {
         "schema_version": 1,
         "target": target,

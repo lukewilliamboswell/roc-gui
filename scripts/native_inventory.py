@@ -12,7 +12,10 @@ import tarfile
 from urllib.parse import quote
 
 CONTACT = "https://github.com/lukewilliamboswell/roc-gui/issues"
-SYSTEMS = {"x64glibc": "x86_64-linux", "arm64mac": "aarch64-darwin", "x64mingw": "x86_64-windows"}
+SYSTEMS = {"x64glibc": "x86_64-linux", "arm64mac": "aarch64-darwin", "x64mingw": "x86_64-windows",
+           "wasm32": "wasm32-unknown"}
+# The workspace packages that each host is built from.
+ROOTS = {"wasm32": ("roc-gui-web", "roc-gui-web-app")}
 
 
 def component(identifier, name, version, identity, download="NOASSERTION", sha256="", license="NOASSERTION", target="", kind="library", modified=""):
@@ -86,27 +89,48 @@ def cargo_graph(notice, metadata, host_id, target):
         entry["source_refs"] = source_refs
         components.append(entry)
     metadata_packages = {p["id"]: p for p in metadata["packages"]}
-    root = next(p["id"] for p in metadata["packages"] if p["name"] == "roc-gui-host" and p["source"] is None)
-    selected = set(packages) | {root}
-    connected = set()
+    names = ROOTS.get(target, ("roc-gui-host",))
+    roots = {p["id"] for p in metadata["packages"] if p["name"] in names and p["source"] is None}
+    if len(roots) != len(names):
+        raise ValueError("native inventory needs each package that a host is built from")
+    selected = set(packages) | roots
+    connected, resolved = set(), {}
     for node in metadata["resolve"]["nodes"]:
         if node["id"] not in selected:
             continue
-        origin = host_id if node["id"] == root else identifiers[node["id"]]
+        origin = host_id if node["id"] in roots else identifiers[node["id"]]
         for dependency in node["deps"]:
             if dependency["pkg"] not in identifiers:
                 continue
             kinds = {kind["kind"] for kind in dependency["dep_kinds"]}
             proc_macro = any("proc-macro" in t["kind"] for t in metadata_packages[dependency["pkg"]]["targets"])
             scope = "build" if proc_macro or None not in kinds else "runtime"
-            relationships.append(edge(origin, identifiers[dependency["pkg"]], scope=scope,
-                                      basis="Cargo resolved edge between packages observed in the sealed compilation"))
+            # The page has two roots, which share packages, and a package can have
+            # another under two names. One edge stands for all of them.
+            pair = (origin, identifiers[dependency["pkg"]])
+            if resolved.get(pair) != "runtime":
+                resolved[pair] = scope
             connected.add(dependency["pkg"])
+    relationships += [edge(origin, destination, scope=scope,
+                           basis="Cargo resolved edge between packages observed in the sealed compilation")
+                      for (origin, destination), scope in resolved.items()]
     # A package compiled solely as a build-script input remains build-only,
     # even when Cargo's target-filtered metadata omits its incoming edge.
-    for key in set(identifiers) - connected:
+    for key in sorted(set(identifiers) - connected):
         relationships.append(edge(host_id, identifiers[key], scope="build", basis="Sealed Cargo compilation set; no normal dependency edge established"))
     return components, relationships
+
+
+def page_fonts(notice):
+    """The fonts that web/build.mjs copies from the GPUI source of this build."""
+    [gpui] = [package["git_source"] for package in notice["packages"] if package["name"] == "gpui"]
+    fonts = []
+    for name, folder in (("IBM Plex Sans", "ibm-plex-sans"), ("Lilex", "lilex")):
+        url = f"{gpui['repository'].removesuffix('.git')}/tree/{gpui['revision']}/assets/fonts/{folder}"
+        font = component("font-" + folder, name, gpui["revision"], url, license="OFL-1.1", target=SYSTEMS["wasm32"],
+                         modified="The version is the GPUI revision that holds these font files.")
+        fonts.append(dict(font, source_refs=[{"type": "vcs", "url": url}]))
+    return fonts
 
 
 def linker_source(name, original):
@@ -130,7 +154,7 @@ def linker_component(target, archive_sha256, name, original, fingerprint):
     source_url = source.get("url", "NOASSERTION")
     identity = f"urn:roc-gui:link-input:{target}:{archive_sha256}:{name}"
     result = component(target + "-native-" + name, name, version, identity, source_url,
-                       source.get("sha256", ""), "UPL-1.0" if name in ("alsa", "macos-interfaces") else "NOASSERTION",
+                       source.get("sha256", ""), "UPL-1.0" if name == "macos-interfaces" else "NOASSERTION",
                        SYSTEMS[target], modified=modified)
     if source_url != "NOASSERTION":
         result["source_refs"] = [{"type": "source-distribution", "url": source_url}]
@@ -141,6 +165,7 @@ def inventory(release, hosts, cache):
     manifest = json.loads((release / "release-manifest.json").read_text())
     archives = manifest["hosts"]["archives"]
     platform_components, platform_edges, companions = [], [], []
+    page = None
     coverage = [gap("native-composition", "Cargo records the compiled dependency closure. Optimizer removal and native build-script/system-library composition are not proven by that record; retain source companions and runtime link evidence."),
                 gap("supplier-sboms", "Native inputs retain exact source and archive identities; recursively bound supplier SBOMs are not available for every Cargo, system or generated-interface component.")]
     for target, system in SYSTEMS.items():
@@ -155,14 +180,20 @@ def inventory(release, hosts, cache):
                                    "urn:roc-gui:host:" + manifest["hosts"]["source_fingerprint"] + ":" + target,
                                    sha256=notice["host"]["sha256"], license="UPL-1.0", target=system)
         native, edges = cargo_graph(notice, metadata, host_id, target)
-        platform_components += [host_component, *native]
-        platform_edges += [edge("Subject", host_id, "contains", "", "Final platform bundle contains this exact sealed native host"), *edges]
+        components = [host_component, *native]
         for name, tool in sorted(notice["toolchains"].items()):
             runtime_id = target + "-runtime-" + name
-            platform_components.append(component(runtime_id, name + " runtime distribution", tool["version"],
+            components.append(component(runtime_id, name + " runtime distribution", tool["version"],
                 tool["source_url"], tool["source_url"], tool["archive_sha256"], target=system,
                 modified="Source distribution identity; only linked runtime portions are used, not the compiler executable"))
-            platform_edges.append(edge(host_id, runtime_id, basis="The native notice recipe retains the runtime distribution's source and terms"))
+            edges.append(edge(host_id, runtime_id, basis="The native notice recipe retains the runtime distribution's source and terms"))
+        platform_components += components
+        platform_edges += [edge("Subject", host_id, "contains", "", "Final platform bundle contains this exact sealed native host"), *edges]
+        if target == "wasm32":
+            fonts = page_fonts(notice)
+            page = {"components": [*components, *fonts], "coverage": coverage,
+                    "relationships": [edge("Subject", host_id, "contains", "", "The page's module was built and sealed with this archive, from the same packages"),
+                                      *(edge("Subject", font["id"], "contains", "", "Font files that the page serves, with their licence beside them") for font in fonts), *edges]}
         companions.append({"filename": source.name, "components": native,
                            "relationships": [edge("Subject", c["id"], "contains", "", "Source companion retains the original compiled dependency source archives") for c in native],
                            "coverage": coverage})
@@ -188,7 +219,7 @@ def inventory(release, hosts, cache):
             platform_components.append(child)
             platform_edges.append(edge(identifier, child["id"], "contains", "", "The admitted dependency.json records this component's exact source/recipe identity"))
 
-    return {"bundle": {"components": platform_components, "relationships": platform_edges, "coverage": coverage}, "sources": companions}
+    return {"bundle": {"components": platform_components, "relationships": platform_edges, "coverage": coverage}, "page": page, "sources": companions}
 
 
 if __name__ == "__main__":

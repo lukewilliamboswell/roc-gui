@@ -1,38 +1,29 @@
 repos:
   - repo: local
     hooks:
-      # Roc scripts run with roc-stable; run hooks inside `blueprint shell`.
       - id: no-tracked-machine-code
         name: Reject staged machine code
-        entry: scripts/check_all.roc --staged
+        entry: blueprint run check -- --staged
         language: system
         pass_filenames: false
-      - id: cargo-fmt
-        name: Check Rust formatting
-        entry: cargo fmt --all -- --check
+      - id: check
+        name: Check pins, policy, bindings, scripts and applications
+        entry: blueprint run check
         language: system
-        files: \.rs$
+        files: (\.(roc|py)$|^Blueprint\.lock$)
         pass_filenames: false
-      - id: roc-check
-        name: Check Roc pins, scripts and applications
-        entry: scripts/check_all.roc
+      # Lints as CI does, against the same verified linker inputs.
+      - id: lint
+        name: Check the format of the crates and lint them
+        entry: blueprint run lint
         language: system
-        files: (\.roc$|^Blueprint\.lock$)
-        pass_filenames: false
-      # Clippy runs through run_cargo.py so the host links against its verified
-      # build-time inputs, the same way CI builds it. Vendored GPUI retains its
-      # upstream lint baseline; its local patches have focused CI regressions.
-      - id: cargo-clippy
-        name: Lint Rust with Clippy
-        entry: python3 scripts/run_cargo.py clippy --locked --package roc-gui-host --all-targets --no-deps -- -D warnings
-        language: system
-        files: (\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.cargo/config\.toml|scripts/(run_cargo|prepare_dependencies)\.py)$
+        files: (\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.cargo/config\.toml)$
         pass_filenames: false
       # Code under #[cfg(target_os = ...)] compiles only for that target, so
       # lint the host for the other operating systems too. Needs zig, and
       # llvm-rc for Windows; a target this machine cannot check prints SKIP.
-      - id: cargo-clippy-other-targets
-        name: Lint Rust for the other host targets
+      - id: lint-other-targets
+        name: Lint the host for the other targets
         entry: python3 scripts/check_host_targets.py
         language: system
         files: (\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.cargo/config\.toml|scripts/check_host_targets\.py)$

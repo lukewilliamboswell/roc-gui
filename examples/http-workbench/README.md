@@ -1,33 +1,19 @@
 # HTTP Workbench
 
-A single-document HTTP client. One request is on screen at a time: method, URL,
-query string, one header, and a body. Sending it produces a read-only readout of
-the status line, the response headers, and the response body.
+A local HTTP client that sends one request at a time, displays the response
+status, headers, and formatted JSON body, and keeps a reusable request history.
 
-The example exercises HTTP authority scoped to one exact origin. That authority
-cannot be inspected, only exercised, so the bench names three honest states in
-its authority bar — not yet exercised, granted for an origin, refused for an
-origin — and a refusal names the exact grant that would answer it. Sends run as
-worker tasks with generation tracking, so a superseded reply cannot overwrite a
-newer one, and Dismiss retires a reply that is still in flight.
-
-## Running
+Built with `Tea` because each request lifecycle transition (drafting, in-flight,
+completed, cancelled, or failed) updates the form, response pane, and history
+together. Requires `Grants.http` for `http://localhost:8080` and
+`Grants.workers` to read response bodies off the UI thread. To target another
+server, change `origin` in `main.roc`.
 
 ```sh
-python3 build.py
-roc build --output=http-workbench examples/http-workbench/main.roc
-./http-workbench -- --host-cap-http-origin http://127.0.0.1:38191
+gui dev examples/http-workbench
+gui test examples/http-workbench
 ```
 
-The grant names the one origin the bench may reach; without it every send comes
-back refused. `fixture_server.py` in this directory serves that origin and is
-started automatically by the specifications.
-
-## Assets
-
-The three shield marks in `icons/` are vendored; their provenance and licences
-are in `icons/NOTICE.md` and `THIRD_PARTY_LICENSES.md`.
-
-## Specifications
-
-The [specifications](specs/) exercise request authority, response handling and stale-reply suppression.
+Shortcuts: `Ctrl+L` focuses the request path, `Enter` in the path field or
+`Ctrl+Enter` anywhere sends the request, and `Escape` cancels an in-flight
+request.

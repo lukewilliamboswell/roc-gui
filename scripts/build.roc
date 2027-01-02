@@ -1,66 +1,57 @@
 #!/usr/bin/env roc-stable
 app [main!] {
-	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	roc: "nightly-2026-11-20-3b29392",
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
+	roc: "0.1.0",
 }
 
 import cli.Cmd
 import cli.OsStr
+import cli.Path
 import cli.Stderr
 import cli.Stdout
 import cli.System
+import src/Apps
+import src/Checks
 
-## Build the native host and stage the admitted linker inputs.
+usage = "usage: blueprint run build -- [--debug] [--host-only] [--film] [--skip-inputs] [--generate-inputs]"
+
+## Build the native host, stage it beside its linker inputs, and build every
+## application with it.
 main! = |raw_args| {
 	args = raw_args.map(OsStr.display)
+	if !args.all(|arg| ["--debug", "--host-only", "--film", "--skip-inputs", "--generate-inputs"].contains(arg)) {
+		return fail!(usage)
+	}
 	target = match (System.target!().os(), System.target!().arch()) {
 		(Linux(_), X64) => "x64glibc"
 		(MacOS(_), Arm64) => "arm64mac"
 		(Windows(_), X64) => "x64mingw"
 		_ => return fail!("unsupported native host")
 	}
-	var $flags = []
-	var $candidate = []
-	var $rest = args
-	while !$rest.is_empty() {
-		match $rest {
-			[flag, .. as rest] if ["--debug", "--skip-inputs", "--source-inputs"].contains(flag) => {
-				$flags = $flags.append(flag)
-				$rest = rest
-			}
-			["--candidate-inputs", directory, .. as rest] => {
-				$candidate = [directory]
-				$rest = rest
-			}
-			_ => return fail!("usage: blueprint run build -- [--debug] [--skip-inputs] [--source-inputs] [--candidate-inputs DIRECTORY]")
-		}
+	if args.contains("--film") and target == "x64mingw" {
+		return fail!("films are made on Linux or macOS")
 	}
-	if !$candidate.is_empty() and (target != "x64glibc" or !$flags.contains("--skip-inputs")) {
-		return fail!("--candidate-inputs requires --skip-inputs on Linux")
+	# Captures name the host's sources.
+	commit = Cmd.new("git").args(["rev-parse", "HEAD"]).capture!()?.trim()
+	dirty = Cmd.new("git").args(["status", "--porcelain"]).capture!()?.trim() != ""
+	run! = |program, words| {
+		Cmd.new(OsStr.from_str(program)).args(words.map(OsStr.from_str)).env("ROC_GUI_HOST_COMMIT", OsStr.from_str(commit)).env("ROC_GUI_HOST_DIRTY", if (dirty) "1" else "0").call!()
 	}
-	adapter = ["scripts/native_build.py"]
-	if !$flags.contains("--source-inputs") and !$flags.contains("--skip-inputs") {
-		run!("python3", adapter.concat(["validate", "--target", target]))?
+	# The Windows adapter builds with a toolchain of its own.
+	if target != "x64mingw" {
+		profile = if (args.contains("--debug")) [] else ["--release"]
+		film = if (args.contains("--film")) ["--features", "roc-gui-host/film"] else []
+		run!("python3", ["scripts/run_cargo.py", "build", "--locked", "--package", "roc-gui-host"].concat(profile).concat(film))?
 	}
-	if target == "x64mingw" {
-		run!("python3", adapter.concat(["windows", "--target", target]).concat($flags))?
-	} else {
-		cargo = ["scripts/run_cargo.py", "build", "--locked", "--package", "roc-gui-host"]
-		profile = if ($flags.contains("--debug")) [] else ["--release"]
-		command = Cmd.new("python3").args(cargo.concat(profile).map(OsStr.from_str))
-		selected = match $candidate {
-			[directory] => command.env("ROC_GUI_CANDIDATE_ALSA", OsStr.from_str("${directory}/alsa-x64glibc.tar"))
-			_ => command
-		}
-		sha = Cmd.new("git").args(["rev-parse", "HEAD"]).capture!()?.trim()
-		dirty = Cmd.new("git").args(["status", "--porcelain"]).capture!()?.trim() != ""
-		selected.env("ROC_GUI_HOST_COMMIT", OsStr.from_str(sha)).env("ROC_GUI_HOST_DIRTY", if (dirty) "1" else "0").call!()?
-		run!("python3", adapter.concat(["stage", "--target", target]).concat($flags))?
+	run!("python3", ["scripts/native_build.py", "--target", target].concat(args.drop_if(|arg| ["--host-only", "--film"].contains(arg))))?
+	Stdout.line!("Built platform/targets/${target}/libhost.a")?
+	if args.contains("--host-only") {
+		return Ok({})
 	}
-	Stdout.line!("Built platform/targets/${target}/libhost.a")
-}
 
-run! = |program, args| Cmd.new(OsStr.from_str(program)).args(args.map(OsStr.from_str)).call!()
+	failed = Checks.run!(Apps.all!()?.map(|folder| { name: folder, program: "roc", args: ["cli/main.roc", "build", folder] }), 1200)?
+	if (failed.is_empty()) Ok({}) else fail!("these do not build: ${Str.join_with(failed, ", ")}")
+}
 
 fail! = |message| {
 	Stderr.line!(message)?

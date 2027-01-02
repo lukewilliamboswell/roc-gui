@@ -1,712 +1,209 @@
+[#how-roc-gui-works]
 = How Roc GUI works
 
-This chapter is the map of roc-gui for advanced users and contributors. It
-explains the path from application state to pixels, the path from input back to
-state, and the replacement model that joins them. You do not need to know GPUI
-internals to follow it.
-
-The crucial detail is that roc-gui does not diff two virtual trees. Explicit
-component boundaries select the scope of an update. Within that scope, keyed
-memoized components can retain their complete mounted subtrees; the remainder
-is rendered and lowered into fresh nodes. Native controls retain their
-interaction state according to a separate, scoped identity contract.
-
-== The model in one page
-
-roc-gui has three representations of a UI:
-
-`Elem` value:: A short-lived Roc description produced by a renderer. It carries
-text, layout, buttons, checkboxes, controlled text inputs, handlers, and
-explicit render boundaries.
-Mounted graph:: The host's canonical, validated tree of native nodes. It is the
-source of truth shared by the interactive window and semantic specifications.
-GPUI entities:: Retained native views materialised from mounted nodes. GPUI uses
-them to perform its rendering-system work and deliver input.
+This chapter outlines the platform's architecture for contributors and anyone
+curious about what runs beneath a Roc GUI application: how responsibilities are
+split across modules and crates, and how threads interact.
 
 [mermaid]
 ....
 flowchart TB
-    S["pure initial state and renderer"] --> D["one session dispatcher"]
-    E["live control event"] --> D
-    T["completion with owning instance"] --> D
-    D --> L{"owner live; event route revision current?"}
-    L -->|no| N["NoChange; release discarded completion"]
-    L -->|yes| A["handler or resolver against latest state"]
-    A --> O["Action: resolve delegation and accepting owner"]
-    O -->|NoChange| N
-    O -->|updating action| I["invalidate strict-ancestor memo snapshots"]
-    I --> C{"valid memo snapshot and same input?"}
-    C -->|yes| R["keep graph; accept next state"]
-    C -->|no| V["render owner; match keyed children during lowering"]
-    V --> F["fresh nodes and retained subtree references"]
-    R --> G
-    N --> G["validate and commit one graph decision"]
-    F --> G
-    G --> P["publish successor session and accepted tasks"]
-    P --> D
-    G --> W["GPUI views, layout, paint, presentation"]
+    T["Tea and TeaUi"] --> P["Program"]
+    S["Signals and SignalsUi"] --> P
+    P -->|commands| W["wire: one tree"]
+    W -->|changes| V["view: GPUI"]
+    V -->|events| P
+    W -->|requests| X["services and worker jobs"]
+    X -->|answers| P
+    V -.-> O["observe: recording"]
+    W -.-> O
+    X -.-> O
 ....
 
-The application never mutates the mounted graph or GPUI entities directly. It
-returns an `Action`; the platform turns that action into exactly one patch; and
-the host applies it through the same graph implementation in every GUI host and
-the semantic runner.
+== Repository layout
 
-Resource security has a separate boundary from graph ownership. The application
-process is confined by the operating system; trusted broker services own
-protected selection, persistent identity, and revocation. Opaque Roc handles
-cross that boundary, while raw paths and platform persistence mechanics do not. The
-Resource access chapter describes that boundary.
-
-== From state to pixels
-
-=== The application renders a value
-
-`Gui.run` supplies pure initial state, a pure renderer, and optional
-resizable-window metadata. Calling the renderer produces an immutable
-`Gui.Elem(State)` description. Composition stays in Roc: styled and semantically
-named `Gui.row`, `Gui.col`, `Gui.panel`, `Gui.text`, `Gui.button`, and
-named `Gui.scroll` regions build the tree. `Gui.translate` introduces a local
-boundary with ordinary state adapters; `Gui.translate_with` and
-`Gui.try_translate` add explicit keys and optional policies. They are pure
-descriptors, with no setup-time registration or function-identity comparison.
-A translation adds no layout surface.
-
-An `Elem` is not a long-lived widget object, and rendering one does not draw
-pixels. It is an intermediate value consumed immediately by platform lowering.
-The application renderer runs initially and after an updating event; it does
-not run for every display frame.
-
-=== The platform lowers the description
-
-The platform lowers the `Elem` description into native nodes with host-issued
-identities. The result is staged separately from the visible graph so it can be
-validated as a complete change before commit.
-
-Framework-owned element-descriptor traversal, native-node lowering, and boundary
-retirement use explicit work stacks. Enter and finish items preserve child
-order, native scopes, delegation ownership, and measurement boundaries while
-keeping unfinished traversal in managed memory. Finish items hold shallow
-container properties or owner metadata, allowing processed descriptions to be
-released incrementally. Native entity materialization and retirement use the
-same iterative traversal principle.
-
-Traversal and callback execution have distinct depth contracts. Descriptor
-mapping suspends container reconstruction in heap work items; render adapters
-compose typed state projections and result adaptation. Verify these owners
-independently, including both a deeply nested structural tree and a chain of
-translation boundaries. Native layout is a third execution path with its own
-verification requirements.
-
-Typed state adapters use a fixed-result continuation protocol. A renderer,
-projection, memo predicate, or action adapter returns a work item instead of
-calling an arbitrarily deep adapter chain to completion. Both descent into a
-child and ascent through parent setters suspend before invoking the next
-continuation. Adjacent states can have different types; their values remain in
-typed Roc closure captures. The work executor has no application-state payload
-and the host does not decode one.
-
-Protocol builders and continuations are pure. Effects execute in deferred work
-items, including the terminal item that commits the transition or delivers a
-task resolver. One iterative executor drives those items. Configured getters
-and setters have distinct work tags, so their invocation counts measure actual
-projection callbacks rather than the number of adapter wrappers. A missing
-projection short-circuits its remaining chain, and a rejected setter discards
-the candidate before delegation handling or task launch.
-
-During the same walk, the platform builds event routes and records each
-boundary's instance, renderer, native root, parent, and route revision. A route
-connects a native event identity to a Roc handler and its owning boundary.
-Routes and boundaries live in indexed registries; each boundary owns lists of
-its direct routes and child boundaries, so replacing it need not filter all
-routes in the application.
-
-Application keys retain all 256 SHA-256 digest bits. String keys hash a byte
-`0` followed by UTF-8 bytes; numeric keys hash a byte `1` followed by eight
-little-endian bytes. This separates numeric and string identities without a
-short-name limit or truncation. String literals use `Gui.Key.from_quote` at
-compilation; computed strings use `Gui.Key.from_str` at runtime.
-
-Lowering resolves a keyed boundary using its surviving owner, native-container
-scope, and full SHA-256 key digest. The host validates the 32-byte digest and
-assigns a separate, monotonically increasing mounted-instance ID. A matching
-key preserves the lifetime across parent rebuilding and reordering within that
-scope. Duplicate keys in one scope are rejected. Unkeyed translations allocate
-fresh lifetimes when reconstructed by their parent; a local update preserves
-its own boundary. Key names and digests never enter observatory captures.
-
-A keyed column carries a persistent ordered sequence and its exact
-one-generation journal into lowering. The Roc owner applies that journal to its
-persistent keyed-instance metadata, then publishes one atomic mounted-graph
-transaction and one native-container transaction. Inserts and sets render the
-affected item; moves retain its component and native identity; removals retire
-that identity and its routes. If the mounted owner has an older revision, the
-column lazily enumerates its complete ordered snapshot and reconciles surviving
-keys. Any rejected operation publishes neither graph nor native state. The Roc
-runtime, graph, native container, and GPUI frame each record only the work they
-own, so a bounded graph edit is not used as evidence for unmeasured layout or
-paint.
-
-A keyed boundary can opt into memoization. A matching instance with the same
-policy and valid snapshot compares the saved input with its input in latest
-state. A hit retains the complete marker subtree, routes, and nested boundaries
-without rendering or lowering its contents. A miss builds a fresh marker and
-contents, giving nested keyed translations the same opportunity to survive.
-Enabling or disabling memoization rebuilds and resets the cache while retaining
-the instance and its tasks. Unmemoized boundaries keep no input snapshot.
-
-Lowering ends with exactly one `Mount`, `Replace`, or `NoChange` commit. Staging
-alone cannot modify the visible graph.
-
-=== The host validates and commits
-
-The host validates a staged tree before accepting it. References and ownership
-must be internally consistent, the result must describe one valid tree, and a
-replacement target must still belong to the mounted graph. Retained roots must
-be live component markers from the subtree being replaced. They form a disjoint
-forest: none can be retained twice, shared with another owner, or made its own
-ancestor. Validation visits fresh nodes and the retained frontier, using saved
-subtree summaries for whole-graph constraints instead of traversing retained
-contents.
-
-The canonical `MountedGraph` then applies the patch:
-
-* `Mount` installs the first root.
-* `NoChange` leaves the graph untouched, including when an accepted state change
-  needs no new UI after memo comparison.
-* `Replace` atomically substitutes a staged tree containing fresh nodes and
-  explicitly retained subtrees for a mounted subtree.
-
-The graph decision is the transaction's acceptance boundary. Only after it
-succeeds does the host publish the successor session, component registry
-changes, and submitted jobs. Rejection releases staged ownership without
-publishing a new dispatcher or starting a task against an uncommitted tree.
-
-Node IDs and component mount tokens are distinct and never reused. A node ID
-removed by replacement is stale. A component's mount token survives a matching
-rerender, but retirement ends its lifetime even if the same key is mounted
-again later.
-
-=== The host materialises GPUI views
-
-Ordinary newly mounted graph nodes become GPUI `Entity<NodeView>` values. Rows
-and columns become flex containers, panels become styled surfaces, dialogs
-become centred modal layers with input-blocking scrims, popovers become an
-anchor wrapper with a floating surface, splits become two pane holders either
-side of a focusable divider, drop targets become flex columns that take GPUI's
-external file drops, text becomes a text
-child, and enabled action buttons add focus, keyboard, and pointer
-listeners. A boundary marker materialises as a transparent single-child view,
-not a synthetic row, column, or styled surface. Retained marker subtrees retain
-their native views without rebinding their unchanged content. Disabled action
-buttons add no event listener or tab stop. Text input
-entities retain native focus, caret, selection, and IME preedit state while
-committed values cross the same controlled Roc replacement boundary. IME
-preedit remains transient in the editor and dispatches one change when the
-composition commits. A virtual list is the deliberate exception: its complete
-keyed item subtrees remain in the canonical graph, but GPUI's
-viewport callback creates entities only for intersecting fixed-height rows and
-recycles entities that leave the range. GPUI asks for one row to measure and
-then for the rows it shows, so a list's frame is settled once, after GPUI has
-drawn it: rows that left the view are recycled, the measured row is kept, and
-the frame's materialisation is recorded. The host connects the new native
-subtree to retained entities around its boundary and releases replaced views.
-
-A list of rows produced on demand goes further: the canonical graph holds only
-a window of its rows. The list lowers inside its own transparent render
-boundary, and lowering asks the host which rows to build, because the host owns
-the viewport. The host keeps that viewport per boundary instance, since the list
-node is replaced whenever its window moves. It places the rows the viewport
-shows and one viewport either side, applies a scroll request once per serial,
-and, before GPUI has drawn the list, takes the viewport to be as tall as the
-window. GPUI's callback draws the list's full length and holds the place of a
-row that is not mounted. When a settled frame shows rows within half a viewport
-of the mounted edge, or shows a new range the application asked to hear of, the
-host dispatches the list's own route. That turn renders the list boundary again
-against unchanged state, which invalidates no ancestor's memo snapshot, and the
-new window replaces the old one in one ordinary patch. An action a row raises
-passes through the transparent boundary to the list's owner.
-
-A canvas that asks for its size is settled the same way, after the frame. Its
-prepaint records the bounds GPUI laid it out at and defers the report until the
-frame is drawn. The mounted graph holds the size last reported to each canvas
-and carries it by identity across a rebuild, as it carries hover and focus, so
-a size is dispatched through the canvas's route only when it is new to that
-canvas. Both runners ask the graph, which is what makes a size reported once
-whichever runner lays the canvas out.
-
-The host enables GPUI's native view cache for non-root button leaves, rows,
-columns, and panels whose pixel width and height equal their minimum and
-maximum dimensions and whose `grow` is false. Transparent single-child
-boundary chains share that eligibility. Baseline-aligned subtrees use ordinary
-layout so that descendant content supplies the correct alignment baseline.
-
-An unchanged eligible container reuses its subtree without constructing its
-children's native view elements. A changed descendant invalidates the ancestor
-path; rebuilding an ancestor permits independently unchanged children to reuse
-their caches. Changed geometry, clipping, inherited text style, and explicit
-window refresh invalidate affected cached content. Reused subtree frame ranges
-are relocated when the frame completes, preserving later child updates and
-native event routing.
-
-Intrinsic and flexible dimensions follow ordinary GPUI layout. Changing a
-retained node's dimensions or baseline context reevaluates cache eligibility.
-This cache is independent of Roc boundary memoization. Rebuilding containers
-still visits their immediate children, and GPUI scene replay and native input
-dispatch have their own scaling costs.
-
-A node ID identifies a node, not a control. Because it is never reused, a patch
-that rebuilds a subtree gives the same control a new ID, and keying the GPUI
-element by it would hand that control a new element on every patch and discard
-the element state GPUI holds — the pending mouse-down that pairs a press with a
-release, the scroll offset, the focus. The host therefore keys each element by
-the node's *element identity*: the path of sibling keys from the mounted root,
-each key the node's own semantic name where it has one and its position among
-its siblings where it has not, with repeated sibling names separated by
-occurrence. A staged node claims back the view of a retired node with the same
-identity and the same kind. Component instance tokens also scope these paths:
-two instances may contain controls with the same local name without sharing
-native editor or interaction state. Within an unchanged structural scope, a
-control can survive repeated rerenders under a held press. Nothing of the retired
-node's content survives with it: handlers are rebuilt from the staged node, so a
-click still routes to the live node ID, and a control whose name changed or that
-left the tree has a different identity, gets a different element, and drops the
-press rather than having it misrouted to whatever took its place.
-
-Keys do not promise arbitrary reparenting. Moving a component within its keyed
-parent scope preserves its instance; changing an ancestor's kind, name, or
-structural path remounts it. Removing and recreating the same key also remounts
-it. Native focus, caret, IME preedit, scroll offsets, and pending presses belong
-to these scoped lifetimes, not to a globally reusable application key. A virtual
-row leaving the materialised viewport does not remove its canonical component
-instance or revoke its tasks. A row produced on demand that leaves the mounted
-window leaves the graph, and its components retire with it like any removed
-subtree; state that must outlive the row belongs to the list's owner.
-
-An ordinary patch keeps focus on the control that had it, by its stable role
-and semantic name, even where the node carrying that control is a new one. A
-control that leaves the graph entirely hands focus to whatever now occupies its
-place in the tab order — for a deleted row, the row that followed it, and for
-the last control, the new last one. Focus is dropped only when a graph has
-nothing focusable left, because then there is nowhere for it to go.
-
-While a dialog is mounted, controls outside its graph subtree do not install
-pointer listeners or tab stops. The runtime focuses the first enabled dialog
-control, routes Escape to the dialog node, and restores the opener by its stable
-role and semantic name after the dialog leaves the graph.
-
-A popover mounts its anchor and its content together, and the graph decides
-when the content presents. The pointer resting on the anchor arms the
-popover's delay, the host waits it out on the window's clock and asks the graph
-again, and focus entering the anchor presents it at once. The surface is drawn
-as a deferred, window-anchored layer beside the anchor, so no scroll region
-clips it. Escape that no dialog takes reaches the window root and closes every
-presenting popover. The graph carries hover and presentation state across a
-rebuild by identity, so an application that rerenders the anchor under the
-pointer neither closes the surface nor sees a second enter. A newly mounted
-dialog retires background popover state as it does background hover state.
-Opening and closing a surface runs no Roc: it is presentation, owned by the
-host, and counted by the graph that decides it.
-
-A split mounts both of its panes, and the graph decides which it presents: a
-collapsed split's sized pane stays mounted, with its component lifetime and its
-tasks, but it is neither drawn nor presented to locators. The host measures a
-drag of the divider from the press, against the bounds the split carries, in
-one rule both runners call, and asks Roc only for a size the divider does not
-already show. The divider's keys are shortcuts of the split, live only while
-the divider itself holds focus, so they reach Roc through the same shortcut
-route every region uses.
-
-A drop target carries the file types it accepts, so the host admits a drop
-without asking Roc: GPUI delivers the operating system's file drop to the
-target it hit-tests, the host checks each dropped item as it checks a chosen
-file, and the target's route asks for the grants as it runs. A window
-specification drops through those same GPUI events; the semantic runner admits
-the same paths and takes the same route. The files a drop grants are made only
-when that route asks, so a drop that reaches no live route grants nothing.
-
-Shortcuts are declared by elements, so the graph knows every live one and the
-component that owns it. GPUI offers a keystroke to its keymap's actions along
-the focus path first: the host's Tab, Escape, and App access chords at the
-root, a focused control's activation keys, and a focused text input's editing
-keys. A keystroke no action took, and that a focused field is not typing,
-reaches one listener at the window root, which asks the graph for the shortcut
-it reaches. The graph walks up from the focused control to find the regions
-enclosing it, innermost first, then asks the regions holding window shortcuts;
-it never visits the rest of the tree, and it counts every comparison. The
-matched region's single route runs the shortcut's handler as a `key` cycle. A
-focus request is a serial on a region: the graph carries each region's serial
-across a rebuild by identity, so only a new serial asks, and after applying a
-patch the host focuses the first enabled control inside the region that asked.
-The semantic runner resolves a `key` step and honours a request through the same
-graph calls.
-
-The host notifies GPUI of the changed entity. GPUI owns subsequent rendering,
-layout, prepaint, paint, and presentation. roc-gui does not calculate geometry
-or issue GPU commands in Roc, and one application event does not necessarily
-correspond to one presented frame.
-
-== One event turn
-
-[mermaid]
-....
-sequenceDiagram
-    participant U as User or specification
-    participant G as GPUI or semantic locator
-    participant H as Host
-    participant P as Roc session
-    participant A as App handler
-
-    U->>G: activate or edit a named control
-    G->>H: live node ID and private event payload
-    H->>P: dispatch(node ID)
-    P->>P: check owner liveness and route revision
-    P->>A: handler(latest state, event)
-    A-->>P: Action
-    alt NoChange or memo hit at render owner
-        P->>H: stage NoChange
-    else Updating action
-        P->>P: resolve delegation and render scope
-        P->>P: compare, render, and retain keyed children
-        P->>H: stage Replace(old root, new root)
-    end
-    P->>H: stage successor session and any task
-    P-->>H: return from Roc turn
-    H->>H: validate staged transaction
-    alt Accepted
-        H->>H: splice graph and publish successor and jobs
-        H->>G: materialise and notify changed entities
-    else Rejected
-        H->>H: discard staged ownership without starting jobs
-    end
-....
-
-The session is one-shot state: one boxed dispatcher owns the state, routes, and
-boundaries valid for the mounted graph. Events and worker completions enter
-that same dispatcher through a typed Roc message, and each accepted turn
-installs its successor. The ABI erases boxed callables, not an unboxed generic
-state union. There are no separate installed event and completion closures
-forcing duplicate captures of the root state.
-
-Handlers receive the latest state rather than a render-time snapshot. The host
-checks that native event IDs remain live; Roc also checks the owning instance
-and its route revision. Rebuilding a live component advances its revision, so a
-callback from an old route cannot address a new handler in that same instance.
-
-== Boundaries determine update scope
-
-`Gui.translate(render, get, set)` relates child state to parent state and
-creates a rendering, delegation, and task-ownership boundary. The application
-renderer is the root boundary. `Gui.translate_with` supplies a key and optional
-policies; `Gui.try_translate` uses fallible getters and setters for removable
-state. Adapters operate on state rather than decoding keys. The `lift` method only
-adapts a prebuilt element's handlers: it adds no lifetime or boundary and does
-not consume delegation.
-
-`Gui.Action.update` commits through the adapters and renders only the originating
-boundary. It neither renders nor compares unrelated siblings. Parent summaries
-respond through explicit delegation or composition within one render boundary.
-The platform does not infer dependencies by tracking state reads.
-
-`Gui.Action.delegate(next_child)` constructs a candidate parent and passes it to the
-nearest translation's `on_delegate` callback. Its parent action accepts,
-revises, vetoes, starts parent-owned work, or delegates further. `Gui.Action.none()`
-vetoes the entire candidate. Delegation reaching the root becomes a root
-update; the default callback accepts with `Gui.Action.update`.
-
-A key promises a stable logical component and state projection for its mounted
-lifetime. Rebinding either requires a different key. Removal, a changed key or
-scope, and owner remount all end a lifetime. Missing projections cannot recreate
-deleted state, and emitting a boundary with a missing projection is an
-application error. Parent-owned data survives reconstruction unless changed by
-an action.
-
-=== Memoization is an explicit behavioral contract
-
-Memoization is opt-in through `memo: Some(compare)` on a keyed translation.
-Ordinary translations require no equality and retain no comparison snapshot.
-Comparison is performed only at boundaries reached by rendering. The input
-must include all variable rendering and captured-handler dependencies,
-including labels, layout choices, and parent properties. Renderer captures and
-comparators remain semantically stable for the keyed lifetime; no function or
-pointer equality establishes identity.
-
-Returning `True` promises that keeping the old subtree and its handlers is
-observationally equivalent to rebuilding with the new input. Ordinary equality
-is suitable only when it satisfies that promise. Custom equality can omit a
-relevant field, and floating-point equality can equate positive and negative
-zero even when a renderer distinguishes them. A false negative costs work; a
-false positive violates the application contract. The availability of equality does not establish this behavioral law. Deterministic
-floating-point calculations do not imply representation-sensitive equality:
-inputs whose signed zero matters need an exact wrapper or a custom comparator.
-No hashing or comparison of renderer functions is used.
-
-The saved snapshot belongs to the mounted output. A local descendant update
-invalidates every strict ancestor's memo snapshot, even when those ancestors
-are not rendered. That prevents an ancestor's old `A` snapshot from incorrectly
-skipping after descendants changed it through `A -> B -> A`.
-
-Typed child snapshots are erased into boxed comparison closures over the root
-state, not stored in an existential record field. Retaining such snapshots can
-increase reference counts and prevent Roc's in-place updates. The single
-session avoids an unnecessary duplicate root capture; it does not guarantee
-unique ownership of lists, strings, resources, or indexed registry nodes.
-
-== Asynchronous action turns
-
-A `Gui.Action.task` proposes its pending state and a boxed worker. After graph
-acceptance, the host queues the worker on the native pool. The worker runs its
-continuations and hands a boxed reducer to the host completion slot. The UI
-thread delivers that reducer through
-the latest session, applies its action with the same ownership and memoization
-rules as an event, and commits one graph decision.
-
-A task belongs to the boundary instance that accepts the task action. A
-matching ancestor rerender or keyed reorder preserves that owner. Semantic
-removal retires it permanently. Before invoking a completion or any captured
-child getter, the session verifies that the owner and its ancestor projections
-still exist. A removed owner's completion is discarded; it never recreates
-child state and never falls back to the root. To outlive a child, work must be
-started by a surviving ancestor, including through `on_delegate`.
-
-=== Task lifetime, supersession, and cancellation
-
-The host issues each task when the transaction that proposed it commits, and
-records it against its owner and an optional key. Every issued task ends in
-exactly one way:
-
-delivered:: its worker published a completion and the UI thread applied it;
-superseded:: the same owner committed a newer `Gui.Action.keyed_task` with the same
-key;
-cancelled:: the owner committed a `Gui.Action.cancel` for its key, the owner was
-removed from the mounted graph, or the session ended.
-
-Supersession and cancellation are staged with the turn that asks for them and
-take effect only when its transaction commits, like the task launches of the
-same turn: a removed owner's tasks end first, then the turn's cancellations,
-then its new tasks are issued. A task that ends undelivered never reaches the
-application. If a worker has not started it, it never runs. If it is running,
-a capability wait it is blocked in is interrupted: a timer's `next!` and a
-watch's `next!` return `Canceled`, leaving the timer or watch itself running
-for a later task, and a SQLite statement stops through its connection's
-`sqlite3_interrupt`, backed by a progress handler for a statement that had not
-yet begun to step. If its completion is already queued, the UI thread drops it
-where it takes it. No undelivered completion enters Roc, so none records a
-cycle.
-
-The task owner keeps six deterministic counters: tasks issued, completions
-published, completions delivered, tasks superseded, tasks cancelled, and
-capability waits interrupted. Issued tasks minus delivered, superseded, and
-cancelled ones are the work still outstanding; that difference is what a
-window run's settling waits on. A gauge of the running tasks blocked in an
-interruptible wait, or ended and still unwinding, lets a specification cancel a
-task that is certainly blocked rather than one still queued, and then wait
-until it has released what it held.
-
-Keys are scoped to the owning boundary instance, so two instances of one
-component never supersede each other. An unkeyed `Gui.Action.task` supersedes nothing
-and is cancelled only with its owner. Discarding a completion releases its
-result and captured resources through normal reference counting. Roc values
-cross threads only as owned erased callables; generic state and actions remain
-boxed across the ABI.
-
-Periodic subscriptions use the same route. A timer has at most one waiting
-`Gui.Timer.Handle` `next!` task. Its wait parks on a worker and returns a normal boxed
-reducer; the UI thread applies that reducer through the installed session.
-Cancellation wakes the waiter, and cadence advances from the completion of the
-preceding pull, so a slow consumer cannot create an unbounded event backlog.
-
-HTTP requests also use `Gui.Action.task` and the canonical worker/completion route.
-An opaque `Box(U64)` client names a host registry entry for one explicitly
-granted origin. The initial URL and every redirect retain its scheme, host, and
-effective port.
-Application-data file operations use that route as well. Roc retains only an
-opaque typed read-write directory handle; the host confines flat child names to
-the granted application root, bounds values, and commits each atomic write by
-synchronising a private temporary file before an in-root rename. Application
-request identities decide whether a completion is still current on the UI
-thread.
-Clipboard observation follows the same capability and task boundary. GPUI's UI
-context owns operating-system reads and writes; the host publishes only the
-latest bounded text and a monotonic sequence to capability-checked worker
-calls. The application timer supplies backpressure and cancellation. Neither
-the shared snapshot nor clipboard values are observatory fields.
-The host applies explicit scheme, timeout, redirect, header, request-body, and
-response-body limits before returning an owned reducer to the UI thread. It
-buffers one bounded byte response rather than exposing a streaming callback.
-Applications suppress obsolete completions by comparing their request identity
-with latest state. URLs, headers, bodies, and response text never enter host
-captures or deterministic diagnostics.
-
-Directory, HTTP, and timer handles are typed nominal wrappers over `Box(U64)`.
-Each token names a host registry entry containing a `cap_std::fs::Dir`; final box deallocation
-removes that entry. The phantom resource kind leaves room for other handle
-families without allowing their types to be confused. The trusted resource
-broker creates a grant only for the selected project. Listing and child
-acquisition operate relative to the stored handle, and child acquisition uses
-the no-follow operation from `cap-fs-ext`.
-
-== There is no node-level diff
-
-roc-gui compares declared component inputs and matches explicit component keys;
-it does not diff arbitrary old and new `Elem` descriptions or mutate equivalent
-ordinary nodes in place. Fresh output outside retained component subtrees gets
-fresh node IDs, even if its text and position are unchanged.
-
-This makes the costs and semantics direct:
-
-* the boundary structure exposes replacement and invalidation scope;
-* key scope and memo equivalence are explicit application contracts;
-* removed routes and node IDs become unambiguously stale; and
-* work is attributed separately to comparison, rendering, lowering, graph
-  validation, retirement, and native materialisation.
-
-An ancestor render still enumerates its immediate output and the component
-frontier it emits. Memoization does not make that enumeration free. Registry
-indexing avoids global route scans, but immutable index updates can copy paths,
-and an application's keyed getter can itself perform a linear collection
-search. Scaling claims must account for each of those owners instead of
-attributing every allocation or callback cost to rendering.
-
-The scaling suite exercises full-root collections, local boundaries, text
-density, tree depth, and tree breadth so the consequences of replacement scope
-remain visible as the implementation evolves.
-
-== Origin of the Action-State model
-
-Richard Feldman’s
-https://gist.githubusercontent.com/lukewilliamboswell/5c41387f4e3ee1d494d0c445616acffd/raw/4945dba566f9f27bd895c82765d038f2539dcfe2/gistfile1.txt[_Design Idea: Action-State_]
-explains the design behind pure rendering, action values and translations
-between parent and child state. Roc GUI combines that model with explicit keys,
-host-owned mounted lifetimes and memo equivalence. State ownership identifies
-the subtree an accepted action needs to update.
-
-== How this compares
-
-[cols="1,2,2,2",options="header"]
+[cols="1,3",options="header"]
 |===
-|Model |What persists |How application changes arrive |Identity on update
+| Component | Responsibility
 
-|roc-gui
-|Mounted graph and GPUI entities outside rebuilt output and inside memo hits
-|A state-derived subtree and explicit retained roots become one graph decision
-|Scoped keyed component lifetimes; fresh ordinary IDs except in retained subtrees
+| `platform/`
+| Public Roc API: both frontends (`Tea` and `Signals`), UI elements, styles,
+and services. Both frontends compile to the same `Program` type that converts
+events into wire commands.
 
-|Virtual-tree reconciliation
-|A native/render tree, often plus a previous description
-|Old and new descriptions are diffed, commonly using keys
-|The reconciler may preserve matching nodes
+| `crates/wire`
+| Wire protocol decoding and the retained UI node tree. Independent of any UI
+rendering library.
 
-|Immediate mode
-|Rendering-system state rather than an application widget tree
-|Application code describes the interface repeatedly, commonly each frame
-|Usually not expressed as persistent application widget identity
+| `crates/view`
+| GPUI rendering, pointer/keyboard input, focus management, text editing,
+accessibility bridges, and specification step execution.
 
-|Traditional retained widgets
-|Application-visible widget objects
-|Application code mutates long-lived widget properties and children
-|Widget objects ordinarily retain identity until explicitly removed
+| `crates/services`
+| System service implementations (files, HTTP, storage, clipboard, workspace)
+and grant enforcement.
+
+| `crates/workers`
+| Background worker runtime: fiber stacks, thread pool, reactor, and teardown.
+Core scheduling, reactor, and handle-table invariants live in three OS-free
+crates (`crates/scheduler`, `crates/reactor`, `crates/handles`) so they can be
+model-checked directly.
+
+| `crates/observe`
+| Asynchronous SQLite capture writer and process sampler.
+
+| `crates/host`
+| Native desktop host linked into compiled Roc executables.
+
+| `crates/web`, `web/`
+| Browser WebAssembly host, Wasm bridge, Web Worker runtime, and DOM
+accessibility mirror.
+
+| `cli/`, `observatory/`
+| The `gui` CLI, SQL capture queries, and the Observatory GUI viewer.
 |===
 
-roc-gui combines a declarative Roc front end with retained native state. It is
-not immediate mode because the application does not redraw the interface every
-frame. It is not virtual-DOM reconciliation because render boundaries,
-and declared memo equivalence, not a general tree diff, choose what survives. GPUI may perform its own internal
-rendering invalidation; that is separate from roc-gui's application graph
-replacement model.
+`crates/host/src/roc_platform_abi.rs` is generated from `platform/main.roc`
+(see <<generated-bindings>>).
 
-== Semantic tests use the production graph
+== Single UI tree
 
-The semantic runner stops after the mounted-graph layer because it needs
-no display server to locate semantic controls or assert text. It invokes the
-real Roc renderer and dispatcher, consumes the real patches, and uses the same
-`MountedGraph` implementation for validation, replacement, event routing, and
-node accounting. It does not reproduce those behaviours in a test-only graph.
+The host maintains one authoritative description of the UI: the retained node
+tree in `crates/wire`. Each command batch mutates this tree and reports which
+nodes changed. Windowed rendering, headless execution, screen-reader bridges,
+specifications, and performance captures all operate on this single tree.
 
-The interactive host continues by materialising GPUI entities. Consequently,
-semantic specifications prove application behaviour and mounted topology, but do not
-exercise `NodeView`, display frames, layout, paint, GPU work, or presentation.
-Those require the interactive production path.
+Every node receives a unique, never-reused key on creation. Host-managed state—
+keyboard focus, scroll offsets, and text cursor/selection—binds to that key so
+it survives attribute updates and reordering and cleans up automatically when
+the node is removed.
 
-== Threading and observability
+Application state lives strictly in Roc. The host holds an opaque handle to it
+between turns without inspecting its contents.
 
-Application callbacks, graph commits, GPUI entity updates, and window work stay
-on the interactive application path. Work owners maintain deterministic
-component counts even when capture recording is disabled, so specifications
-observe the same facts in both runners. Clock reads and capture records remain
-behind recorder enablement.
+== Turn execution
 
-With recording enabled, work owners emit bounded records. A separate writer
-thread drains them in batches and commits transactions to the `.rgstats` SQLite
-capture. UI behaviour never waits for a report query. If the recorder cannot
-accept evidence, the capture records that loss rather than presenting partial
-data as complete.
+Each event triggers a single turn: the host invokes Roc, decodes and applies
+the returned command batch, and dispatches any requested effects (see
+<<wire-protocol>> for the binary format). Two invariants hold across all turns:
 
-A timer means only the phase that owns it. Host application timing is not a
-substitute for later layout, paint, GPU execution, or presentation. The
-Understanding captures chapter covers availability and report views, and the
-Measuring scaling chapter covers representative workloads.
+* Turns execute sequentially on the UI thread; application code never observes
+  concurrent events.
+* All async service responses waiting in the outbox coalesce into a single
+  turn.
 
-== Correctness boundaries
+Any unrecognized command or invalid attribute aborts the application with an
+error message. Silently ignoring malformed commands would leave the screen out
+of sync with application state.
 
-The platform and host maintain these invariants across every event turn:
+== Incremental updates
 
-* one initial mount and one canonical mounted root;
-* one completed action and graph decision per dispatch;
-* unambiguous native identity for every live node;
-* structurally valid changes applied only to mounted targets;
-* stable logical projections and unique full-digest keys within each scope;
-* retained subtrees keep their routes, descendants, and native identities;
-* rebuilt routes advance their owner's revision; retired instances never revive;
-* ancestor memo snapshots invalidated after descendant updates;
-* completion owner liveness checked before captured state projections run;
-* successor state, routes, and tasks published only after graph acceptance; and
-* mounted-graph commit before GPUI materialisation.
+Work should scale with what changed, not with total window complexity. Four
+layers cooperate to keep updates localized:
 
-A malformed ABI value or structurally invalid patch is a platform defect, not
-application input to recover from. The host rejects it at the ownership
-boundary rather than displaying a partially mutated graph.
+. *Frontend:* `Tea` diffs the new view against the previous one and skips
+  memoized `Tea.lazy` subtrees; `Signals` re-evaluates only subscriptions
+  reading modified cells.
+. *Wire tree:* The host updates only nodes named in the command batch and
+  propagates the set of dirty node keys to the view.
+. *GPUI view:* Unchanged views reuse their cached output. Any container whose
+  size is determined by its style rather than its children becomes an isolated
+  view boundary (*part*), so internal changes re-layout and repaint only that
+  part.
+. *Virtualized lists:* `Ui.list` instantiates GPUI elements only for visible
+  rows and a small overscan buffer.
 
-Rows and columns stream their lowered child identities into nesting-safe,
-host-owned builders. The closing node effect consumes its builder and stages
-the same ordered graph node used everywhere else. This ownership boundary
-avoids allocating a temporary Roc child-identity list and then copying it into
-host storage. A patch cannot commit while a child builder remains unfinished,
-and builders must close in nesting order.
+Each layer emits deterministic counters bounded by scaling specifications (see
+<<measuring-scaling>>).
 
-== Responsibilities when extending the platform
+== Threading model
 
-[cols="2,4",options="header"]
+[cols="1,3",options="header"]
 |===
-|Concern |Primary owner
+| Thread(s) | Work
 
-|Public state, element, action, and layout API
-|Roc platform
+| UI thread (1)
+| Roc turns, layout, painting, input handling, and dispatching service calls.
+Never blocks.
 
-|Lowering, routes, boundaries, and dispatcher succession
-|Roc platform
+| Worker pool (CPU count − 1)
+| Runs worker jobs. Waiting jobs park off their thread so another ready job can
+run.
 
-|Hosted effects and ABI ownership
-|Platform and Rust host boundary
+| Reactor thread (1)
+| Drives OS timers and non-blocking socket/pipe readiness for waiting jobs.
 
-|Canonical graph, patch validation, and accounting
-|Host graph
+| Blocking pool (up to 4)
+| Runs OS calls that lack non-blocking APIs (filesystem I/O, SQLite, DNS
+lookups).
 
-|Native appearance, click input, and entity materialisation
-|GPUI host
+| Service threads
+| Host-side timers, HTTP client connections, and file watchers.
 
-|Tab order, visible focus, and Enter/Space control activation
-|GPUI host over the canonical button and checkbox nodes
-
-|Headless semantic driving and locators
-|Semantic runner using production structures
-
-|Capture lifecycle, batching, SQLite schema, and reports
-|Observatory
+| Observatory threads (2)
+| One SQLite writer thread and one process memory/CPU sampler thread.
 |===
 
-A new feature crosses every owner it needs: public API, lowering and ABI, graph
-representation and validation, GPUI behaviour, semantic locators and specifications,
-scaling coverage, and documentation. The governing rule is one mounted graph,
-one event route, and one production path: tests and measurements drive those
-structures; they do not imitate them.
+Only byte buffers and reference-counted handles cross thread boundaries. A
+handle represents a host-owned file, socket, or database; when Roc drops its
+last copy, the host closes the underlying OS resource. See
+<<how-worker-jobs-run>> for worker scheduling details.
+
+== Services and testability
+
+Service requests leave Roc as wire commands and return asynchronously. Each
+service checks the sealed grants, launches the operation, and returns
+immediately. When work completes on any thread, the result goes into the outbox
+and is delivered on the next UI turn.
+
+OS interactions sit behind narrow boundary traits at the edge of
+`crates/services`. Specification runs substitute only those boundary traits
+(dialogs, temp filesystem, virtual clock, stubbed network), exercising the
+exact same validation, grant checks, and wire decoding as production (see
+<<resource-access>>).
+
+== Unified production and test path
+
+Windowed runs, headless specification runs, and offscreen screenshots all mount
+the same `crates/view` on the same `crates/wire` tree. Specification actions
+resolve elements via accessibility role and name, compute the visible hit
+point, and inject real platform input events. Because there is no alternate
+test API, specifications can only perform actions a real user can perform.
+
+== Performance observation
+
+Every component that owns a unit of work records its own counters and timings
+directly to the recorder. Events, turns, tree syncs, and painted frames carry
+explicit causal links. When recording is off, no clocks are read and no records
+are allocated. Stages without a single owning boundary are recorded explicitly
+as `unavailable` (see <<understanding-captures>>).
+
+== Native vs. browser hosts
+
+[cols="1,2,2",options="header"]
+|===
+| Subsystem | Native desktop | Web browser
+
+| Application code
+| Statically linked with the host into one executable.
+| Separate WebAssembly module (`app.wasm`) with its own linear memory.
+
+| Rendering
+| Native GPUI window on Wayland, macOS, or Windows.
+| GPUI on a viewport-filling HTML canvas (WebGPU / WebGL 2).
+
+| Workers
+| Stackful fibers multiplexed onto a shared OS thread pool.
+| Dedicated Web Worker per running job.
+
+| Accessibility
+| AccessKit native tree.
+| Transparent DOM overlay synced from dirty nodes.
+
+| Captures
+| SQLite files written asynchronously.
+| Not supported.
+|===
+
+Both hosts share `crates/wire`, `crates/view`, and the same grant rules, so
+application code runs unchanged on both targets (see <<web>>).

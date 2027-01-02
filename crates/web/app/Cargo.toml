@@ -1,0 +1,18 @@
+[package]
+name = "roc-gui-web-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "webapp"
+crate-type = ["staticlib"]
+# Roc supplies the engine symbols when it links an application.
+test = false
+doctest = false
+
+[dependencies]
+roc-gui-handles.workspace = true
+roc-gui-wire.workspace = true
+sha2 = "0.10"

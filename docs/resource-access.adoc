@@ -1,255 +1,205 @@
+[#resource-access]
 = Resource access
 
 [.lead]
-An application can only do what it has been given.
+An application can access only the external resources declared in its `grants`.
 
-That is the whole rule. Everything in this chapter follows from it, and if some
-part of the platform ever seems to contradict it, the platform is wrong.
+This chapter covers what every application gets by default, how to declare
+grants for user files, network origins, and system resources, and how users
+inspect or revoke those grants at runtime.
 
-Most of what you build needs nothing from this chapter. A window, a layout, a
-timer, your own state: none of it touches anything belonging to anyone else, so
-none of it needs permission. This chapter is about the moment your application
-wants something that belongs to the person using it — their documents, their
-network, their devices, their clipboard.
+== Built-in capabilities (no grant required)
 
-== What you start with
+Every application has access to the following without declaring any grant:
 
-Every application begins with a useful private environment, provided
-automatically and without a prompt:
+* its own window, user input, timers, and wall clock;
+* read-only assets shipped in its `assets/` directory;
+* private app storage: declared local-storage keys, app-stored files, and
+  per-session drafts;
+* declared environment queries: media queries, preferred languages, locale
+  settings, time zone, and explicitly named environment variables.
 
-* a window, its input, and a clock;
-* private storage of your own, isolated from every other application;
-* the assets you shipped inside your own executable.
+None of these expose another application's data. Because environment variables
+can hold secrets, the application must list every variable name it reads and
+cannot inspect any others.
 
-None of these holds anyone's data but yours, and none of them can reach anything
-else, which is exactly why they need no decision from anybody. An application
-that uses only these never asks the person for anything, and should not.
+== Declaring grants
 
-== How you get more
-
-Someone gives it to you. Usually that someone is the person using your
-application, and the way they give it to you is by *choosing the thing*.
+Export `grants` from `main.roc` listing every external capability the
+application may request:
 
 [source,roc]
 ----
-access.pick_directory!()
+grants : Grants.Config
+grants = Grants.use([
+	Grants.workers,
+	Grants.files,
+	Grants.http({ origins: ["https://api.example.com"] }),
+	Grants.open_urls({ schemes: ["https"] }),
+])
 ----
 
-This opens the operating system's own folder chooser. If the person picks a
-folder, you are handed a value that reads that folder. If they cancel, you are
-handed nothing, and cancelling is an ordinary outcome rather than a failure.
+[cols="1,3",options="header"]
+|===
+| Grant | Permits
 
-When one file is all you need, ask for one file:
+| `Grants.http`
+| HTTP requests to the listed origins (exact scheme, host, and port).
+
+| `Grants.files`
+| Opening native file, folder, and save dialogs; watching user-chosen files;
+revealing them in the file manager; and remembering bookmarks across launches.
+
+| `Grants.clipboard`
+| Writing to the system clipboard. Reading the clipboard is never permitted.
+
+| `Grants.open_urls`
+| Passing URLs with the listed schemes to the user's default handler.
+
+| `Grants.open_files`
+| Opening a user-chosen file in its default application.
+
+| `Grants.workers`
+| Running background worker jobs off the UI thread.
+
+| `Grants.sqlite`
+| Opening private app databases and reading user-chosen SQLite files from
+worker jobs.
+
+| `Grants.tcp`, `Grants.cmd`
+| Opening TCP connections to listed hosts and ports, and executing listed
+program paths from worker jobs.
+|===
+
+The host reads and seals `grants` once before any application code runs.
+Applications cannot add grants dynamically at runtime. Every service request is
+checked against the sealed set, and unauthorized requests return `NotGranted`
+as a normal error value.
+
+If an application declares a grant that the current platform does not support,
+it exits immediately with code 2 before opening a window:
+
+....
+roc-gui: the application lists Grants.cmd, which this system does not offer
+....
+
+[cols="1,3",options="header"]
+|===
+| Platform | Unsupported grants
+
+| Linux, macOS
+| None
+
+| Windows
+| `Grants.tcp`, `Grants.cmd`
+
+| Web browser
+| `Grants.sqlite`, `Grants.tcp`, `Grants.cmd`, `Grants.open_files`
+|===
+
+Keep `grants` minimal. The declaration sits at the top of `main.roc` so anyone
+auditing the application can see its exact footprint immediately.
+
+== User-chosen files and folders
+
+`Grants.files` does not grant ambient filesystem access. Instead, it allows the
+application to open the system file picker so the user selects specific files
+or folders:
 
 [source,roc]
 ----
-access.pick_file!([{ label: "Captures", extensions: ["rgstats"], mime_types: [] }])
+choose = Tea.send(Files.pick_files({ filters: ["csv"] }), |answer| Chosen(answer))
 ----
 
-The person picks a file of a type you offered, and you are handed a
-`Gui.Files.File.Read` that reads that file and nothing beside it: not its
-siblings, not its folder. Ask for the smallest thing that does the job; a
-document viewer that asks for a folder has asked for every other document in
-it.
+The native dialog returns either the selected handles or a cancellation tag. No
+extra confirmation prompt appears because picking the file is the grant. Files
+dropped onto a `drop_zone` or pasted via `paste_files` follow the same rules.
 
-Dropping is choosing too. A person who drags a file from their file manager and
-lets go of it over your window has chosen it as surely as one who picked it in a
-chooser, in a gesture the operating system delivers rather than your
-application. Declare where a drop may land and what it may be:
+`Files.File` and `Files.Folder` are opaque handles that can be stored in state
+and passed to worker jobs:
 
-[source,roc]
-----
-Gui.drop_target({ label: "Captures", types: capture_types, on_drop: open_dropped }, children)
-----
+* No API constructs a handle from a path string or accepts an absolute path.
+* Handles expose only the filename, never the full directory path.
+* A file handle stays bound to that specific file identity. If another program
+  replaces or modifies the file on disk, reading it returns `Unreadable` rather
+  than silently returning different content.
+* A folder handle can access only descendants inside that directory. Paths with
+  `..`, absolute paths, and symlinks are rejected—including symlinks swapped in
+  while the host opens a path.
 
-Each dropped file of a type you declared arrives in `on_drop` as a
-`Gui.Files.File.Read`, exactly as a chosen file does, and everything else dropped
-is named and refused. The grant records that it arrived by a drop rather than a
-chooser, so the evidence can say which.
+`Files.save_file` opens a native save dialog, and `Files.remember` stores a
+bookmark for future launches. When reopening a bookmarked file,
+`Files.remembered` returns `FileGone` if a different file now occupies that
+path.
 
-There is no second step. No "this application would like to access your files"
-dialog appears before or after, because the choosing *was* the permission.
-Someone who picked `~/Photos/2026` has said everything that needs saying, and
-asking them again only teaches them to click past questions without reading.
+== HTTP requests
 
-That is the practical point. The usual way a permission system fails is that
-people stop reading it. Every decision this platform asks for is attached to a
-thing the person just picked, shown in a window they recognise, at the moment
-they wanted something to happen.
+Every HTTP request must match a declared origin in `Grants.http`, and the same
+check applies after redirects:
 
-== A grant is a value
+* Same-origin redirects are followed automatically.
+* Redirects to a different granted origin are returned to the application as
+  the response so your code decides whether to follow them and what headers to
+  send.
+* Redirects to any ungranted origin fail with `NotGranted`.
+* Web browsers hide redirect destinations from JavaScript, so browser builds
+  apply stricter rules (see <<web>>).
 
-What you get back is an ordinary Roc value. You hold it in your state, pass it
-to functions, and store it in a record:
+The host sets connection-level headers such as `Host` and `Content-Length`,
+rejects attempts to override them, and rejects headers containing line breaks.
+No cookies are stored or sent. Responses cap at 16 MiB by default (configurable
+per request) and stream directly to a private file handle rather than into page
+memory. Untrusted TLS certificates always fail the request with no override.
 
-[source,roc]
-----
-State : { project : [None, Some(Gui.Files.Dir.Read)] }
-----
+== SQLite databases
 
-Three things are true of it, and between them they are the reason this works.
+`Sqlite.open_app_db!` opens private databases by logical name, never by
+filesystem path. Application SQL cannot escape the database: `ATTACH`,
+`VACUUM INTO`, loadable extensions, and unsafe pragmas are blocked. User-chosen
+SQLite files always open read-only.
 
-*You cannot make one up.* There is no constructor. A `Gui.Files.Dir.Read` exists
-because someone handed you one.
+== Inspecting and revoking grants at runtime
 
-*Its type says what it is for.* A `Gui.Files.Dir.Read` reads a directory. There is
-no permission list to consult alongside it, because the type you are holding is
-the permission, and at every call site you can see exactly what you are handing
-over.
+Desktop users can press `Ctrl+Shift+A` (or `Cmd+Shift+A` on macOS) at any time
+to open the host's access panel. The panel lists every declared grant, its
+scope, and every bookmarked file.
 
-*Nothing is ambient.* No function anywhere in the platform conjures authority
-out of nothing. Every grant you hold traces back to something a person chose, or
-to the small private environment above.
+*Withdraw* revokes a grant for the rest of the session: in-flight HTTP requests
+fail with `NotGranted`, and previously chosen file or folder handles stop
+working. *Forget* permanently deletes a remembered file bookmark.
 
-== Narrowing, and handing things on
+Applications cannot draw over, close, or detect whether the access panel is
+open. Web builds have no access panel; closing the tab ends the session, and
+site data is managed in browser settings.
 
-You can always give away less than you hold, and never more.
+Revoking a grant blocks future operations; data the application already read
+into memory remains there.
 
-[source,roc]
-----
-covers = project.open_dir!("covers")
-----
+== On-disk storage layout
 
-`covers` reads one subfolder. It cannot see its parent, its siblings, or
-anything above it. When some part of your application needs to work with the
-covers, give it `covers` and not `project`.
+Local storage, stored files, app databases, and file bookmarks live in one
+per-application directory under the OS application-data folder, named after the
+application's `.with_id` identifier and readable only by the current user. Pass
+`--data DIR` to override the directory.
 
-This is the part that protects *you*, rather than the person using your
-application.
+Writes go to a temporary file beside the target and atomically rename into
+place, so a crash leaves either the previous or the new file intact. On
+shutdown, the host flushes pending writes to disk before exiting.
 
-A Roc package you depend on is code you did not write, compiled into your
-binary. In most ecosystems such a package holds everything your program holds:
-it can read any file your process can read and open any connection your process
-can open. The attacks that actually happen to working developers are
-overwhelmingly this shape.
+== Writing a new host service
 
-Here a library can use only what you hand it. A charting package that takes your
-data and returns an element cannot read your documents, because you never gave
-it anything that reads documents and it has no way to ask for one. You do not
-have to audit it to know that — you can see what it received.
+Every service implementation in `crates/services` must follow three rules:
 
-[NOTE]
-====
-This bounds the blast radius; it is not a guarantee of good behaviour. A library
-you hand a network client to may use that client for anything. Give the narrowest
-thing that does the job, and notice when a library asks for something broad.
-====
+. Check the grant when a request arrives and again before returning the opened
+  resource, in case the user withdrew the grant in between.
+. Hold open file descriptors or handles directly rather than re-resolving paths
+  a second time.
+. Never write application paths, URLs, headers, or user text into error
+  messages, logs, or performance captures.
 
-== Taking it back
-
-A person can withdraw a grant. The trusted *App access* surface lists what this
-application is holding — what each grant is over, how it arrived, and what it
-allows — with a control to withdraw each one. It belongs to the platform rather
-than to the application: the application cannot draw it, suppress it, or tell
-that it is open, which is the only way a withdrawal control is worth anything.
-
-When a grant is withdrawn, everything derived from it stops at the same moment:
-the subfolder handles, the database opened from that folder, the watch waiting
-for that database to change, the connection opened through that device. You do
-not have to hunt them down and close them. They refuse their next use with a
-typed error that says the authority was withdrawn, rather than one that says
-something went wrong, and a watch that is waiting wakes to say so.
-
-Two limits, stated plainly because a model that overpromises here is worse than
-one that does not try:
-
-* Work already finished stays finished. Bytes you have read are in your
-  application's memory, and withdrawing a grant cannot reach in and remove them.
-* A grant given for a session ends with the session. Nothing carries over to the
-  next run unless it was remembered, which the next section describes.
-
-== Remembering what you were given
-
-A person who opened a document yesterday expects to find it again today without
-choosing it again. Your application may remember a file or folder it was
-given:
-
-[source,roc]
-----
-access.remember_file!(chosen.file)
-----
-
-What is remembered is a record, not authority, and it is kept by the platform,
-not by your application: the place the person chose and what was there. Your
-application sees each entry of its recent list only as a key, a name, and
-whether it can be reopened now. Reopening asks the platform to grant the entry
-again, and the platform first checks that the thing at that place is still the
-thing that was chosen. A file that is missing, one that something else was
-renamed over, or one your application may no longer read is refused with that
-reason, never reopened: a name is not an identity, and the person chose a file,
-not whatever later takes its name.
-
-Remembering takes your `Access`, not only the handle. A library you hand a file
-to can read it, but it cannot keep it for next time; only the application a
-person gave it to can.
-
-A remembered grant is listed in the App access surface as remembered, beside a
-list of everything remembered. Withdrawing a remembered grant forgets it, and
-each remembered entry can be forgotten there directly, with no help from your
-application — which is the point of offering it there.
-
-== Why it is built this way
-
-The idea is older than most of the software that ignores it.
-
-In 1966 Dennis and Van Horn described a *capability*: an unforgeable reference
-that both names a resource and carries the right to use it. The essential
-property is the absence of ambient authority. You cannot act on something merely
-because you know its name.
-
-In 1988 Norm Hardy wrote up the *confused deputy*, still the clearest argument
-for why that matters. A compiler on a shared system could write to a billing file
-its users could not. A user asked the compiler to write output to that path, and
-the compiler — holding authority the user lacked — destroyed the billing records.
-Nothing was broken into. Access control lists answer "who is asking", and the
-answer was "the compiler", which was true and useless. Capabilities answer a
-better question: what did the requester bring with them?
-
-File paths are that problem's natural habitat. A path is a name anyone can write
-down, and whether it works depends on who happens to be running. Hand over a
-directory handle instead and the question cannot arise.
-
-The *powerbox* — a trusted chooser where the act of choosing is the act of
-granting — came out of the E language and CapDesk in the early 2000s, and is now
-the mainstream answer rather than an exotic one. WebAssembly's WASI has no
-ambient `open`: a module receives directory handles or reaches nothing. Deno made
-permission explicit and per-resource. XDG Desktop Portals on Linux, and the file
-and photo pickers on macOS and iOS, are the same shape — the operating system
-shows the chooser and the application receives only what was chosen.
-
-The counter-example is worth keeping in mind too. Android first showed a list of
-permissions at install time, and people learned to scroll past it, because a list
-of abstract capabilities presented before anything has happened is not a question
-anyone can answer. Every platform that started there has since moved the decision
-to the moment of use and attached it to the thing being used.
-
-== What this costs you
-
-It would be dishonest to present this as free.
-
-* You have to thread grants through your application state. A function that
-  reads a file needs the handle passed to it, so your state has to hold it and
-  your call sites have to show it.
-* You cannot open a path you were not given, including for good reasons. A
-  convenience you might expect — reading a configuration file from a known
-  location — is private storage here instead.
-* Development and automation need grants with nobody present to give them. Those
-  flags exist, and they are recorded as provisioning rather than as consent, so
-  evidence never reports a test fixture as a decision a person made.
-* It does not make untrusted *data* safe. A malformed image is dangerous to
-  decode however narrowly you were granted the file it arrived in.
-
-If a rule in this chapter costs you something and protects nobody, that is a
-defect in the platform, and worth saying so.
-
-== What is deliberately absent
-
-* No permission list in a manifest, and no approval at install time.
-* No "allow this application to access your files" prompt, before or after a
-  choice.
-* No interface that takes an absolute path.
-* No switch that grants everything, for convenience or for compatibility.
-
-The last is the load-bearing absence. A model with an escape hatch becomes a
-model everybody escapes, and then the sentence at the top of this chapter stops
-being true.
+System boundaries sit behind two traits: `Desk` (dialogs, clipboard, and
+default-app launching) and `Dial` (network connections). Specification runs
+swap in deterministic implementations at those traits while running the exact
+production service logic above them. See `examples/service-check`,
+`examples/desktop-check`, `examples/system-check`, and `examples/no-grants` for
+coverage, and <<how-worker-jobs-run>> for registering a service.

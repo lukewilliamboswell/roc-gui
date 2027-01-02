@@ -14,5 +14,5 @@ release's bundle URL receive a fix by moving to that release; published
 releases are immutable and are not patched in place. Release notes name any
 assigned vulnerability identifier.
 
-Every release asset carries a build-provenance attestation, and each release's
-[notes](docs/releases.adoc) say how to verify what you downloaded.
+Every release asset carries a build-provenance attestation. See the
+[release notes](docs/releases.adoc) for download verification commands.

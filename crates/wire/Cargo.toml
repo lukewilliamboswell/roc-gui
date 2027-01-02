@@ -1,0 +1,16 @@
+[package]
+name = "roc-gui-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The batch builder, for other crates' tests.
+build = []
+
+[dependencies]
+roc-gui-observe.workspace = true
+
+[dev-dependencies]
+roc-gui-wire = { path = ".", features = ["build"] }

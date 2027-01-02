@@ -1,4 +1,4 @@
-"""Guard complete runtime source closure, weak aliases and signed publication."""
+"""Guard complete runtime source closure, and weak aliases."""
 
 import io
 import json
@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_windows_gnu_runtime import corresponding_source, link_arguments, runtime_input, RECIPE
-from release_windows_gnu_runtime import prepare
 from test_windows_gnu_runtime_artifact import ROC_PROBE_OPT
 from windows_runtime_validation import ucrt_inventory
 
@@ -101,26 +100,6 @@ class RuntimeValidationTests(unittest.TestCase):
             (root / 'lib/libc/mingw/alias.c').symlink_to(root / 'LICENSE')
             with self.assertRaisesRegex(ValueError, 'source link'):
                 corresponding_source(root, recipe)
-
-
-class PublicationTests(unittest.TestCase):
-    def test_signature_failure_prevents_extraction_and_lock_creation(self):
-        sha = '1' * 40
-        environment = {'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/main',
-                       'GITHUB_REPOSITORY': 'lukewilliamboswell/roc-gui', 'GITHUB_SHA': sha}
-        with tempfile.TemporaryDirectory() as temporary, patch('release_dependencies.subprocess.check_output', return_value=sha):
-            root = Path(temporary)
-            (root / 'windows-gnu-runtime-x64mingw.tar').write_bytes(b'unattested')
-            with patch('release_windows_inputs.verify_archive', side_effect=ValueError('signature rejected')) as verifier, patch('release_windows_inputs.unpack_verified') as unpack:
-                with self.assertRaisesRegex(ValueError, 'signature rejected'):
-                    prepare(root, 'deps-windows-gnu-runtime-1', environment)
-                verifier.assert_called_once()
-                unpack.assert_not_called()
-            self.assertFalse((root / 'dependencies.lock.json').exists())
-
-    def test_ordinary_pull_request_cannot_publish(self):
-        with self.assertRaises(ValueError):
-            prepare(Path('/missing'), 'deps-windows-gnu-runtime-1', {'GITHUB_EVENT_NAME': 'pull_request'})
 
 
 if __name__ == '__main__':

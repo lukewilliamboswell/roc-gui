@@ -1,39 +1,21 @@
 # Redis Explorer
 
-A read-only Redis browser. It connects to the one TCP endpoint the host granted,
-scans the keyspace with SCAN against a glob pattern, and shows the type, TTL,
-and value of the key you select. Strings, lists, sets, hashes, and sorted sets
-are read; anything else is reported as unsupported.
+A read-only browser for a local Redis server that searches keys by substring or
+pattern and inspects individual values. It sends only read commands, does not
+support password authentication, and caps displayed values at 1,000 items or
+64 KB.
 
-The example exercises a long-lived capability-owned stream and package
-interoperability: RESP is encoded and decoded by the
-[`lukewilliamboswell/roc-redis` fork](https://github.com/lukewilliamboswell/roc-redis)
-of `jaredramirez/roc-redis`, and
-the bytes travel over `Gui.Tcp` on the ordinary `Gui.Action.task` route. Because RESP
-is a single ordered conversation, the stream is held inside the in-flight
-request rather than beside it, so the render function has no handle with which
-to start a second one. The endpoint bar reports what the explorer holds — no
-stream, opening, idle, busy with a named request, or closing — and distinguishes
-a refused grant from a granted endpoint that nothing is listening on.
-
-## Running
+Built with `Tea` because the filter, returned key list, and selected value
+update together, with newer searches cancelling older ones. Requires
+`Grants.tcp` for `127.0.0.1:6379`, `Grants.workers` (each query runs in a
+worker job with its own connection), and `Grants.clipboard` to copy key names.
+To connect to another host, edit `host` and `port` in `Redis.roc`.
 
 ```sh
-python3 build.py
-roc build --output=redis-explorer examples/redis-explorer/main.roc
-./redis-explorer -- --host-cap-tcp 127.0.0.1:6379
+gui dev examples/redis-explorer
+gui test examples/redis-explorer
 ```
 
-The grant fixes one numeric address and port. Roc is never told which, and
-cannot derive another, so it can only connect where the host already pointed it.
-This is development provisioning, not a consent flow: there is no Connect dialog
-and no name resolution.
-
-## Assets
-
-The three marks in `icons/` are vendored; their provenance and licences are in
-`icons/NOTICE.md` and `THIRD_PARTY_LICENSES.md`.
-
-## Specifications
-
-The [specifications](specs/) exercise endpoint authority, commands and response handling.
+Shortcuts: `Ctrl+F` focuses the key filter, `Enter` or `Ctrl+R` searches keys,
+arrow keys move through results, and `Escape` cancels an in-flight query. The
+specifications start `fixture/server.py` as a mock Redis server.

@@ -1,0 +1,76 @@
+= roc-gui 0.3.0
+
+roc-gui 0.3.0 is a full rewrite. Applications use either `Tea` or `Signals`,
+run on Linux, macOS, Windows, and web browsers, and ship with a `gui` CLI for
+running, testing, recording, and filming apps. Applications written for 0.2.0
+must be rewritten.
+
+== Use this release
+
+[source,roc]
+----
+app [grants, main] { pf: platform "{platform-url}" }
+----
+
+Download the examples ZIP for complete applications preconfigured with this
+platform URL. From any example directory, build and run it:
+
+[source,sh]
+----
+roc build --opt=dev --output=my-app main.roc
+./my-app
+----
+
+Install the matching `gui` CLI to run, test, and record applications, using the
+`gui-….tar.zst` URL from the release assets below:
+
+[source,sh]
+----
+roc install gui "<url>"
+roc run gui help
+----
+
+`roc-gui-web-0.3.0.zip` contains the static web runtime. Unpack it and build an
+application into it with `gui build APP --web FOLDER`.
+
+The bundle supports Linux x86-64 (glibc), macOS (Apple silicon), and Windows
+x86-64. On Linux, install Fontconfig, libxkbcommon, and a Vulkan driver from
+your distribution.
+
+== Upgrade
+
+The 0.3.0 Roc API replaces the 0.2.0 API completely. Start from the counter in
+*Getting started* and port your model and handlers over. `Audio`, `Hid`, and
+`SystemMonitor` have been removed without direct replacements.
+
+== Two frontends: Tea and Signals
+
+`Tea` holds application state in one immutable model updated by `update` and
+rendered by `view`. `Signals` holds state in reactive cells that update only
+the elements reading them. Both use the same elements and styles, and the
+examples include identical counters in each.
+
+== Explicit resource grants
+
+Every application exports `grants` to declare the origins, files, commands, and
+other system resources it may access. Anything omitted from `grants` is denied
+at runtime. If an application declares a grant unsupported on the current
+platform—such as `Grants.tcp` on Windows or `Grants.sqlite` in a browser—it
+exits with an error before opening a window.
+
+== Lightweight waiting for worker jobs
+
+`Worker` runs background jobs off the UI thread. Jobs waiting on a timer,
+socket, or subprocess release their OS thread until ready, so thousands of jobs
+can wait concurrently.
+
+== End-to-end specifications and performance captures
+
+`gui test` runs specification scripts against the compiled application using
+real pointer and keyboard events. `gui observe` records SQLite performance
+captures and flags work that grows with input size.
+
+== Web browser support
+
+The same application compiles to WebAssembly and runs in a browser. See
+*Applications in a browser* in the manual for web-specific constraints.
